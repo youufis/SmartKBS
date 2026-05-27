@@ -262,24 +262,4 @@ async def api_delete(request: Request):
         return {"success": False, "error": str(e)}
 
 
-def mount_downloads_api(app):
-    """挂载下载管理 API 路由到 FastAPI app"""
-    app.get("/downloads-api/list")(api_list_files)
-    app.get("/downloads-api/ping")(api_ping)
-    app.post("/downloads-api/upload")(api_upload)
-    app.post("/downloads-api/delete")(api_delete)
-    
-    # 诊断端点：检查当前用户状态
-    async def api_check(request: Request):
-        user = getattr(request.state, 'user', None)
-        auth = request.headers.get("Authorization", "")
-        return {
-            "has_user": user is not None,
-            "username": user["username"] if user else None,
-            "has_auth": bool(auth),
-            "auth_prefix": auth[:20] if auth else "",
-        }
-    app.get("/downloads-api/check")(api_check)
-    
-    routes = [r.path for r in app.routes if hasattr(r, 'path')]
-    dl_routes = [r for r in routes if 'downloads' in r]
+# ── 注意：API 路由已迁移至 backend/api/downloads_router.py ──
