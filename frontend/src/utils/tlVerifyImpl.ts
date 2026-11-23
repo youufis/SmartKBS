@@ -1,9 +1,12 @@
-/*
+/* eslint-disable */
+// @ts-nocheck
+/**
  * tldraw 授权验签补齐（tl-verify）
  * ============================================================================
  * 什么时候加载：只在「明文 http 的非环回地址」这种不安全源里，浏览器不提供
  * crypto.subtle，tldraw SDK 因而跳过验签、只显示它的 "Get a license for
- * production" 按钮。此时由前端懒加载本文件，补上 SDK 真正需要的两个方法：
+ * production" 按钮。此时由 utils/webcryptoVerifyShim.ts 按需 import 本模块，
+ * 补上 SDK 真正需要的两个方法：
  *   crypto.subtle.importKey('spki', …, {name:'ECDSA', namedCurve:'P-256'}, …)
  *   crypto.subtle.verify({name:'ECDSA', hash:{name:'SHA-256'}}, …)
  *
@@ -14,9 +17,14 @@
  *      签名/域名/到期/水印位全部由 SDK 自己判。造假的 key 依旧验不过 → 仍旧显示按钮。
  *   4. 加载或解析失败一律抛错，由调用方回落到原生行为（按钮 + 白板照常可用）。
  *
- * 为什么放在 public/ 而不是 src/：这里用了 BigInt，而项目主包 target 是 es2015，
- * 进主包会让 esbuild 报警并可能在老浏览器上崩。放在 public/ 由 Vite 原样拷贝，
- * 只在真正需要的机器上按需 import，主包字节码与兼容下限都不变。
+ * 为什么独立成按需 chunk：这里用了 BigInt，而项目主包 target 是 es2015。放进按需
+ * chunk 后，只有真正需要它的那台机器才会下载；老浏览器解析失败会让 import() 直接
+ * reject，调用方回落成原生行为，主包与整体的兼容下限都不受影响。
+ * （曾经放在 public/ 里用 import('/tl-verify.js') 加载：生产可用，但 Vite dev 明确
+ *  禁止从源码 import public 资源，会直接抛 "should not be imported from source code"。）
+ *
+ * 正确性由 scripts/check_tl_verify_shim.mjs 兜底：拿 Node 自带 WebCrypto 当预言机，
+ * 对同一批 P-256 向量逐一对拍（含原始 r||s 与 DER 两种签名形态），并验证篡改必拒。
  */
 
 const P = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffn
@@ -321,3 +329,4 @@ export function installVerifyShim() {
   }
   return globalThis.crypto.subtle === subtle
 }
+
