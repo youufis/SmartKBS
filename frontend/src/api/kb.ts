@@ -59,7 +59,8 @@ export const kbApi = {
     apiClient.get('/api/kb/docs', { params }).then(r => r.data),
   status: (ids: number[]) =>
     apiClient.get('/api/kb/docs/status', { params: { ids: ids.join(',') } }).then(r => r.data),
-  detail: (id: number) => apiClient.get(`/api/kb/docs/${id}`).then(r => r.data),
+  detail: (id: number, previewOffset = 0) =>
+    apiClient.get(`/api/kb/docs/${id}`, { params: previewOffset ? { preview_offset: previewOffset } : {} }).then(r => r.data),
   upload: (file: File, onProgress?: (p: number) => void, folderId?: string, forceNew?: boolean) => {
     const fd = new FormData()
     fd.append('file', file, file.name)
@@ -91,12 +92,17 @@ export const kbApi = {
     apiClient.delete(`/api/kb/trash/${id}`, { params: { confirm_name: confirmName } }).then(r => r.data),
   rebuild: () => apiClient.post('/api/kb/rebuild').then(r => r.data),
   refillVectors: () => apiClient.post('/api/kb/refill-vectors', {}, { timeout: 180000 }).then(r => r.data),
-  searchTest: (q: string) => apiClient.post('/api/kb/search-test', { q }, { timeout: 60000 }).then(r => r.data),
+  searchTest: (q: string, topK?: number) =>
+    apiClient.post('/api/kb/search-test', { q, top_k: topK }, { timeout: 60000 }).then(r => r.data),
   folders: () => apiClient.get('/api/kb/folders').then(r => r.data),
   createFolder: (name: string) => apiClient.post('/api/kb/folders', { name }).then(r => r.data),
   renameFolder: (id: number, name: string) => apiClient.put(`/api/kb/folders/${id}`, { name }).then(r => r.data),
   deleteFolder: (id: number) => apiClient.delete(`/api/kb/folders/${id}`).then(r => r.data),
   moveDoc: (id: number, folderId: number | null) => apiClient.post(`/api/kb/docs/${id}/move`, { folder_id: folderId }).then(r => r.data),
+  batchMove: (ids: number[], folderId: number | null) =>
+    apiClient.post('/api/kb/docs/batch-move', { ids, folder_id: folderId }).then(r => r.data),
+  batchReindex: (ids: number[]) => apiClient.post('/api/kb/docs/batch-reindex', { ids }).then(r => r.data),
+  batchRemove: (ids: number[]) => apiClient.post('/api/kb/docs/batch-remove', { ids }).then(r => r.data),
   download: (id: number) =>
     apiClient.get(`/api/kb/docs/${id}/file`, { responseType: 'blob' }).then(r => r.data as Blob),
 }

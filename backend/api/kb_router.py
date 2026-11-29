@@ -4,7 +4,6 @@ import os
 import shutil
 import urllib.parse
 import uuid
-from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
@@ -175,7 +174,7 @@ async def kb_doc_move(request: Request, doc_id: int):
         fid = int(fid) if fid not in (None, "", 0, "0") else None
     except Exception:
         fid = None
-    res = local_kb.move_doc(doc_id, fid)
+    res = local_kb.move_doc(doc_id, fid, user.get("username", ""))
     if not res.get("ok"):
         raise HTTPException(status_code=400, detail=res.get("error") or "移动失败")
     return res
@@ -195,12 +194,14 @@ async def kb_stats(request: Request):
 
 @router.get("/docs", summary="文档列表")
 async def kb_docs(request: Request, q: str = "", status: str = "", scope: str = "all",
-                  folder: str = "all", page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100)):
+                  folder: str = "all", page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
+                  sort: str = "", order: str = "desc"):
     user = _user(request)
     _need_editor(user)
     _guard_enabled()
     data = local_kb.list_docs(q=q, status=status, scope=scope, folder=folder,
-                              username=user.get("username", ""), page=page, page_size=page_size)
+                              username=user.get("username", ""), page=page, page_size=page_size,
+                              sort=sort, order=order)
     data["stats"] = local_kb.stats()
     return data
 
@@ -218,10 +219,10 @@ async def kb_status(request: Request, ids: str = ""):
 
 
 @router.get("/docs/{doc_id}", summary="文档详情")
-async def kb_doc_detail(request: Request, doc_id: int):
+async def kb_doc_detail(request: Request, doc_id: int, preview_offset: int = Query(0, ge=0, le=100000)):
     user = _user(request)
     _need_editor(user)
-    d = local_kb.doc_detail(doc_id)
+    d = local_kb.doc_detail(doc_id, preview_offset)
     if not d:
         raise HTTPException(status_code=404, detail="文档不存在")
     return d
@@ -329,7 +330,7 @@ async def kb_replace(request: Request, doc_id: int):
         raise HTTPException(status_code=415, detail="格式不支持（仅 " + " / ".join(sorted(x.lstrip(".") for x in local_kb.allowed_exts())) + "）")
     tmp, sha, size = await _save_to_tmp(uf, local_kb._max_file_mb() * 1048576)
     try:
-        res = local_kb.replace_doc(doc_id, tmp, uf.filename, sha, size)
+        res = local_kb.replace_doc(doc_id, tmp, uf.filename, sha, size, user.get("username", ""))
     finally:
         try:
             tmp.unlink()
@@ -350,7 +351,7 @@ async def kb_reindex(request: Request, doc_id: int):
         raise HTTPException(status_code=404, detail="文档不存在")
     if _role(user) != 0 and detail.get("owner") != user.get("username"):
         raise HTTPException(status_code=403, detail="仅上传者或管理员可重新索引")
-    return local_kb.reindex_doc(doc_id)
+    return local_kb.reindex_doc(doc_id, user.get("username", ""))
 
 
 @router.delete("/docs/{doc_id}", summary="移出知识库（软删）")
@@ -410,12 +411,100 @@ async def kb_purge(request: Request, doc_id: int, confirm_name: str = Query(""))
     return res
 
 
+async def _batch_ids(request: Request) -> tuple[list, str]:
+    body = {}
+    try:
+        body = await request.json()
+    except Exception:
+        pass
+    raw = (body or {}).get("ids") or []
+    ids = []
+    for x in raw:
+        try:
+            ids.append(int(x))
+        except Exception:
+            continue
+    return ids[:200], str(body.get("folder_id") or "")
+
+
+@router.post("/docs/batch-move", summary="批量移动到目录")
+async def kb_docs_batch_move(request: Request):
+    user = _user(request)
+    _need_editor(user)
+    _guard_enabled()
+    ids, fid_raw = await _batch_ids(request)
+    try:
+        fid = int(fid_raw) if fid_raw not in ("", "0", "none", "null", None) else None
+    except Exception:
+        fid = None
+    username = user.get("username", "")
+    moved = skipped = 0
+    for i in ids:
+        d = local_kb.doc_detail(i)
+        if not d or d.get("status") == "deleted":
+            skipped += 1
+            continue
+        if _role(user) != 0 and d.get("owner") != username:
+            skipped += 1
+            continue
+        if local_kb.move_doc(i, fid, username).get("ok"):
+            moved += 1
+        else:
+            skipped += 1
+    return {"ok": True, "moved": moved, "skipped": skipped}
+
+
+@router.post("/docs/batch-reindex", summary="批量重新索引")
+async def kb_docs_batch_reindex(request: Request):
+    user = _user(request)
+    _need_editor(user)
+    _guard_enabled()
+    ids, _ = await _batch_ids(request)
+    username = user.get("username", "")
+    ok = skipped = 0
+    for i in ids:
+        d = local_kb.doc_detail(i)
+        if not d or d.get("status") == "deleted" or d.get("status") == "indexing":
+            skipped += 1
+            continue
+        if _role(user) != 0 and d.get("owner") != username:
+            skipped += 1
+            continue
+        local_kb.reindex_doc(i, username)
+        ok += 1
+    return {"ok": True, "queued": ok, "skipped": skipped}
+
+
+@router.post("/docs/batch-remove", summary="批量移出知识库（回收站）")
+async def kb_docs_batch_remove(request: Request):
+    user = _user(request)
+    _need_editor(user)
+    _guard_enabled()
+    ids, _ = await _batch_ids(request)
+    username = user.get("username", "")
+    ok = skipped = 0
+    for i in ids:
+        d = local_kb.doc_detail(i)
+        if not d or d.get("status") == "deleted":
+            skipped += 1
+            continue
+        if _role(user) != 0 and d.get("owner") != username:
+            skipped += 1
+            continue
+        if local_kb.remove_doc(i, username).get("ok"):
+            ok += 1
+        else:
+            skipped += 1
+    return {"ok": True, "removed": ok, "skipped": skipped}
+
+
 @router.post("/rebuild", summary="重建向量索引（管理员）")
-async def kb_rebuild(request: Request):
+def kb_rebuild(request: Request):
+    # 同步 def：删集合、探通道都是秒级重活，async def 会把事件循环卡给全站
     user = _user(request)
     _need_admin(user)
     _guard_enabled()
-    return local_kb.rebuild_all()
+    return local_kb.rebuild_all(user.get("username", ""))
 
 
 @router.post("/refill-vectors", summary="增量补齐向量索引（管理员）")
@@ -440,5 +529,11 @@ async def kb_search_test(request: Request):
     q = str((body or {}).get("q") or "").strip()
     if not q:
         raise HTTPException(status_code=400, detail="请输入检索问题")
-    hits, stat = local_kb.search(q, top_k=8)
+    # top_k 交给调用方：调试召回边界时 8 条常常不够看，也省得每轮都改代码重启
+    try:
+        top_k = int(body.get("top_k") or 8)
+    except Exception:
+        top_k = 8
+    top_k = max(1, min(20, top_k))
+    hits, stat = local_kb.search(q, top_k=top_k)
     return {"items": hits, "stat": stat, "embed": local_kb.stats().get("embed")}
