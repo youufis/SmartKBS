@@ -1795,6 +1795,12 @@ async def ai_save_html(request: Request):
         filename = f"{name}_{timestamp}{ext}"
         target_path = os.path.join(html_dir, filename)
 
+    from backend import ai_json
+
+    html_content, n_fix = ai_json.repair_js_literal_control_chars(html_content)
+    if n_fix:
+        logger.warning("[ai-save] %s 还原了 %d 处字面量里的裸换行", filename, n_fix)
+
     try:
         with open(target_path, "w", encoding="utf-8") as f:
             f.write(html_content)
@@ -1865,6 +1871,17 @@ def _parse_multi_file_output(ai_output: str) -> dict[str, str]:
             content = content[:-3].strip()
         elif content.endswith("```\n"):
             content = content[:-4].strip()
+
+        # 模板转义被吃掉时模型会照抄裸换行, 整块脚本报废、页面卡在「加载中」
+        if content and file_path.lower().endswith((".html", ".htm", ".js")):
+            from backend import ai_json
+
+            if file_path.lower().endswith(".js"):
+                content, n_fix = ai_json.repair_js_text(content)
+            else:
+                content, n_fix = ai_json.repair_js_literal_control_chars(content)
+            if n_fix:
+                logger.warning("[多文件] %s 还原了 %d 处字面量里的裸换行", file_path, n_fix)
 
         if content:
             files[file_path] = content

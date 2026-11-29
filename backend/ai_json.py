@@ -302,7 +302,28 @@ def looks_like_html(text: str) -> bool:
 # 而 # 不是 JavaScript 的注释符, 整块 <script> 直接 SyntaxError,
 # renderQuestions() 不执行 → 学生打开是空白页; 服务端只数题目数量,
 # 日志照样报"生成成功"。c7b00e5 改了模板, 但已落盘的页面不会自愈。
-_JS_BLOCK_RE = re.compile(r"<script\b(?![^>]*\ssrc=)[^>]*>(.*?)</script>", re.S | re.I)
+_JS_BLOCK_RE = re.compile(r"<script\b([^>]*)>(.*?)</script>", re.S | re.I)
+_JS_TYPE_ATTR_RE = re.compile(r"\stype\s*=\s*['\"]?\s*([a-zA-Z][a-zA-Z0-9./+-]*)", re.I)
+_JS_TYPES = {"text/javascript", "application/javascript", "text/ecmascript",
+             "application/ecmascript", "module", "text/jscript", "text/livescript"}
+
+
+def _js_blocks(html: str) -> list[str]:
+    """页面里真正会被当 JS 执行的内联脚本块。
+
+    外链（src=）与 type=application/json 之类数据岛不算 —— 数据岛里 JSON 的
+    引号、斜杠按 JS 扫会误判，体检与修复都只该管真正执行的脚本。
+    """
+    blocks = []
+    for attrs, body in _JS_BLOCK_RE.findall(html or ""):
+        if re.search(r"\bsrc\s*=", attrs, re.I):
+            continue
+        m_type = _JS_TYPE_ATTR_RE.search(attrs)
+        if m_type and m_type.group(1).lower() not in _JS_TYPES:
+            continue
+        if body.strip():
+            blocks.append(body)
+    return blocks
 _JS_BAD_INLINE = re.compile(r";[ \t]*#[ \t]*([^\n]*)")
 _JS_BAD_LINEHEAD = re.compile(r"(?m)^[ \t]*#[ \t]*([^\n]*)$")
 # 尾巴"像散文"才判非法: JS 里内嵌 CSS/HTML 字符串常含 #id 选择器,
@@ -312,6 +333,242 @@ _JS_TAIL_CODE_CHARS = "{}\"'"
 _JS_NODE_CHECK = os.environ.get("SMARTKB_PAGE_JS_NODE_CHECK", "").strip().lower() in ("1", "true", "yes", "on")
 
 
+# ── JS 字面量里的裸控制字符（模板转义被 Python 吃掉的产物）─────────────────
+# 事故复盘: QUIZ_HTML_PROMPT 用普通三引号内嵌了一段 JS，里面的代码块正则
+#   return s.replace(/\n?```[^\n]*\n([\s\S]*?)```[ \t]*\n?/g, ...)
+# 先被 Python 解成真实换行，模型照抄 → 正则字面量跨行没闭合，整块 <script>
+# SyntaxError，initGrades() 根本没机会跑，页面永远停在「加载中」，
+# 年级班级出不来、启动按钮点不动。同一形状也出现在引号串里
+# （replace(/\r\n/g,'<裸换行>')）。落盘前体检只数标签齐不齐，看不见这种断裂。
+_JS_REGEX_PREV_CHARS = "(,=:[!&|?{};+-*%~^<>"
+_JS_REGEX_KEYWORDS = {"return", "typeof", "instanceof", "in", "of", "new", "delete",
+                      "void", "case", "do", "else", "yield", "await"}
+# 正则闭合后只能接这些，否则认定那个斜杠是别处的，不认作正则
+_JS_REGEX_NEXT_CHARS = " \t\r\n,;)]}+.?=&|<>!"
+_JS_LITERAL_SCAN_LIMIT = 4000
+
+
+def _prev_significant(code: str, i: int) -> tuple[str, str]:
+    """回看最近的有效字符与单词：用来判断这个 / 是正则开头还是除法。"""
+    j = i - 1
+    while j >= 0 and code[j] in " \t\r\n":
+        j -= 1
+    if j < 0:
+        return "", ""
+    ch = code[j]
+    word = ""
+    if ch.isalnum() or ch in "_$":
+        k = j
+        while k >= 0 and (code[k].isalnum() or code[k] in "_$"):
+            k -= 1
+        word = code[k + 1:j + 1]
+    return ch, word
+
+
+def _regex_can_start(code: str, i: int) -> bool:
+    ch, word = _prev_significant(code, i)
+    if not ch:
+        return True
+    if ch in _JS_REGEX_PREV_CHARS:
+        return True
+    if ch in ")]" or ch.isalnum() or ch in "_$":
+        return word in _JS_REGEX_KEYWORDS
+    return True
+
+
+def _scan_regex_literal(code: str, start: int) -> int:
+    """start 指向正则开头的 /，返回字面量结束位置（含 flags）；不认作正则返回 -1。
+
+    允许跨行（正是要修的那种产物），但要求体内没有语句分隔符、闭合后的字符合法，
+    免得把后面几行代码当成正则吞掉。
+    """
+    i = start + 1
+    in_class = False
+    while i < len(code) and i - start < _JS_LITERAL_SCAN_LIMIT:
+        c = code[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == "/" and not in_class:
+            if code.startswith("//", i) or code.startswith("/*", i):
+                return -1
+            j = i + 1
+            while j < len(code) and code[j].isalpha():
+                j += 1
+            if j >= len(code) or code[j] not in _JS_REGEX_NEXT_CHARS:
+                return -1
+            return j
+        if c == "[":
+            in_class = True
+        elif c == "]":
+            in_class = False
+        elif c == ";" and not in_class:
+            return -1
+        i += 1
+    return -1
+
+
+def _escape_control_runs(body: str) -> str:
+    r"""把字面量里的裸控制字符还原成转义：CRLF/LF → \\n，裸 CR → \\r，裸 TAB → \\t。"""
+    body = body.replace("\r\n", "\\n").replace("\n", "\\n")
+    body = body.replace("\r", "\\r")
+    return body.replace("\t", "\\t")
+
+
+def _scan_js(code: str, repair: bool) -> tuple[list, str]:
+    r"""扫一遍 JS 源码，返回（缺陷列表，修好的源码或原文）。
+
+    缺陷 = 正则字面量 / 引号串里出现裸换行（JS 语法上绝对不合法，整块脚本报废）。
+    模板串（反引号）跨行合法，但里面 `${}` 插的又是真代码，必须跟着解析：
+    早前一版把模板串整段跳到下一个反引号，遇到 `a${x.map(i=>`<b>${i}</b>`).join('')}`
+    这种嵌套就提前出串，把 HTML 里的 `</label>` 当成断行正则，误判把好页面改坏。
+    """
+    defects: list[tuple[int, str, str]] = []
+    out: list[str] = []
+    stack: list[list] = []          # ["tpl"] / ["sub", 花括号深度]
+    i, n, line = 0, len(code), 1
+
+    def bump(seg: str) -> None:
+        nonlocal line
+        line += seg.count("\n")
+
+    while i < n:
+        c = code[i]
+        top = stack[-1] if stack else None
+
+        # ── 模板串内部：只有转义、反引号收尾、${ 进入插值 ──
+        if top is not None and top[0] == "tpl":
+            if c == "\\":
+                seg = code[i:i + 2]
+                bump(seg); out.append(seg); i += len(seg); continue
+            if c == "`":
+                stack.pop(); out.append(c); i += 1; continue
+            if c == "$" and code.startswith("${", i):
+                stack.append(["sub", 0]); out.append("${"); i += 2; continue
+            if c == "\n":
+                line += 1
+            out.append(c); i += 1; continue
+
+        # ── 代码态（顶层或 ${} 插值内）──
+        if top is not None and top[0] == "sub":
+            if c == "{":
+                top[1] += 1; out.append(c); i += 1; continue
+            if c == "}":
+                if top[1] == 0:
+                    stack.pop()
+                else:
+                    top[1] -= 1
+                out.append(c); i += 1; continue
+
+        if c == "\n":
+            line += 1
+            out.append(c); i += 1; continue
+
+        if c == "/" and code.startswith("//", i):
+            j = code.find("\n", i)
+            j = n if j < 0 else j
+            out.append(code[i:j]); i = j; continue
+
+        if c == "/" and code.startswith("/*", i):
+            j = code.find("*/", i + 2)
+            if j < 0:
+                out.append(code[i:]); break
+            seg = code[i:j + 2]
+            bump(seg); out.append(seg); i = j + 2; continue
+
+        if c == "/" and _regex_can_start(code, i):
+            end = _scan_regex_literal(code, i)
+            if end > 0:
+                body = code[i:end]
+                if "\r" in body or "\n" in body:
+                    defects.append((line, "正则", body[:60]))
+                    out.append(_escape_control_runs(body) if repair else body)
+                else:
+                    out.append(body)
+                bump(body); i = end; continue
+            out.append(c); i += 1; continue
+
+        if c == "`":
+            stack.append(["tpl"]); out.append(c); i += 1; continue
+
+        if c in "\"'":
+            j = i + 1
+            while j < n and code[j] != c and code[j] not in "\r\n":
+                if code[j] == "\\":
+                    j += 2
+                    continue
+                j += 1
+            if j < n and code[j] == c:
+                out.append(code[i:j + 1]); i = j + 1; continue
+            # 串在本行没闭合：换行后紧贴同一个引号（' <裸换行> '）直接补转义；
+            # 别的形状只认「两行以内还能闭合、中间没有语句分隔符」的，
+            # 免得把后面的代码吞进字符串
+            head = code[j:j + 3]
+            if head.startswith("\r\n" + c) or head.startswith("\n" + c):
+                step = 3 if head.startswith("\r\n" + c) else 2
+                defects.append((line, "字符串", code[i:j + step][:60]))
+                out.append((c + "\\n" + c) if repair else code[i:j + step])
+                line += 1; i = j + step; continue
+            k = code.find(c, j)
+            if k > 0 and code[j:k].count("\n") <= 2 and ";" not in code[j:k]:
+                body = code[i:k + 1]
+                defects.append((line, "字符串", body[:60]))
+                out.append(_escape_control_runs(body) if repair else body)
+                bump(code[j:k]); i = k + 1; continue
+            defects.append((line, "字符串", code[i:i + 60]))
+            out.append(c); i += 1; continue
+
+        out.append(c); i += 1
+
+    return defects, ("".join(out) if repair else code)
+
+
+def js_literal_defects(html: str) -> tuple[bool, str]:
+    """内联脚本里有没有跨行未闭合的正则/字符串字面量。体检用，不改内容。"""
+    for blk in _js_blocks(html):
+        defects, _ = _scan_js(blk, repair=False)
+        if defects:
+            line_no, kind, snippet = defects[0]
+            return False, ("页面脚本第 %d 行附近有未闭合的%s字面量（混进了裸换行）: %s；"
+                           "裸换行会让整块 <script> 语法报错、页面卡在加载"
+                           % (line_no, kind, snippet[:48]))
+    return True, ""
+
+
+def repair_js_text(code: str) -> tuple[str, int]:
+    """直接对一段 JS 源码做同样的还原，返回 (源码, 修复处数)。"""
+    defects, fixed = _scan_js(code or "", repair=True)
+    return fixed, len(defects) if fixed != (code or "") else 0
+
+
+def repair_js_literal_control_chars(html: str) -> tuple[str, int]:
+    """把内联脚本里被解成真换行的 \\n / \\r 还原成转义写法，返回 (HTML, 修复处数)。
+
+    幂等：修好的页面再跑一遍不会二次改动。
+    """
+    src = html or ""
+    total = 0
+    parts: list[str] = []
+    pos = 0
+    for m in _JS_BLOCK_RE.finditer(src):
+        attrs = m.group(1)
+        m_type = _JS_TYPE_ATTR_RE.search(attrs)
+        if re.search(r"\bsrc\s*=", attrs, re.I) or (
+                m_type and m_type.group(1).lower() not in _JS_TYPES):
+            continue          # 整块原样留在下一次切片里，pos 不动
+        parts.append(src[pos:m.start(2)])
+        body = m.group(2)
+        defects, fixed = _scan_js(body, repair=True)
+        if fixed != body:
+            total += len(defects)
+            parts.append(fixed)
+        else:
+            parts.append(body)
+        pos = m.end(2)
+    parts.append(src[pos:])
+    return "".join(parts), total
+
+
 def js_guards_ok(html: str) -> tuple[bool, str]:
     """检查内联 <script> 里有没有 JavaScript 不支持的裸 # 注释。
 
@@ -319,7 +576,7 @@ def js_guards_ok(html: str) -> tuple[bool, str]:
     或整行以 # 开头(shebang #! 放过)。命中即视为产物不可用。
     """
     text = html or ""
-    for blk in _JS_BLOCK_RE.findall(text):
+    for blk in _js_blocks(text):
         for pat in (_JS_BAD_INLINE, _JS_BAD_LINEHEAD):
             for m in pat.finditer(blk):
                 tail = (m.group(1) or "").strip()
@@ -331,7 +588,8 @@ def js_guards_ok(html: str) -> tuple[bool, str]:
                 return False, ("页面脚本第 %d 行附近有 JavaScript 不支持的裸 # 注释: %s；"
                                "裸 # 会让整块 <script> 语法报错、页面空白, 请改用 // 或 /* */"
                                % (line_no, tail[:40]))
-    return True, ""
+    # 再查一层：正则/引号串里混进裸换行 —— 同样是整块脚本报废, 页面卡在「加载中」
+    return js_literal_defects(text)
 
 
 def js_syntax_check(html: str) -> tuple[bool, str]:
@@ -349,7 +607,7 @@ def js_syntax_check(html: str) -> tuple[bool, str]:
     node = shutil.which("node")
     if not node:
         return True, ""
-    blocks = _JS_BLOCK_RE.findall(html or "")
+    blocks = _js_blocks(html)
     if not blocks:
         return True, ""
     tmp = pathlib.Path(tempfile.gettempdir()) / "smartkb_js_check.js"
@@ -414,7 +672,14 @@ def extract_html(text: str) -> str:
     j = t.lower().rfind("</html>")
     if j > -1:
         t = t[:j + len("</html>")]
-    return t.strip()
+    t = t.strip()
+    # 模板转义被 Python 吃掉时（\n 变成真换行）模型会照抄, 整块脚本语法报错、
+    # 页面卡在「加载中」；落盘前统一还原一次, 存量页面交给 scripts/repair_html_js.py
+    repaired, n_fix = repair_js_literal_control_chars(t)
+    if n_fix:
+        logger.warning("[extract_html] 还原了 %d 处字面量里的裸换行", n_fix)
+        t = repaired
+    return t
 
 
 def looks_like_refusal(text: str, min_len: int = 200) -> bool:
