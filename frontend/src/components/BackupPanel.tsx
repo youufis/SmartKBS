@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Alert, Button, Card, Checkbox, Descriptions, Popconfirm, Segmented, Space, Table, Tag, Typography } from 'antd'
+import { Alert, Button, Card, Checkbox, Descriptions, Popconfirm, Segmented, Space, Table, Tag, Tooltip, Typography } from 'antd'
 import { message } from '../utils/feedback'
 import {
-  DatabaseOutlined, DeleteOutlined, ReloadOutlined, RollbackOutlined, SaveOutlined,
+  DatabaseOutlined, DeleteOutlined, InfoCircleOutlined, ReloadOutlined, RollbackOutlined, SaveOutlined,
 } from '@ant-design/icons'
 import apiClient from '../api/client'
 
@@ -132,7 +132,7 @@ const StorageCard: React.FC = () => {
         <Descriptions.Item label={t('storageDbDir')}>
           <Space size={4} wrap>
             {Object.entries(info.db || {}).map(([name, size]) => (
-              <Tag key={name} color={size ? 'blue' : 'default'}>{name} {size ? mb(size) : '-'}</Tag>
+              <Tag key={name} color={size > 0 ? 'blue' : 'default'}>{name} {size > 0 ? mb(size) : '-'}</Tag>
             ))}
             {info.desktop_layout && Object.entries(info.legacy_db || {})
               .filter(([, size]) => (size || 0) > 0)
@@ -429,6 +429,14 @@ const BackupTableCard: React.FC = () => {
               { label: t('scopeConfigs'), value: 'config' },
             ]}
           />
+          {/* 降噪：原来这张整幅 info Alert 讲的正是旁边这个范围选择器——收进它的 Tooltip，
+              要选范围时悬停即得全文，平时不再占三行高。 */}
+          <Tooltip styles={{ root: { maxWidth: 520, lineHeight: 1.7 } }}
+            title={<><b>{t('mergedAlertTitle')}</b><br />{t('mergedAlertDesc')}</>}>
+            <Text type="secondary" tabIndex={0} style={{ fontSize: 12, cursor: 'default', whiteSpace: 'nowrap' }}>
+              <InfoCircleOutlined style={{ marginInlineEnd: 4 }} />{t('mergedAlertShort')}
+            </Text>
+          </Tooltip>
           <Checkbox checked={fullBackup} onChange={(e) => setFullBackup(e.target.checked)}>
             {t('backupScopeFull')}
           </Checkbox>
@@ -439,11 +447,11 @@ const BackupTableCard: React.FC = () => {
         </Space>
       }
     >
-      <Alert type="info" showIcon style={{ marginBottom: 8 }}
-        title={t('mergedAlertTitle')} description={t('mergedAlertDesc')} />
       <Text type="secondary" style={{ fontSize: 12 }}>
         {t('backupSummary', { n: backups.length, mb: meta.total_size_mb,
-          free: meta.disk_free_mb >= 0 ? meta.disk_free_mb : '-' })}
+          // 后端给的是 MB，文案单位是 GB——上一版把 60725.1 MB 直接印成"60725.1 GB"。
+          // 与上方存储卡的口径统一：GB、一位小数。
+          free: meta.disk_free_mb >= 0 ? (meta.disk_free_mb / 1024).toFixed(1) : '-' })}
         {' · '}{meta.dir}
       </Text>
       <Table<MergedRow>

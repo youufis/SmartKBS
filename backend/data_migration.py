@@ -45,7 +45,7 @@ MARKER_NAME = ".data_migration.json"
 #: 迁移前的原件留底目录（万一迁移出错，用户还能从这里拿回原文件）
 BACKUP_DIR_NAME = "_pre_migration_backup"
 
-_DB_FILES = ("smartkb.db", "questions.db")
+_DB_FILES = ("smartkb.db", "questions.db", "local_kb.db")   # 本地文库权威源（SQLite+FTS5），2026-11-29 起进备份/展示口径
 
 #: 老版本按「代码所在目录」存放的用户内容目录，桌面版覆盖安装会连着安装目录一起删。
 #: 迁移时逐个并入用户数据根（只补缺失文件、绝不覆盖）。Web/源码部署两者同路径 -> 自动跳过。
@@ -53,7 +53,8 @@ _DB_FILES = ("smartkb.db", "questions.db")
 #: 只是 backend/database.py 数据自愈清理脏行时的整行留底（需要时自己 mkdir），
 #: 历史上还堆过一批一次性手工 .db 副本 —— 2026-11-03 已确认为无用文件并清理，
 #: 再把它算进"内容目录"会让页面看起来像重要数据、还会误导整站备份口径。
-_CONTENT_TOPS = ("root", "stu", "question_media", "temp_uploads", "chat_assets", "ChatHistory")
+_CONTENT_TOPS = ("root", "stu", "question_media", "temp_uploads", "chat_assets", "ChatHistory",
+               "kb_files", "kb_vectors")   # 本地文库原件与向量集合：kb_files 随整站备份；kb_vectors 可重建、仅展示体积
 
 #: 历史顶层目录里、新版本已经并到 question_media 下面的一批
 _CONTENT_INTO_MEDIA = ("whiteboard_assets",)
@@ -565,6 +566,35 @@ def migrate_legacy_data() -> dict:
     return summary
 
 
+def staff_content_dirs() -> list[str]:
+    """教师/管理员的个人内容目录：以用户名命名的顶层目录（shared_assets 的"所有者目录树"口径）。
+
+    静态 _CONTENT_TOPS 只有 root（管理员共享目录）与 stu（学生树），教师目录
+    （youufis、chenshaofeng……）此前既不进"数据存放位置"展示、也不进整站备份——
+    教师的 html/portraits/downloads 会被无声漏掉。按 users 表点名，而不是扫存储根：
+    源码部署下 STORAGE_DIR 就是仓库根，扫目录会把 backend/frontend 当内容。
+    """
+    try:
+        db = Path(DB_DIR) / "smartkb.db"
+        if not db.exists():
+            return []
+        conn = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+        try:
+            rows = conn.execute("SELECT username FROM users WHERE role IN (0,1)").fetchall()
+        finally:
+            conn.close()
+    except Exception:
+        return []
+    names = []
+    for (u,) in rows:
+        name = str(u or "").strip()
+        if not name or name in _CONTENT_TOPS or Path(name).name != name or name.startswith("."):
+            continue
+        if (Path(STORAGE_DIR) / name).is_dir():
+            names.append(name)
+    return sorted(names)
+
+
 def storage_overview() -> dict:
     """当前数据落盘概览（自检/排查用）"""
     def _size(p: Path) -> int:
@@ -585,7 +615,8 @@ def storage_overview() -> dict:
         "config": _size(Path(STORAGE_DIR) / "system_config.json"),
         "legacy_config": {str(p): _size(p) for p in _legacy_config_candidates()},
         # 内容目录概况：页面要显示"数据在哪、多大"，并据此判断要不要做整站备份
-        "content": {name: _dir_brief(Path(STORAGE_DIR) / name) for name in _CONTENT_TOPS},
+        "content": {**{name: _dir_brief(Path(STORAGE_DIR) / name) for name in _CONTENT_TOPS},
+                    **{name: _dir_brief(Path(STORAGE_DIR) / name) for name in staff_content_dirs()}},
         "selfheal": _dir_brief(Path(STORAGE_DIR) / _SELFHEAL_DIR),
         "media_root": _dir_brief(Path(MEDIA_ROOT)),
         "upgrade_backups": _dir_brief(Path(STORAGE_DIR) / ".upgrade_backups"),
