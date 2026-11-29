@@ -1774,8 +1774,14 @@ def _force_unlink(path: Path) -> None:
 
 
 def _content_backup_pairs() -> list[tuple[Path, str]]:
-    """整站备份要附带的内容目录（相对 STORAGE_DIR 的名字）"""
-    names = ("root", "stu", "question_media", "temp_uploads", "chat_assets", "ChatHistory", "kb_files")
+    """整站备份要附带的内容目录（相对 STORAGE_DIR 的名字）
+
+    教师/管理员的用户名目录（root 之外的 youufis 等）不在静态清单里——
+    2026-11-29 前它们被整站备份无声漏掉，现按 users 表动态补齐。
+    """
+    from backend.data_migration import staff_content_dirs
+    names = ("root", "stu", "question_media", "temp_uploads", "chat_assets", "ChatHistory", "kb_files") \
+        + tuple(staff_content_dirs())
     out: list[tuple[Path, str]] = []
     for name in names:
         d = Path(STORAGE_DIR) / name
