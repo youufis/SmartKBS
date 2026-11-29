@@ -924,6 +924,26 @@ const toFormValues = (raw: Record<string, unknown>): Record<string, unknown> => 
   return v
 }
 
+// 数字/开关的宽容落型：只处理"同一个值、只是形态不对"——历史配置文件里数字常被
+// 写成 "8000" 这种字符串，后端本身就按 int(float(v)) 收。只认十进制字面量：
+// Number('0x10') 会给出 16（等于悄悄改了管理员写的数），'1,000' 会给出 NaN，
+// 这两种都不算容错，原样交给保存前自检去判。
+const DECIMAL_RE = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/
+const toNumberValue = (val: unknown): unknown => {
+  if (typeof val === 'number' || val === undefined || val === null || val === '') return val
+  const s = String(val).trim()
+  if (!DECIMAL_RE.test(s)) return val
+  const n = Number(s)
+  return Number.isFinite(n) ? n : val
+}
+const toBooleanValue = (val: unknown): unknown => {
+  if (typeof val === 'boolean' || val === undefined || val === null || val === '') return val
+  const s = String(val).trim().toLowerCase()
+  if (s === '1' || s === 'true') return true
+  if (s === '0' || s === 'false') return false
+  return val
+}
+
 // 表单值 -> 后端提交值：按 storage 落型（list 提交数组、csv 提交逗号串），
 // tags 逗号串与题型多行文本一并转换。**类型在这里兜底，控件不参与**。
 const toApiValues = (raw: Record<string, unknown>): Record<string, unknown> => {
@@ -957,6 +977,10 @@ const toApiValues = (raw: Record<string, unknown>): Record<string, unknown> => {
     } else if (storage === 'kv') {
       // kv 提交回对象：后端按 {名称: URL} 字典校验；无名行丢弃
       v[f.key] = kvToObject(v[f.key])
+    } else if (f.type === 'number' || f.type === 'float') {
+      v[f.key] = toNumberValue(v[f.key])
+    } else if (f.type === 'boolean') {
+      v[f.key] = toBooleanValue(v[f.key])
     }
   }
   if (typeof v['QUESTION_TYPES'] === 'string') {
@@ -991,14 +1015,31 @@ interface ShapeProblem {
   params?: Record<string, unknown>
 }
 
+interface ShapeCheckResult {
+  problems: ShapeProblem[]
+  // 表单收录了、但后端这次没返回的键：前端比后端新（升级后进程还是旧代码）的信号
+  notServed: string[]
+}
+
 const checkValueShapes = (
   values: Record<string, unknown>,
   meta: ConfigMeta | null,
-): ShapeProblem[] => {
+  servedKeys?: Set<string>,
+): ShapeCheckResult => {
   const problems: ShapeProblem[] = []
+  const notServed: string[] = []
   for (const f of GLOBAL_CONFIG_FIELDS) {
     const val = values[f.key]
     const storage = storageOf(f)
+    // 后端没返回这个键 = 这个后端不认识它（页面比后端新的新键，或已下线的键）。
+    // 把它算成"应为数字或开关值"会把整页保存永久拦死，提示语还把管理员指向
+    // "我填错了"——必须和真·格式错误分开。
+    // 判据用"后端有没有这个键"而不是"值是不是 undefined"：list/csv/kv 项在
+    // toApiValues 里总会被造出 [] / '' / {}，只看值会漏判，页脚与这里口径就散了。
+    if (servedKeys && servedKeys.size > 0 && !servedKeys.has(f.key)) {
+      notServed.push(f.key)
+      continue
+    }
     if (storage === 'list') {
       if (!Array.isArray(val)) {
         problems.push({ labelKey: f.labelKey, reasonKey: 'shapeExpectList' })
@@ -1046,7 +1087,7 @@ const checkValueShapes = (
       problems.push({ labelKey: f.labelKey, reasonKey: 'shapeExpectNumber' })
     }
   }
-  return problems
+  return { problems, notServed }
 }
 
 // ═══════════════════════════════════════════════
@@ -2595,6 +2636,16 @@ const SystemConfigPage: React.FC = () => {
   // ── 把配置灌进表单并记下快照（快照用于脏值统计与「放弃修改」） ──
   const applyConfig = useCallback((raw: Record<string, unknown>) => {
     const formValues = toFormValues(raw)
+    // setFieldsValue 是"合并"而不是"替换"：后端不再返回的键会在 store 里留下旧值。
+    // 后果不是好看与否——脏值对比会把这些残留当成"改了没保存"，页面上永远挂着
+    // N 项未保存，保存时又被当成管理员的改动整批发出去。所以先把 store 对齐到
+    // 后端本次真实返回的键，再灌新值。
+    const stale = Object.keys(form.getFieldsValue(true)).filter((k) => !(k in formValues))
+    if (stale.length) {
+      const cleared: Record<string, undefined> = {}
+      for (const k of stale) cleared[k] = undefined
+      form.setFieldsValue(cleared)
+    }
     loadedRef.current = formValues
     setDirty([])
     form.setFieldsValue(formValues)
@@ -2809,7 +2860,8 @@ const SystemConfigPage: React.FC = () => {
       return
     }
     // 提交形态自检：类型/上限不符就地拦下，不发请求（后端对这些只会 400 或整键丢弃）
-    const problems = checkValueShapes(values, meta)
+    const servedKeys = new Set(Object.keys(config))
+    const { problems, notServed } = checkValueShapes(values, meta, servedKeys)
     if (problems.length) {
       message.error(t('shapeAssertFailed', {
         items: problems
@@ -2817,6 +2869,25 @@ const SystemConfigPage: React.FC = () => {
           .join('、'),
       }))
       return
+    }
+    // 后端不认识的键不提交（旧后端只会记一行"无校验规则已忽略"），并且要说清为什么改不动。
+    // 更糟的是"管理员改的正好是后端不认识的项"：提交上去被整键丢弃、页面照样提示已保存，
+    // 下次打开又变回去——这种"改了不生效"必须点名，不能只报个成功。
+    if (notServed.length) {
+      // 没改过、后端又不认识的键不提交；明确改过的照旧发出去（旧后端会整键忽略）
+      for (const key of notServed) { if (!dirty.includes(key)) delete values[key] }
+    }
+    const ignoredEdits = servedKeys.size > 0 ? dirty.filter((k) => !servedKeys.has(k)) : []
+    if (notServed.length || ignoredEdits.length) {
+      message.warning(ignoredEdits.length
+        ? t('shapeBackendNotServedEdited', {
+            n: notServed.length,
+            m: ignoredEdits.length,
+            items: ignoredEdits
+              .map((k) => t(GLOBAL_CONFIG_FIELDS.find((f) => f.key === k)?.labelKey || k))
+              .join('、'),
+          })
+        : t('shapeBackendNotServed', { n: notServed.length }), 10)
     }
     // 涉及安全面/难以回退的项（关防护、改 IP 黑名单、开自动同步）改动后要求二次确认
     const risky = GLOBAL_CONFIG_FIELDS.filter((f) => f.danger && dirty.includes(f.key))
@@ -2879,6 +2950,12 @@ const SystemConfigPage: React.FC = () => {
   // 后端返回的配置键里，本表单没收录、也没有专属管理入口的那些（正常应为空）
   const knownKeys = new Set(GLOBAL_CONFIG_FIELDS.map((f) => f.key))
   const unknownKeys = Object.keys(config).filter((k) => !knownKeys.has(k) && !MANAGED_ELSEWHERE_KEYS.includes(k))
+  // 反方向：本表单收录、后端却没返回的键，与 checkValueShapes 的 notServed 同一口径。
+  // 配置加载完才有意义（空 config 会把 216 项全算成缺，反而把人误导）
+  const servedKeys = new Set(Object.keys(config))
+  const notServedKeys = servedKeys.size
+    ? GLOBAL_CONFIG_FIELDS.map((f) => f.key).filter((k) => !servedKeys.has(k))
+    : []
 
   // ── 合成模型 ↔ 音色 联动 ──
   // 音色与模型必须配对（实测跨模型报 411），所以换模型时清单和当前值都要跟着换
@@ -3890,7 +3967,20 @@ const SystemConfigPage: React.FC = () => {
                           {unknownKeys.length
                             ? <Text type="warning">{t('unknownKeys', { n: unknownKeys.length })}</Text>
                             : <Text type="secondary">{t('unknownKeysOk', { n: GLOBAL_CONFIG_FIELDS.length })}</Text>}
+                          {notServedKeys.length > 0 && (
+                            <Text type="warning" style={{ marginLeft: 8 }}>
+                              {t('notServedKeys', { n: notServedKeys.length })}
+                            </Text>
+                          )}
                         </div>
+                        {advOpen && notServedKeys.length > 0 && (
+                          <div style={{ marginTop: 6 }}>
+                            <Text type="warning" style={{ fontSize: 12 }}>{t('notServedKeysHint')}</Text>
+                            <pre style={{ fontSize: 12, margin: '6px 0 0', padding: 8, borderRadius: 4, background: 'var(--bg-layout)', maxHeight: 160, overflow: 'auto' }}>
+                              {notServedKeys.join('\n')}
+                            </pre>
+                          </div>
+                        )}
                         {advOpen && (
                           <div style={{ marginTop: 6 }}>
                             <Text type="secondary" style={{ fontSize: 12 }}>{t('unknownKeysHint')}</Text>
