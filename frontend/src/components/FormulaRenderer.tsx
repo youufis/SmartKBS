@@ -171,6 +171,116 @@ const LATEX_CMDS = new Set<string>([
   'xrightharpoondown', 'xrightharpoonup', 'xrightleftarrows', 'xrightleftharpoons', 'xtofrom', 'xtwoheadleftarrow', 'xtwoheadrightarrow', 'yen',
   'zeta', 'Zeta',
 ])
+/**
+ * 公式语法归一：把「LaTeX 合法、KaTeX 不认」的写法换成等价写法（与后端
+ * backend/math_text.normalize_math_syntax 同源，改动请同步两边）。
+ * - siunitx：\SI/\qty{x}{u} → x\,\text{u}；\unit{u} → \text{u}
+ * - amsmath 环境：equation/align/gather/eqnarray(/\\*) → aligned/gathered（行内也合法）
+ * - 标签：\label / \nonumber / \notag 去掉
+ */
+const UNIT_TEXT: Record<string, string> = {
+  meter: 'm', metre: 'm', second: 's', kilogram: 'kg', gram: 'g', ampere: 'A',
+  kelvin: 'K', mole: 'mol', mol: 'mol', candela: 'cd', newton: 'N', joule: 'J',
+  watt: 'W', pascal: 'Pa', hertz: 'Hz', coulomb: 'C', volt: 'V', farad: 'F',
+  ohm: '\\Omega', siemens: 'S', weber: 'Wb', tesla: 'T', henry: 'H', lumen: 'lm',
+  lux: 'lx', becquerel: 'Bq', gray: 'Gy', sievert: 'Sv', katal: 'kat',
+  liter: 'L', litre: 'L', degree: '°', celsius: '℃', fahrenheit: '℉',
+  electronvolt: 'eV', angstrom: 'Å', minute: 'min', hour: 'h', day: 'd',
+  tonne: 't', bar: 'bar', percent: '%', arcminute: '′', arcsecond: '″',
+  neper: 'Np', bel: 'B', decibel: 'dB', knot: 'kn',
+}
+const UNIT_PREFIX: Record<string, string> = {
+  yocto: 'y', zepto: 'z', atto: 'a', femto: 'f', pico: 'p', nano: 'n',
+  micro: 'μ', milli: 'm', centi: 'c', deci: 'd', deca: 'da', hecto: 'h',
+  kilo: 'k', mega: 'M', giga: 'G', tera: 'T', peta: 'P', exa: 'E',
+}
+const ENV_MAP: Record<string, string> = {
+  equation: 'aligned', 'equation*': 'aligned', align: 'aligned', 'align*': 'aligned',
+  alignat: 'alignedat', 'alignat*': 'alignedat', flalign: 'aligned', 'flalign*': 'aligned',
+  gather: 'gathered', 'gather*': 'gathered', 'multline': 'gathered', 'multline*': 'gathered',
+  eqnarray: 'aligned', 'eqnarray*': 'aligned',
+}
+/** KaTeX 认的环境（demoteUnsupported 用它判断要不要把整段环境拆掉） */
+const KNOWN_ENVS = new Set([
+  'aligned', 'alignedat', 'gathered', 'cases', 'array', 'matrix', 'pmatrix',
+  'bmatrix', 'Bmatrix', 'vmatrix', 'Vmatrix', 'smallmatrix', 'subarray', 'split',
+])
+
+function unitToText(unit: string): string {
+  let u = (unit || '').trim()
+  u = u.replace(/\\squared/g, '²').replace(/\\cubed/g, '³')
+  u = u.replace(/\\per/g, '/').replace(/\\cdot/g, '·').replace(/\\times/g, '×')
+  u = u.replace(/\\degreeCelsius/g, '℃').replace(/\\degree/g, '°')
+  u = u.replace(/[{}]/g, '')
+  // 词头与单位可能拆成两个宏（\\kilo\\gram），也可能连写（\\kilogram），两种都要认
+  const tokens = u.match(/\\[a-zA-Z]+|[^\\]+/g) || []
+  const out: string[] = []
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i]
+    if (!tok.startsWith('\\')) { out.push(tok); continue }
+    const name = tok.slice(1)
+    const next = tokens[i + 1] && tokens[i + 1].startsWith('\\') ? tokens[i + 1].slice(1) : ''
+    if (UNIT_PREFIX[name] && UNIT_TEXT[next]) { out.push(UNIT_PREFIX[name] + UNIT_TEXT[next]); i++; continue }
+    let done = false
+    for (const pfx of Object.keys(UNIT_PREFIX)) {
+      if (name.startsWith(pfx) && UNIT_TEXT[name.slice(pfx.length)]) { out.push(UNIT_PREFIX[pfx] + UNIT_TEXT[name.slice(pfx.length)]); done = true; break }
+    }
+    if (!done) out.push(UNIT_TEXT[name] ?? UNIT_PREFIX[name] ?? name)
+  }
+  return out.join('').replace(/\s+/g, '')
+}
+
+export function normalizeMathSyntax(src: string): string {
+  if (!src || !src.includes('\\')) return src
+  let t = src
+  t = t.replace(/\\SIrange\s*\{([^{}]*)\}\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g,
+    (_m, a: string, b: string, u: string) => `${a}\\text{–}${b}\\,\\text{${unitToText(u)}}`)
+  t = t.replace(/\\(?:SI|qty)\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g,
+    (_m, a: string, u: string) => `${a}\\,\\text{${unitToText(u)}}`)
+  t = t.replace(/\\unit\s*\{([^{}]*)\}/g, (_m, u: string) => `\\text{${unitToText(u)}}`)
+  for (const [oldEnv, newEnv] of Object.entries(ENV_MAP)) {
+    t = t.split(`\\begin{${oldEnv}}`).join(`\\begin{${newEnv}}`)
+    t = t.split(`\\end{${oldEnv}}`).join(`\\end{${newEnv}}`)
+  }
+  t = t.replace(/\\(?:label|nonumber|notag)\b\s*(?:\{[^{}]*\})?/g, '')
+  t = t.replace(/\\intertext\s*\{([^{}]*)\}/g, (_m, x: string) => `\\text{${x}}`)
+  return t
+}
+
+/**
+ * 兜底降级：把 KaTeX 不认识的命令/环境就地"抹平"，避免整段公式变成红字原文。
+ * - 未知环境 \begin{tikzpicture}…\end{tikzpicture} → 只留内容
+ * - 未知命令 \foo{参数} → 参数；\foo → 空
+ * 只处理公式段内的内容，限定在 KaTeX 白名单之外的命令。
+ */
+export function demoteUnsupported(src: string): string {
+  if (!src || !src.includes('\\')) return src
+  const stripUnknownEnv = (t: string) =>
+    t.replace(/\\begin\{([A-Za-z*]+)\}([\s\S]*?)\\end\{\1\}/g, (whole, env: string, body: string) =>
+      KNOWN_ENVS.has(env) ? whole : body)
+  const cleanSpan = (body: string) => {
+    let b = stripUnknownEnv(body)
+    b = b.replace(/\\([A-Za-z]+)\s*\{([^{}]*)\}/g, (whole, cmd: string, arg: string) =>
+      LATEX_CMDS.has(cmd) || cmd === 'begin' || cmd === 'end' ? whole : arg)
+    b = b.replace(/\\([A-Za-z]+)/g, (whole, cmd: string) => (LATEX_CMDS.has(cmd) ? whole : ''))
+    return b
+  }
+  const spans = mathSpans(src)
+  if (!spans.length) return src
+  const pieces: string[] = []
+  let pos = 0
+  for (const [a, b] of spans) {
+    if (a < pos) continue
+    const openLen = src.slice(Math.max(0, a - 2), a) === '$$' || src.slice(Math.max(0, a - 2), a) === '\\(' || src.slice(Math.max(0, a - 2), a) === '\\[' ? 2 : 1
+    if (a - openLen < pos) continue
+    pieces.push(src.slice(pos, a - openLen))
+    pieces.push(src.slice(a - openLen, a) + cleanSpan(src.slice(a, b)) + src.slice(b, b + openLen))
+    pos = b + openLen
+  }
+  pieces.push(src.slice(pos))
+  return pieces.join('')
+}
+
 const MATHISH = new Set('{}^_\\$0123456789'.split(''))
 const FENCE_SPLIT = /(```[\s\S]*?```|~~~[\s\S]*?~~~)/g
 const TAIL_LETTERS = /^[A-Za-z]+/
@@ -327,8 +437,10 @@ function maskDollars(text: string): string {
 
 export function normalizeMath(src: string): string {
   if (!src) return src
-  // 先把被 JSON 转义吃掉的 LaTeX 命令还原回来（存量数据兜底，见 repairMathEscapes）
-  let text = repairMathEscapes(src).replace(/\r\n/g, '\n')
+  // 顺序：语法归一（siunitx / amsmath 环境）→ 兜底降级（未知命令）→ 转义还原
+  let text = normalizeMathSyntax(src)
+  text = demoteUnsupported(text)
+  text = repairMathEscapes(text).replace(/\r\n/g, '\n')
   // \(\) -> $：旧实现用 [^)] 排除右括号，凡是公式里带 ")"（\(f(0)=3\)、\times(-1)）
   // 就整段匹配不上，公式原样显示成文本 —— 改成非贪婪吃到第一个 \)，跨空行则不动。
   text = text.replace(/\\\(([\s\S]+?)\\\)/g, (whole, g) =>
@@ -492,7 +604,7 @@ interface FormulaRendererProps {
  * "配置变了"，于是把整棵 Markdown AST 连同 KaTeX 重新解析渲染一遍。
  * 试题管理一屏 50 行、每行 1-2 个实例，点一个勾选框就要重解析上百篇文档（实测卡 1 秒）。
  */
-const REHYPE_PLUGINS = [rehypeKatex]
+const REHYPE_PLUGINS: PluggableList = [[rehypeKatex, { errorColor: '#8c8c8c' }]]
 const REMARK_PLUGINS_GFM: PluggableList = [remarkGfm, remarkMath]
 const REMARK_PLUGINS_MATH: PluggableList = [remarkMath]
 /** 行内模式默认只有 img 覆盖，提到模块级供无自定义 components 的调用方共用 */
@@ -539,7 +651,7 @@ function renderInlineMathSegments(src: string): React.ReactNode[] | null {
       out.push(
         <span
           key={`m-${m.index}`}
-          dangerouslySetInnerHTML={{ __html: katex.renderToString(m[1], { throwOnError: false, displayMode: false }) }}
+          dangerouslySetInnerHTML={{ __html: katex.renderToString(m[1], { throwOnError: false, displayMode: false, errorColor: '#8c8c8c' }) }}
         />,
       )
     }

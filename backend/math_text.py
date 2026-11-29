@@ -897,6 +897,117 @@ def needs_math_repair(text: str) -> bool:
     return bool(_OVER_ESCAPED_RE.search(text))
 
 
+# ════════════════════ 六、公式语法归一（siunitx / amsmath 环境 / 标签） ════════════════════
+
+"""把"LaTeX 全集里合法、KaTeX 不认"的写法换成等价写法。
+
+实测（KaTeX 0.17 + mhchem）：\\SI{5}{\\meter} 直接报 Undefined control sequence，
+\\begin{align*} / \\begin{equation} 在行内数学里报"只能用于 display"，\\label / \\nonumber
+也都不认。这些写法在 Word 稿、教辅、AI 输出里都很常见，所以统一在**入口**换成
+KaTeX 认得的等价形式，而不是等渲染时报错（一报错整段就是红字原文）。
+
+只做"等价且无损"的替换：不改数学含义，不动普通文字，幂等。
+- siunitx：\\SI/\\qty{x}{u} → x\\,\\text{u}；\\unit{u} → \\text{u}；\\SIrange → a\\text{–}b\\,\\text{u}
+- amsmath 环境：equation/align/gather/eqnarray(/\\*) → aligned/gathered（行内也合法）；
+  alignat → alignedat
+- 标签类：\\label{} / \\nonumber / \\notag / \\intertext{} 去掉（KaTeX 无对应）
+- 其余保持原样，交给渲染层的降级链
+"""
+
+#: siunitx 单位宏 → 纯文本（KaTeX 的 \text 里不能出现 \meter 这类命令）
+_UNIT_TEXT = {
+    "meter": "m", "metre": "m", "second": "s", "kilogram": "kg", "gram": "g",
+    "ampere": "A", "kelvin": "K", "mole": "mol", "mol": "mol", "candela": "cd",
+    "newton": "N", "joule": "J", "watt": "W", "pascal": "Pa", "hertz": "Hz",
+    "coulomb": "C", "volt": "V", "farad": "F", "ohm": "\\Omega", "siemens": "S",
+    "weber": "Wb", "tesla": "T", "henry": "H", "lumen": "lm", "lux": "lx",
+    "becquerel": "Bq", "gray": "Gy", "sievert": "Sv", "katal": "kat",
+    "liter": "L", "litre": "L", "degree": "°", "celsius": "℃", "fahrenheit": "℉",
+    "electronvolt": "eV", "angstrom": "Å", "minute": "min", "hour": "h",
+    "day": "d", "tonne": "t", "bar": "bar", "percent": "%", "arcminute": "′",
+    "arcsecond": "″", "neper": "Np", "bel": "B", "decibel": "dB", "knot": "kn",
+}
+#: siunitx 词头
+_UNIT_PREFIX = {
+    "yocto": "y", "zepto": "z", "atto": "a", "femto": "f", "pico": "p", "nano": "n",
+    "micro": "μ", "milli": "m", "centi": "c", "deci": "d", "deca": "da", "hecto": "h",
+    "kilo": "k", "mega": "M", "giga": "G", "tera": "T", "peta": "P", "exa": "E",
+}
+_UNIT_CMD = re.compile(r"\\([a-zA-Z]+)")
+
+
+def _unit_to_text(unit: str) -> str:
+    """把 siunitx 的单位表达式翻成纯文本：\\meter\\per\\second → m/s，\\kilo\\gram → kg"""
+    u = (unit or "").strip()
+    u = u.replace("\\squared", "²").replace("\\cubed", "³")
+    u = u.replace("\\per", "/").replace("\\cdot", "·").replace("\\times", "×")
+    u = u.replace("\\degreeCelsius", "℃").replace("\\degree", "°")
+    u = u.replace("{", "").replace("}", "")
+    # 词头与单位可能被拆成两个宏（\\kilo\\gram），也可能连写（\\kilogram），两种都要认
+    tokens = re.findall(r"\\[a-zA-Z]+|[^\\]+", u)
+    out: list[str] = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok.startswith("\\"):
+            name = tok[1:]
+            nxt = tokens[i + 1][1:] if i + 1 < len(tokens) and tokens[i + 1].startswith("\\") else ""
+            if name in _UNIT_PREFIX and nxt in _UNIT_TEXT:
+                out.append(_UNIT_PREFIX[name] + _UNIT_TEXT[nxt])
+                i += 2
+                continue
+            for pfx, sym in _UNIT_PREFIX.items():
+                if name.startswith(pfx) and name[len(pfx):] in _UNIT_TEXT:
+                    out.append(sym + _UNIT_TEXT[name[len(pfx):]])
+                    break
+            else:
+                if name in _UNIT_TEXT:
+                    out.append(_UNIT_TEXT[name])
+                elif name in _UNIT_PREFIX:
+                    out.append(_UNIT_PREFIX[name])
+                else:
+                    out.append(name)          # 认不出就保留名字，至少不再是命令
+        else:
+            out.append(tok)
+        i += 1
+    return re.sub(r"\s+", "", "".join(out))
+
+_SI_TWO = re.compile(r"\\(?:SI|qty)\s*\{([^{}]*)\}\s*\{([^{}]*)\}")
+_SI_RANGE = re.compile(r"\\SIrange\s*\{([^{}]*)\}\s*\{([^{}]*)\}\s*\{([^{}]*)\}")
+_UNIT = re.compile(r"\\unit\s*\{([^{}]*)\}")
+_LABEL = re.compile(r"\\(?:label|nonumber|notag)\b\s*(?:\{[^{}]*\})?")
+_INTERTEXT = re.compile(r"\\intertext\s*\{([^{}]*)\}")
+_ENV_MAP = {
+    "equation": "aligned", "equation*": "aligned",
+    "align": "aligned", "align*": "aligned",
+    "alignat": "alignedat", "alignat*": "alignedat",
+    "flalign": "aligned", "flalign*": "aligned",
+    "gather": "gathered", "gather*": "gathered",
+    "multline": "gathered", "multline*": "gathered",
+    "eqnarray": "aligned", "eqnarray*": "aligned",
+}
+
+
+def normalize_math_syntax(text: str) -> str:
+    """把 KaTeX 不认但语义明确的写法换成等价写法（幂等，普通文字不动）"""
+    if not isinstance(text, str) or "\\" not in text:
+        return text
+    out = text
+    # siunitx：先 range 再单体，避免 \SIrange 被 \SI 规则截胡
+    out = _SI_RANGE.sub(lambda m: "%s\\text{–}%s\\,\\text{%s}" % (
+        m.group(1), m.group(2), _unit_to_text(m.group(3))), out)
+    out = _SI_TWO.sub(lambda m: "%s\\,\\text{%s}" % (m.group(1), _unit_to_text(m.group(2))), out)
+    out = _UNIT.sub(lambda m: "\\text{%s}" % _unit_to_text(m.group(1)), out)
+    # amsmath 环境 → KaTeX 环境（行内也合法）
+    for old, new in _ENV_MAP.items():
+        out = out.replace("\\begin{%s}" % old, "\\begin{%s}" % new)
+        out = out.replace("\\end{%s}" % old, "\\end{%s}" % new)
+    # 标签类
+    out = _LABEL.sub("", out)
+    out = _INTERTEXT.sub(lambda m: "\\text{%s}" % m.group(1), out)
+    return out
+
+
 def _looks_like_json_blob(text: str) -> bool:
     """整段是一个 JSON 对象/数组？这类文本要先解析再逐字段修，不能就地折反斜杠"""
     if text[:1] not in ("{", "["):
@@ -917,7 +1028,10 @@ def repair_math_text(text: str) -> str:
     必须先解析、只改字符串叶子、再回写（见 scripts/repair_math_escapes.py 的 repair_value
     与 question_parse.repair_questions）。
     """
-    if not isinstance(text, str) or not needs_math_repair(text):
+    if not isinstance(text, str) or not text:
+        return text
+    text = normalize_math_syntax(text)
+    if not needs_math_repair(text):
         return text
     if _looks_like_json_blob(text):
         return text

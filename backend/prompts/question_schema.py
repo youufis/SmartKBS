@@ -44,7 +44,16 @@ LATEX_RULE = r"""━━━━ 公式标记规则 ━━━━
 涉及数学、物理、化学公式时使用 LaTeX 语法：行内 $...$，独立 $$...$$，化学式 $\ce{H2O}$。
 **LaTeX 的反斜杠在 JSON 字符串里要多叠一层**：分数就写 "$\\frac{1}{2}$"（不是 "$\frac{1}{2}$"），
 少叠一层等于把整份 JSON 打废 —— 一批题一道都进不了题库。
-普通文字内容里不要出现 $ 符号。"""
+普通文字内容里不要出现 $ 符号。
+
+写法安全清单（渲染器是 KaTeX，下列写法都认；清单外的命令会原样显示，等于白写）：
+- 常用：\frac \sqrt \pm \times \div \cdot \le \ge \ne \approx \infty \sum \prod \int \lim
+- 向量与标注：\vec \bar \hat \overrightarrow \overline；希腊字母直接写 \alpha \beta \Delta \theta \lambda \mu \pi \omega
+- 单位：用 \pu{5 m/s} 或 \text{m/s}；**不要用 \SI / \qty / \unit**（渲染不支持，会被当成未知命令）
+- 多行推导（方程组、多步变形）：单独成段用 $$...$$ 包，环境只用 aligned / gathered / cases / matrix 系列；
+  **不要在 $...$ 里写 \begin{align*} 或 \begin{equation}**，也不要写 \label / \nonumber / \tag
+- 化学：统一用 \ce{H2SO4}、\ce{2H2 + O2 -> 2H2O}、\ce{CH3COOH <=> CH3COO- + H+}
+- 图形（电路 / 流程图 / 装置）不要用 \tikz 或 \chemfig —— 这些交给 figure_spec / svg_code"""
 
 EXPLANATION_RULE = """━━━━ 解析（explanation）怎么写 ━━━━
 只写**正式解法**，按「抓什么条件 → 思路 → 关键步骤 → 结论（为什么选它、其它选项错在哪）」的顺序写。
