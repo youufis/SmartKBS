@@ -38,6 +38,7 @@
 > 📌 **Highlights of V9.3.0** (outline · grouped by feature)
 >
 > - 📚 **Knowledge base & AI chain**: new standalone local library (upload / folders / trash; keyword + vector hybrid retrieval with citations); one fixed chain for every feature — cloud KB → local library → LLM, identical across sync / streaming / async; tiers decoupled (the AI tier only picks the generation engine, a local model still uses the cloud KB); embedding channel cloud or local; unified status chips on teacher pages
+> - 📚 **Local library · review polish**: tables fit narrow screens and follow the dark theme, debounced search, policy notices demoted to low-noise hints; batch move / re-index / remove; chunked preview paging with quick actions in the detail drawer; search test with adjustable recall and click-through to sources; audit entries now name the operator; upload quota is race-safe and file replacement is atomic; teacher folders join full-site backups and the storage overview lists every local-library database and folder
 > - 🧠 **Companion, assistant & chat UX**: multi-turn context fixed, long-term memory settles as you chat; teaching snapshot injected automatically; per-message copy / regenerate, mobile sidebar drawer, multi-theme support
 > - 🛡 **Care & notifications**: sensitive signals comforted immediately and surfaced to administrators; notifications delivered at login, personalised copy, milestone & weak-point reminders, auto-archived
 > - 🧾 **Authoring, composing & figures**: structured output imported into the bank in one click; compose cards merged with a rule / AI engine switch; one quality gate for images with deterministic charts and readable placeholders you can regenerate
@@ -467,8 +468,9 @@ Download directory file management:
 
 A knowledge-base module fully independent from the File Center / Resource Center, used by AI retrieval and citations.
 
-- Upload and organise: md / txt / docx / pdf; one-level folders (Exams / Textbooks / Lesson plans…); 30-day trash
-- Retrieval: SQLite FTS keywords + Chroma vectors (cloud or local models) with source citations
+- Upload and organise: md / txt / docx / pdf; one-level folders (Exams / Textbooks / Lesson plans…); batch move / re-index / remove; 30-day trash
+- Retrieval: SQLite FTS keywords + Chroma vectors (cloud or local models) with source citations; search test with adjustable recall and click-through to the source document
+- Audit: per-document action records (upload / move / re-index / replace…) with the operator
 - Position in the chain: cloud Bailian KB → local library → direct LLM
 - Backup: originals and index are part of full backups; vectors can be rebuilt from the originals
 - Visible state: the shared status chips show which chain and model are active
@@ -1263,6 +1265,7 @@ Current version **9.3.0**. Only changes a reader can notice are listed; per-comm
 - 🔗 **One chain**: fixed as cloud KB → local library → LLM; authoring, lesson prep, whiteboards and every other feature share the same retrieval funnel, with async calls matching sync / streaming
 - 🔀 **Decoupled tiers**: the AI tier no longer bypasses retrieval, so a local model still uses the cloud and local knowledge bases
 - 🧭 **Visible wiring & citations**: unified status chips on teacher pages show the active model, path and degradation reason; KB sources shown in companion / assistant answers
+- 📚 **Local library · review polish**: tables fit narrow screens and follow the dark theme, debounced search; policy notices (trash / vector coverage) demoted to low-noise hints; chunked preview paging and quick actions in the detail drawer; batch move / re-index / remove; search test with adjustable recall, one-click content search and click-through to sources; audit entries carry the operator and localized action names; vector-index rebuild is audited and spells out its blast radius
 
 **🧠 Companion, assistant & chat UX**
 
@@ -1300,6 +1303,7 @@ Current version **9.3.0**. Only changes a reader can notice are listed; per-comm
 
 - 🔧 **Settings**: new Subjective-Question Grading section (spot-check rate, engine throttling); blocked saves now name the offending field and scroll to it; secret inputs are protected from browser autofill
 - 🧹 **Backups**: read-only legacy assets no longer block backup deletion; backup and restore stop propagating the read-only flag, and a failed delete names the blocker and the next step
+- 🗂 **Full-site backup & storage overview**: teacher folders now join full-site backups (previously missed); the storage overview lists every local-library database and folder, with the disk-free unit fixed; the two-scope notice moved into a hover hint beside the scope selector
 - 📜 **Licence**: bilingual (ZH/EN) copyright notice added to LICENSE; the Chinese text prevails
 
 **🧩 Skill & scene governance**
