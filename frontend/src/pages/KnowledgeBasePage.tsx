@@ -3,11 +3,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Alert, Button, Card, Col, Descriptions, Drawer, Dropdown, Empty, Grid, Input, Modal,
-  Progress, Row, Select, Space, Statistic, Table, Tabs, Tag, theme, Tooltip, Typography, message,
+  Progress, Row, Select, Space, Statistic, Table, Tabs, Tag, theme, Tooltip, Typography,
 } from 'antd'
+import { message, modalApi } from '../utils/feedback'
 import type { ColumnsType } from 'antd/es/table'
 import {
-  CloudUploadOutlined, DatabaseOutlined, DeleteOutlined, FolderOpenOutlined, FolderOutlined, PlusOutlined,
+  CloudUploadOutlined, DatabaseOutlined, DeleteOutlined, DownloadOutlined, FolderOpenOutlined, FolderOutlined, PlusOutlined,
   ExclamationCircleOutlined, InfoCircleOutlined, MoreOutlined, ReloadOutlined, SearchOutlined, SettingOutlined,
 } from '@ant-design/icons'
 import { kbApi } from '../api/kb'
@@ -51,10 +52,12 @@ export default function KnowledgeBasePage() {
   const [loading, setLoading] = useState(false)
   const [disabled, setDisabled] = useState(false)
   const [q, setQ] = useState('')
+  const [dq, setDq] = useState('')
   const [status, setStatus] = useState('')
   const [scope, setScope] = useState('all')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
+  const [sort, setSort] = useState<{ field: string; order: 'asc' | 'desc' } | null>(null)
   const [tab, setTab] = useState('docs')
   const [folders, setFolders] = useState<{ items: any[]; uncategorized: number }>({ items: [], uncategorized: 0 })
   const [folderId, setFolderId] = useState('all')
@@ -70,10 +73,16 @@ export default function KnowledgeBasePage() {
   const [queue, setQueue] = useState<QItem[]>([])
   const [detail, setDetail] = useState<any>(null)
   const [detailOpen, setDetailOpen] = useState(false)
+  const detailOpenRef = useRef(false)
+  useEffect(() => { detailOpenRef.current = detailOpen }, [detailOpen])
   const [testOpen, setTestOpen] = useState(false)
   const [testQ, setTestQ] = useState('')
   const [testRes, setTestRes] = useState<any>(null)
   const [testLoading, setTestLoading] = useState(false)
+  const [testK, setTestK] = useState(8)
+  const [previewLoading, setPreviewLoading] = useState(false)
+  const [batchMoveOpen, setBatchMoveOpen] = useState(false)
+  const [batchFolder, setBatchFolder] = useState('none')
   const [rebuildOpen, setRebuildOpen] = useState(false)
   const [refillBusy, setRefillBusy] = useState(false)
   const [purgeTarget, setPurgeTarget] = useState<KbDoc | null>(null)
@@ -87,6 +96,8 @@ export default function KnowledgeBasePage() {
   }, [])
   const isAdmin = me?.role === 'admin'
   const { token } = theme.useToken()
+  // 弹层/提示走 utils/feedback 统一出口：AntdFeedbackHolder 已把 App.useApp 实例注入代理，
+  // 与全站 61 个页面同一口径；直接 import antd 静态方法则不跟随主题（v9.3 控制台报错的根因）
 
   // 限制来自后端配置（stats.caps），前端不再写死格式/大小
   const caps = stats?.caps
@@ -108,10 +119,18 @@ export default function KnowledgeBasePage() {
     ? Math.max(0, stats.ready - (stats.vec_docs || 0))
     : 0
 
+  // q 只驱动输入框；进参数表的是 300ms 静默后的 dq。中文输入法逐字上屏时，
+  // 老写法每敲一个字就发一次 /api/kb/docs，请求风暴且列表闪烁。
+  useEffect(() => {
+    const timer = setTimeout(() => setDq(q.trim()), 300)
+    return () => clearTimeout(timer)
+  }, [q])
+
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true)
     try {
-      const r = await kbApi.docs({ q, status, scope, folder: folderId, page, page_size: pageSize })
+      const r = await kbApi.docs({ q: dq, status, scope, folder: folderId, page, page_size: pageSize,
+        sort: sort?.field || '', order: sort?.order || '' })
       if ((r as any).detail) throw new Error((r as any).detail)
       setDocs(r.items || [])
       setTotal(r.total || 0)
@@ -126,7 +145,7 @@ export default function KnowledgeBasePage() {
     } finally {
       if (!silent) setLoading(false)
     }
-  }, [q, status, scope, folderId, page, pageSize, t])
+  }, [dq, status, scope, folderId, page, pageSize, sort, t])
 
   const loadRef = useRef(load)
   const docsRef = useRef(docs)
@@ -160,7 +179,7 @@ export default function KnowledgeBasePage() {
 
   useEffect(() => { loadFolders() }, [loadFolders])
 
-  useEffect(() => { setSelected([]) }, [folderId, page, pageSize, q, status, scope])
+  useEffect(() => { setSelected([]) }, [folderId, page, pageSize, dq, status, scope])
 
   // 状态轮询：仅当存在 pending/indexing 时启动；全终态即停
   const activeKey = docs.filter(d => d.status === 'pending' || d.status === 'indexing')
@@ -250,7 +269,7 @@ export default function KnowledgeBasePage() {
 
   const folderRowStyle = (active: boolean) => ({
     display: 'flex', alignItems: 'center', gap: 6, padding: '6px 8px', borderRadius: 6,
-    cursor: 'pointer', fontSize: 13, background: active ? '#e6f4ff' : 'transparent',
+    cursor: 'pointer', fontSize: 13, background: active ? token.colorPrimaryBg : 'transparent',
   })
 
   const submitFolder = async () => {
@@ -259,7 +278,9 @@ export default function KnowledgeBasePage() {
         await kbApi.renameFolder(folderModal.id, folderName.trim())
         message.success(t('folderRenamed'))
       } else {
-        await kbApi.createFolder(folderName.trim())
+        const res: any = await kbApi.createFolder(folderName.trim())
+        // 从上传弹窗里新建：建完把目标目录切到新目录，省得再选一次
+        if (res?.id && uploadOpen) setUploadFolder(String(res.id))
         message.success(t('folderCreated'))
       }
       setFolderModal(null)
@@ -276,7 +297,7 @@ export default function KnowledgeBasePage() {
   }
 
   const removeFolder = (f: any) => {
-    Modal.confirm({
+    modalApi.confirm({
       title: t('folderDeleteTitle', { name: f.name }),
       content: t('folderDeleteConfirm'),
       okText: t('ok'), cancelText: t('cancel'),
@@ -363,24 +384,19 @@ export default function KnowledgeBasePage() {
   const batchRemove = () => {
     const ids = selected.map((x) => Number(x))
     if (!ids.length) return
-    Modal.confirm({
+    modalApi.confirm({
       title: t('batchRemoveTitle', { n: ids.length }),
       content: t('batchRemoveConfirm'),
       okText: t('ok'),
       cancelText: t('cancel'),
       okButtonProps: { danger: true },
       onOk: async () => {
-        let ok = 0
-        let fail = 0
-        for (const id of ids) {
-          try {
-            await kbApi.remove(id)
-            ok += 1
-          } catch {
-            fail += 1
-          }
+        try {
+          const r = await kbApi.batchRemove(ids)
+          message.success(t('batchDone', { ok: r?.removed ?? 0, fail: r?.skipped ?? 0 }))
+        } catch (e: any) {
+          message.error(e?.response?.data?.detail || t('opFailed'))
         }
-        message.success(t('batchDone', { ok, fail }))
         setSelected([])
         load(true)
         loadFolders()
@@ -388,13 +404,64 @@ export default function KnowledgeBasePage() {
     })
   }
 
-  const openDetail = async (d: KbDoc) => {
+  const batchReindex = () => {
+    const ids = selected.map((x) => Number(x))
+    if (!ids.length) return
+    modalApi.confirm({
+      title: t('batchReindex', { n: ids.length }),
+      content: t('batchReindexConfirm', { n: ids.length }),
+      okText: t('ok'),
+      cancelText: t('cancel'),
+      onOk: async () => {
+        try {
+          const r = await kbApi.batchReindex(ids)
+          message.success(t('batchReindexDone', { ok: r?.queued ?? 0, fail: r?.skipped ?? 0 }))
+          setSelected([])
+          load(true)
+        } catch (e: any) {
+          message.error(e?.response?.data?.detail || t('opFailed'))
+        }
+      },
+    })
+  }
+
+  const submitBatchMove = async () => {
+    const ids = selected.map((x) => Number(x))
+    if (!ids.length) return
     try {
-      const r = await kbApi.detail(d.id)
+      const r = await kbApi.batchMove(ids, batchFolder === 'none' ? null : Number(batchFolder))
+      message.success(t('batchMoved', { ok: r?.moved ?? 0, fail: r?.skipped ?? 0 }))
+      setBatchMoveOpen(false)
+      setSelected([])
+      load(true)
+      loadFolders()
+    } catch (e: any) {
+      message.error(e?.response?.data?.detail || t('opFailed'))
+    }
+  }
+
+  const openDetail = async (id: number) => {
+    try {
+      const r = await kbApi.detail(id)
       setDetail(r)
       setDetailOpen(true)
     } catch (e: any) {
       message.error(e?.response?.data?.detail || t('loadFailed'))
+    }
+  }
+
+  // 切片预览分页：详情接口每页 10 片，抽屉里"加载更多"按已载数量续取
+  const loadMorePreview = async () => {
+    if (!detail?.id) return
+    setPreviewLoading(true)
+    try {
+      const loaded = (detail.chunks_preview || []).length
+      const r = await kbApi.detail(detail.id, loaded)
+      setDetail({ ...detail, chunks_preview: [...(detail.chunks_preview || []), ...(r.chunks_preview || [])], chunks_total: r.chunks_total })
+    } catch (e: any) {
+      message.error(e?.response?.data?.detail || t('opFailed'))
+    } finally {
+      setPreviewLoading(false)
     }
   }
 
@@ -469,7 +536,7 @@ export default function KnowledgeBasePage() {
   }
 
   const doRefill = () => {
-    Modal.confirm({
+    modalApi.confirm({
       title: t('refillTitle'),
       content: t('refillConfirm'),
       okText: t('ok'), cancelText: t('cancel'),
@@ -495,11 +562,13 @@ export default function KnowledgeBasePage() {
     })
   }
 
-  const runTest = async () => {
-    if (!testQ.trim()) return
+  // qStr 显式传入：工具栏"搜内容"直接拿当前搜索词跑，不经输入框中转
+  const runTest = async (qStr?: string) => {
+    const query = (qStr ?? testQ).trim()
+    if (!query) return
     setTestLoading(true)
     try {
-      const r = await kbApi.searchTest(testQ.trim())
+      const r = await kbApi.searchTest(query, testK)
       setTestRes(r)
     } catch (e: any) {
       message.error(e?.response?.data?.detail || t('opFailed'))
@@ -527,7 +596,7 @@ export default function KnowledgeBasePage() {
     <span>
       {v.chunks || 0}
       {!!v.pages && (
-        <span style={{ color: '#999', fontSize: 12 }}> · {v.pages} {t('pagesUnit')}</span>
+        <span style={{ color: token.colorTextTertiary, fontSize: 12 }}> · {v.pages} {t('pagesUnit')}</span>
       )}
     </span>
   )
@@ -536,7 +605,7 @@ export default function KnowledgeBasePage() {
     if (d.status === 'pending') return <Tag>{t('stPending')}</Tag>
     if (d.status === 'indexing') {
       return (
-        <Space direction="vertical" size={0} style={{ minWidth: 120 }}>
+        <Space orientation="vertical" size={0} style={{ minWidth: 110 }}>
           <Tag color="processing">{t('stIndexing')}</Tag>
           <Progress percent={d.progress || 0} size="small" />
         </Space>
@@ -574,26 +643,41 @@ export default function KnowledgeBasePage() {
 
   const docColumns: ColumnsType<KbDoc> = [
     {
-      title: t('colName'), dataIndex: 'name', ellipsis: true,
+      title: t('colName'), dataIndex: 'name', ellipsis: true, sorter: true,
       render: (name: string, d) => (
         <Space size={6}>
           <DatabaseOutlined />
           <Tooltip title={name}>
-            <a onClick={() => openDetail(d)}>{name}</a>
+            <a onClick={() => openDetail(d.id)}>{name}</a>
           </Tooltip>
           {d.owner === me?.username && <Tag color="cyan">{t('mine')}</Tag>}
         </Space>
       ),
     },
-    { title: t('colSize'), dataIndex: 'size', width: 100, render: (v: number) => fmtSize(v) },
+    { title: t('colSize'), dataIndex: 'size', width: 90, sorter: true, render: (v: number) => fmtSize(v) },
     {
-      title: t('colPages'), width: 120,
+      title: t('colPages'), width: 100, key: 'chunks', sorter: true,
       render: (_: any, d) => chunksCell(d),
     },
-    { title: t('colStatus'), width: 190, render: (_: any, d) => statusCell(d) },
-    { title: t('colUpdated'), dataIndex: 'updated_at', width: 170 },
     {
-      title: t('colActions'), width: 90,
+      // 目录列：在"全部文档"视图里一眼看清归属，不用逐篇点开或先切目录筛选
+      title: t('colFolder'), width: 110, key: 'folder',
+      render: (_: any, d) => {
+        if (!d.folder_id) return <span style={{ color: token.colorTextTertiary }}>{t('folderNone')}</span>
+        const f = folders.items.find((x: any) => String(x.id) === String(d.folder_id))
+        return <span>{f?.name || '-'}</span>
+      },
+    },
+    { title: t('colStatus'), width: 150, render: (_: any, d) => statusCell(d) },
+    {
+      title: t('colUpdated'), dataIndex: 'updated_at', width: 140, sorter: true,
+      // 短格式进表格、全量进 Tooltip：17px 的完整秒位把操作列顶出屏幕是上一版的直接病灶
+      render: (v: string) => (v
+        ? <Tooltip title={v}><span style={{ color: token.colorTextSecondary }}>{v.slice(5, 16)}</span></Tooltip>
+        : '-'),
+    },
+    {
+      title: t('colActions'), width: 48,
       render: (_: any, d) => {
         const canRemove = isAdmin || d.owner === me?.username
         const items: any[] = [
@@ -613,13 +697,13 @@ export default function KnowledgeBasePage() {
             menu={{
               items,
               onClick: ({ key }) => {
-                if (key === 'detail') openDetail(d)
+                if (key === 'detail') openDetail(d.id)
                 if (key === 'download') doDownload(d)
                 if (key === 'move') { setMoveTarget(d); setMoveFolder(d.folder_id ? String(d.folder_id) : 'none') }
                 if (key === 'reindex') doReindex(d)
                 if (key === 'replace') { setReplaceTarget(d); setTimeout(() => replaceRef.current?.click(), 0) }
                 if (key === 'remove') {
-                  Modal.confirm({
+                  modalApi.confirm({
                     title: t('removeTitle', { name: d.name }),
                     content: t('removeConfirm'),
                     okText: t('ok'), cancelText: t('cancel'),
@@ -675,11 +759,11 @@ export default function KnowledgeBasePage() {
       onClick={() => { setFolderModal({ mode: 'create' }); setFolderName('') }} />}>
     <div style={folderRowStyle(folderId === 'all')} onClick={() => { setFolderId('all'); setPage(1); setFolderDrawer(false) }}>
       <FolderOutlined /><span style={{ flex: 1 }}>{t('folderAll')}</span>
-      <span style={{ color: '#999' }}>{stats?.docs || 0}</span>
+      <span style={{ color: token.colorTextTertiary }}>{stats?.docs || 0}</span>
     </div>
     <div style={folderRowStyle(folderId === 'none')} onClick={() => { setFolderId('none'); setPage(1); setFolderDrawer(false) }}>
       <FolderOutlined /><span style={{ flex: 1 }}>{t('folderNone')}</span>
-      <span style={{ color: '#999' }}>{folders.uncategorized}</span>
+      <span style={{ color: token.colorTextTertiary }}>{folders.uncategorized}</span>
     </div>
     {folders.items.map((f) => (
       <div key={f.id} style={folderRowStyle(folderId === String(f.id))}
@@ -687,7 +771,7 @@ export default function KnowledgeBasePage() {
         <FolderOpenOutlined />
         <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
           title={f.name}>{f.name}</span>
-        <span style={{ color: '#999' }}>{f.cnt}</span>
+        <span style={{ color: token.colorTextTertiary }}>{f.cnt}</span>
         {(isAdmin || f.owner === me?.username) && (
           <Dropdown trigger={['click']} menu={{
             items: [
@@ -710,7 +794,7 @@ export default function KnowledgeBasePage() {
       </div>
     ))}
     {folders.items.length === 0 && (
-      <div style={{ padding: '6px 4px', color: '#999', fontSize: 12 }}>
+      <div style={{ padding: '6px 4px', color: token.colorTextTertiary, fontSize: 12 }}>
         {t('quickCreate')}
         <div style={{ marginTop: 6, display: 'flex', gap: 4, flexWrap: 'wrap' }}>
           {[t('quickExam'), t('quickTextbook'), t('quickLessonPlan')].map((n) => (
@@ -738,7 +822,8 @@ export default function KnowledgeBasePage() {
         <Col xs={12} md={6}>
           <Card size="small" style={{ height: '100%' }}>
             <Statistic title={t('statDocs')} value={stats?.docs || 0} suffix={`/ ${stats?.quota_docs || '-'}`} />
-            <div style={{ fontSize: 12, marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden' }}>
+            {/* 窄屏下 nowrap 会把"无文本 0"裁掉、筛选入口再也点不到——放开换行 */}
+            <div style={{ fontSize: 12, marginTop: 2, lineHeight: 1.7 }}>
               <a onClick={() => { setStatus('ready'); setPage(1) }}>{t('stReady')} {stats?.ready ?? 0}</a>
               {' · '}<a onClick={() => { setStatus('processing'); setPage(1) }}>{t('stProcessing')} {Math.max(0, (stats?.docs ?? 0) - (stats?.ready ?? 0) - (stats?.failed ?? 0) - (stats?.empty ?? 0))}</a>
               {' · '}<a onClick={() => { setStatus('failed'); setPage(1) }}>{t('stFailed')} {stats?.failed ?? 0}</a>
@@ -749,7 +834,7 @@ export default function KnowledgeBasePage() {
         <Col xs={12} md={6}>
           <Card size="small" style={{ height: '100%' }}>
             <Statistic title={t('statChunks')} value={stats?.chunks || 0} />
-            <div style={{ fontSize: 12, color: '#999', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            <div style={{ fontSize: 12, color: token.colorTextTertiary, marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {t('statChunksSub', { n: caps?.max_chars ?? 2500 })}
             </div>
           </Card>
@@ -757,10 +842,23 @@ export default function KnowledgeBasePage() {
         <Col xs={12} md={6}>
           <Card size="small" style={{ height: '100%' }}>
             <Statistic title={t('statVec')} value={Math.round((stats?.vec_coverage || 0) * 100)} suffix="%" />
-            <Tooltip title={stats?.embed ? `${t('embedSig')}: ${stats.embed.sig}` : undefined}>
-              <div style={{ fontSize: 12, color: '#999', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {/* 子行说人话：哪个通道给多少篇文档建过向量。原先的 cloud·text-embedding-v4×1 是接口签名直出，
+                ×N 容易被读成乘号、模型名对教师也没有行动价值；签名与模型名收进 Tooltip 供排障核对。 */}
+            <Tooltip
+              title={(stats?.vec_channels || []).length || stats?.embed ? (
+                <div style={{ lineHeight: 1.7 }}>
+                  {(stats?.vec_channels || []).map((c) => (
+                    <div key={`${c.provider}|${c.model}`}>
+                      {t(c.provider === 'local' ? 'vecChanLocal' : 'vecChanCloud')} · {c.model} · {t('vecChanDocs', { n: c.docs })}
+                    </div>
+                  ))}
+                  {stats?.embed && <div>{t('embedSig')}: {stats.embed.sig}</div>}
+                </div>
+              ) : undefined}
+            >
+              <div style={{ fontSize: 12, color: token.colorTextTertiary, marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 {(stats?.vec_channels || []).length
-                  ? (stats!.vec_channels || []).map((c) => `${c.provider}·${c.model}×${c.docs}`).join('  ')
+                  ? (stats!.vec_channels || []).map((c) => `${t(c.provider === 'local' ? 'vecChanLocal' : c.provider === 'cloud' ? 'vecChanCloud' : c.provider)} ${t('vecChanDocs', { n: c.docs })}`).join(' · ')
                   : `${stats?.embed?.provider || '-'}·${stats?.embed?.model || '-'}`}
               </div>
             </Tooltip>
@@ -871,11 +969,25 @@ export default function KnowledgeBasePage() {
                         { value: 'all', label: t('scopeAll') },
                         { value: 'mine', label: t('scopeMine') },
                       ]} />
+                    {!!q.trim() && (
+                      <Button type="link" size="small"
+                        onClick={() => { setTestQ(q.trim()); setTestRes(null); setTestOpen(true); runTest(q.trim()) }}>
+                        {t('searchContent')}
+                      </Button>
+                    )}
                     <Button icon={<ReloadOutlined />} onClick={() => { load(); useAiRuntimeStore.getState().load(true) }}>{t('refresh')}</Button>
                     {selected.length > 0 && (
-                      <Button danger icon={<DeleteOutlined />} onClick={batchRemove}>
-                        {t('batchRemove', { n: selected.length })}
-                      </Button>
+                      <>
+                        <Button icon={<FolderOutlined />} onClick={() => { setBatchFolder('none'); setBatchMoveOpen(true) }}>
+                          {t('batchMove', { n: selected.length })}
+                        </Button>
+                        <Button icon={<ReloadOutlined />} onClick={batchReindex}>
+                          {t('batchReindex', { n: selected.length })}
+                        </Button>
+                        <Button danger icon={<DeleteOutlined />} onClick={batchRemove}>
+                          {t('batchRemove', { n: selected.length })}
+                        </Button>
+                      </>
                     )}
                   </Space>
                   <Table
@@ -891,11 +1003,19 @@ export default function KnowledgeBasePage() {
                     columns={docColumns}
                     dataSource={docs}
                     loading={loading}
-                    scroll={{ x: 980 }}
+                    scroll={{ x: 790 }}
+                    onChange={(p, _f, sorter) => {
+                      // 服务端排序：换排序回第一页；仅翻页/改页大小不动排序
+                      const sv: any = Array.isArray(sorter) ? sorter[0] : sorter
+                      const ns = sv && sv.order
+                        ? { field: String(sv.field ?? sv.columnKey), order: (sv.order === 'ascend' ? 'asc' : 'desc') as 'asc' | 'desc' }
+                        : null
+                      if (JSON.stringify(ns) !== JSON.stringify(sort)) { setSort(ns); setPage(1) } else { setPage(p?.current || 1) }
+                      setPageSize(p?.pageSize || 20)
+                    }}
                     pagination={{
                       current: page, pageSize, total, showSizeChanger: true,
                       pageSizeOptions: [20, 50],
-                      onChange: (p, ps) => { setPage(p); setPageSize(ps) },
                     }}
                     locale={{ emptyText: <Empty description={t('emptyDesc')} /> }}
                   />
@@ -910,9 +1030,15 @@ export default function KnowledgeBasePage() {
               label: `${t('tabTrash')}${isAdmin && stats?.trash_docs ? ` (${stats.trash_docs})` : ''}`,
               children: (
                 <>
-                  <Alert type="warning" showIcon style={{ marginBottom: 12 }}
-                    title={t('trashNotice', { days: caps?.trash_days ?? 30 })}
-                    description={!isAdmin ? t('trashMine') : undefined} />
+                  {/* 降噪：空回收站里"仍占容量"与当前无关，整条不渲染；有件时才在表格上方留一行灰字。
+                      与卡头那两条小字同判——政策提醒不是页面故障，不该用整幅黄 Alert 把列表下推。 */}
+                  {trash.length > 0 && (
+                    <div style={{ fontSize: 12, color: token.colorTextTertiary, margin: '0 0 8px' }}>
+                      <InfoCircleOutlined style={{ marginInlineEnd: 4 }} />
+                      {t('trashNotice', { days: caps?.trash_days ?? 30 })}
+                      {!isAdmin && <span> · {t('trashMine')}</span>}
+                    </div>
+                  )}
                   <Table rowKey="id" size="middle" columns={trashColumns} dataSource={trash}
                     pagination={false} scroll={{ x: 700 }} />
                 </>
@@ -930,7 +1056,7 @@ export default function KnowledgeBasePage() {
       <Modal
         open={uploadOpen}
         onCancel={() => setUploadOpen(false)}
-        title={<Space><CloudUploadOutlined style={{ color: '#1677ff' }} />{t('uploadTitle')}</Space>}
+        title={<Space><CloudUploadOutlined style={{ color: token.colorPrimary }} />{t('uploadTitle')}</Space>}
         width={560}
         centered
         mask={{ closable: false }}
@@ -952,27 +1078,31 @@ export default function KnowledgeBasePage() {
             if (fs.length) processFiles(fs)
           }}
           style={{
-            border: `1.5px dashed ${dragOver ? '#1677ff' : '#b7d4ff'}`,
+            border: `1.5px dashed ${dragOver ? token.colorPrimary : token.colorPrimaryBorder}`,
             borderRadius: 12,
             padding: '30px 16px',
             textAlign: 'center',
             cursor: 'pointer',
-            background: dragOver ? '#e6f4ff' : 'linear-gradient(180deg, #f8fbff 0%, #f2f7ff 100%)',
+            background: dragOver ? token.colorPrimaryBg : token.colorFillQuaternary,
             transition: 'border-color .2s, background .2s',
           }}
         >
           <div style={{
             width: 56, height: 56, margin: '0 auto 10px', borderRadius: '50%',
-            background: '#e6f4ff', display: 'flex', alignItems: 'center', justifyContent: 'center',
+            background: token.colorPrimaryBg, display: 'flex', alignItems: 'center', justifyContent: 'center',
           }}>
-            <CloudUploadOutlined style={{ fontSize: 28, color: '#1677ff' }} />
+            <CloudUploadOutlined style={{ fontSize: 28, color: token.colorPrimary }} />
           </div>
           <div style={{ fontSize: 15, fontWeight: 500 }}>{t('dropHint')}</div>
-          <div style={{ fontSize: 12, color: '#8c8c8c', marginTop: 6 }}>{t('uploadRules', { exts: extsText, mb: maxMb })}</div>
+          <div style={{ fontSize: 12, color: token.colorTextTertiary, marginTop: 6 }}>{t('uploadRules', { exts: extsText, mb: maxMb })}</div>
         </div>
 
         <div style={{ marginTop: 16 }}>
-          <div style={{ fontSize: 12, color: '#8c8c8c', marginBottom: 6 }}>{t('moveTarget')}</div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+            <div style={{ fontSize: 12, color: token.colorTextTertiary, marginBottom: 6 }}>{t('moveTarget')}</div>
+            <Button size="small" type="link" style={{ paddingInline: 4, marginBottom: 6 }}
+              onClick={() => { setFolderModal({ mode: 'create' }); setFolderName('') }}>{t('newFolder')}</Button>
+          </div>
           <Select style={{ width: '100%' }} value={uploadFolder} onChange={setUploadFolder}
             options={[{ value: 'none', label: t('folderNone') },
               ...folders.items.map((f) => ({ value: String(f.id), label: f.name }))]} />
@@ -981,13 +1111,13 @@ export default function KnowledgeBasePage() {
         {queue.length > 0 && (
           <div style={{
             marginTop: 16, maxHeight: 280, overflowY: 'auto',
-            border: '1px solid #f0f0f0', borderRadius: 8, padding: '2px 12px', background: '#fcfcfc',
+            border: `1px solid ${token.colorBorderSecondary}`, borderRadius: 8, padding: '2px 12px', background: token.colorFillQuaternary,
           }}>
             {queue.map((item) => (
-              <div key={item.uid} style={{ padding: '8px 0', borderBottom: '1px solid #f0f0f0' }}>
+              <div key={item.uid} style={{ padding: '8px 0', borderBottom: `1px solid ${token.colorBorderSecondary}` }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</span>
-                  <span style={{ fontSize: 12, color: '#999', flexShrink: 0 }}>{fmtSize(item.size)}</span>
+                  <span style={{ fontSize: 12, color: token.colorTextTertiary, flexShrink: 0 }}>{fmtSize(item.size)}</span>
                 </div>
                 <div style={{ marginTop: 4 }}>
                   {item.state === 'queued' && <Tag>{t('qWaiting')}</Tag>}
@@ -1026,6 +1156,27 @@ export default function KnowledgeBasePage() {
               { key: 'created', label: t('colCreated'), children: detail.created_at || '-' },
               { key: 'updated', label: t('colUpdated'), children: detail.updated_at || '-' },
             ]} />
+            {/* 抽屉里直接给动作：上一版只能关掉抽屉回行菜单点，看详情和办事隔了一层 */}
+            <Space wrap style={{ marginTop: 12 }}>
+              <Button size="small" icon={<DownloadOutlined />} onClick={() => doDownload(detail as KbDoc)}>{t('actDownload')}</Button>
+              {(isAdmin || detail.owner === me?.username) && (
+                <>
+                  <Button size="small" icon={<ReloadOutlined />} disabled={detail.status === 'indexing'}
+                    onClick={() => {
+                      const id = detail.id
+                      doReindex(detail as KbDoc)
+                      // 1.5s 后若抽屉还开着才刷新——用户可能已经关了，不能把抽屉弹回来
+                      setTimeout(() => { if (detailOpenRef.current) openDetail(id) }, 1500)
+                    }}>
+                    {t('actReindex')}
+                  </Button>
+                  <Button size="small" icon={<FolderOutlined />}
+                    onClick={() => { setMoveTarget(detail as KbDoc); setMoveFolder(detail.folder_id ? String(detail.folder_id) : 'none') }}>
+                    {t('moveTo')}
+                  </Button>
+                </>
+              )}
+            </Space>
             {detail.error && <Alert style={{ marginTop: 12 }} type="warning" showIcon title={detail.error} />}
             <Typography.Title level={5} style={{ marginTop: 16 }}>{t('previewTitle')}</Typography.Title>
             {(detail.chunks_preview || []).length === 0 && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('noPreview')} />}
@@ -1035,10 +1186,15 @@ export default function KnowledgeBasePage() {
                 <div style={{ fontSize: 13, whiteSpace: 'pre-wrap' }}>{(c.text || '').slice(0, 400)}</div>
               </Card>
             ))}
+            {(detail.chunks_total || 0) > (detail.chunks_preview || []).length && (
+              <Button size="small" block loading={previewLoading} onClick={loadMorePreview} style={{ marginBottom: 8 }}>
+                {t('previewMore', { loaded: (detail.chunks_preview || []).length, total: detail.chunks_total })}
+              </Button>
+            )}
             <Typography.Title level={5} style={{ marginTop: 16 }}>{t('auditTitle')}</Typography.Title>
             {(detail.audit || []).map((a: any, i: number) => (
-              <div key={i} style={{ fontSize: 12, color: '#666' }}>
-                {a.created_at} · {a.action} · {a.username || '-'}
+              <div key={i} style={{ fontSize: 12, color: token.colorTextSecondary }}>
+                {a.created_at} · {t(`audit_${a.action}`, { defaultValue: a.action })} · {a.username || '-'}
               </div>
             ))}
           </>
@@ -1063,15 +1219,25 @@ export default function KnowledgeBasePage() {
             ...folders.items.map((f) => ({ value: String(f.id), label: `${f.name} (${f.cnt})` }))]} />
       </Modal>
 
+      <Modal open={batchMoveOpen} onCancel={() => setBatchMoveOpen(false)}
+        title={t('batchMoveTitle', { n: selected.length })}
+        okText={t('ok')} cancelText={t('cancel')} onOk={submitBatchMove}>
+        <Select style={{ width: '100%' }} value={batchFolder} onChange={setBatchFolder}
+          options={[{ value: 'none', label: t('folderNone') },
+            ...folders.items.map((f) => ({ value: String(f.id), label: `${f.name} (${f.cnt})` }))]} />
+      </Modal>
+
       <Modal open={testOpen} onCancel={() => setTestOpen(false)} footer={null} title={t('testTitle')} width={680}>
         <Space.Compact style={{ width: '100%' }}>
-          <Input value={testQ} onChange={(e) => setTestQ(e.target.value)} onPressEnter={runTest}
+          <Input value={testQ} onChange={(e) => setTestQ(e.target.value)} onPressEnter={() => runTest()}
             placeholder={t('testPh')} />
-          <Button type="primary" loading={testLoading} onClick={runTest}>{t('runTest')}</Button>
+          <Select value={testK} onChange={(v) => setTestK(v)} style={{ width: 96 }}
+            options={[5, 8, 12, 20].map((n) => ({ value: n, label: t('testHits', { n }) }))} />
+          <Button type="primary" loading={testLoading} onClick={() => runTest()}>{t('runTest')}</Button>
         </Space.Compact>
         {testRes && (
           <div style={{ marginTop: 12 }}>
-            <div style={{ fontSize: 12, color: '#999', marginBottom: 8 }}>
+            <div style={{ fontSize: 12, color: token.colorTextTertiary, marginBottom: 8 }}>
               {t('testStat', {
                 ms: testRes.stat?.elapsed_ms ?? 0,
                 kw: testRes.stat?.kw ?? 0,
@@ -1080,7 +1246,7 @@ export default function KnowledgeBasePage() {
             </div>
             {(testRes.items || []).map((h: any, i: number) => (
               <Card key={i} size="small" style={{ marginBottom: 8 }}
-                title={<span>{`${i + 1}. 《${h.doc_name}》 ${h.title || ''}`}
+                title={<span><a onClick={() => openDetail(h.doc_id)}>{`${i + 1}. 《${h.doc_name}》 ${h.title || ''}`}</a>
                   <Tag style={{ marginLeft: 8 }} color="blue">{h.score}</Tag>
                   <Tag>{h.cos}</Tag>
                   <Tag color="geekblue">{(h.legs || []).join('+')}</Tag>

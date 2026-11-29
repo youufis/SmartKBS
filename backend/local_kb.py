@@ -811,7 +811,7 @@ def _process_doc(doc_id: int) -> None:
         blocks, pages, chars = extract_blocks(path)
         if chars < 30 or not blocks:
             _set_doc(doc_id, status="empty", progress=100, vec_state="off",
-                     error="未检测到可索引文本（扫描版 PDF 或空文档）")
+                     error="未检测到可索引文本：扫描版 PDF 请先 OCR 生成文字层；空文档请移除或换有文字的原件后重新索引")
             logger.info(f"[KB] 文档无文本 id={doc_id} name={row['name']}")
             return
         chunks = _pack(blocks)
@@ -1238,9 +1238,17 @@ def context_block(query: str, max_chars: Optional[int] = None) -> tuple[str, lis
     return _INJECT_HEAD + "\n\n".join(lines), refs
 
 # ── 文档管理 ──
+_SORT_COLS = {"name": "name COLLATE NOCASE", "size": "size", "pages": "pages",
+              "chunks": "chunks", "created_at": "created_at", "updated_at": "updated_at"}
+
+
+def _sort_dir(order: str) -> str:
+    return "ASC" if (order or "").lower() == "asc" else "DESC"
+
+
 def list_docs(q: str = "", status: str = "", scope: str = "all",
               username: str = "", page: int = 1, page_size: int = 20,
-              folder: str = "all") -> dict:
+              folder: str = "all", sort: str = "", order: str = "desc") -> dict:
     if not enabled():
         return {"items": [], "total": 0}
     where, args = ["status != 'deleted'"], []
@@ -1262,12 +1270,15 @@ def list_docs(q: str = "", status: str = "", scope: str = "all",
         where.append("folder_id = ?")
         args.append(int(folder))
     cond = " AND ".join(where)
+    if sort not in _SORT_COLS:
+        sort = ""
     c = _conn()
     try:
         total = int(c.execute(f"SELECT COUNT(*) FROM kb_docs WHERE {cond}", args).fetchone()[0])
         rows = c.execute(
             f"SELECT id,name,size,pages,chunks,status,progress,vec_state,error,owner,"
-            f"folder_id,created_at,updated_at FROM kb_docs WHERE {cond} ORDER BY id DESC LIMIT ? OFFSET ?",
+            f"folder_id,created_at,updated_at FROM kb_docs WHERE {cond} "
+            f"ORDER BY {_SORT_COLS.get(sort) or 'id'} {_sort_dir(order)}, id DESC LIMIT ? OFFSET ?",
             args + [page_size, (page - 1) * page_size]).fetchall()
     finally:
         c.close()
@@ -1407,13 +1418,16 @@ def status_batch(ids: list[int]) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-def doc_detail(doc_id: int) -> dict:
+def doc_detail(doc_id: int, preview_offset: int = 0) -> dict:
     c = _conn()
     try:
         row = c.execute("SELECT * FROM kb_docs WHERE id=?", (doc_id,)).fetchone()
         audit = c.execute("SELECT action,username,detail,created_at FROM kb_audit WHERE doc_id=? "
                           "ORDER BY id DESC LIMIT 3", (doc_id,)).fetchall()
-        chunks = c.execute("SELECT ord,title,text FROM kb_chunks WHERE doc_id=? ORDER BY ord LIMIT 10", (doc_id,)).fetchall()
+        # 预览分页：长文档前 10 片只是开头，抽屉里的"加载更多"按 offset 续取
+        chunks = c.execute("SELECT ord,title,text FROM kb_chunks WHERE doc_id=? ORDER BY ord LIMIT 10 OFFSET ?",
+                           (doc_id, max(0, int(preview_offset or 0)))).fetchall()
+        chunks_total = int(c.execute("SELECT COUNT(*) FROM kb_chunks WHERE doc_id=?", (doc_id,)).fetchone()[0])
     finally:
         c.close()
     if not row:
@@ -1422,17 +1436,24 @@ def doc_detail(doc_id: int) -> dict:
     d.pop("path", None)
     d.pop("visibility", None)   # 可见性未实现：不进接口契约，避免"看似有私有库"的误导
     d["chunks_preview"] = [dict(x) for x in chunks]
+    d["chunks_total"] = chunks_total
     d["audit"] = [dict(x) for x in audit]
     return d
 
 
-def _check_quota(extra_size: int) -> Optional[str]:
-    """配额按“含回收站”统计：文件还在盘上，回收站内文档同样占容量（方案 §4.1.2）。"""
-    c = _conn()
+def _check_quota(extra_size: int, conn: Optional[sqlite3.Connection] = None) -> Optional[str]:
+    """配额按“含回收站”统计：文件还在盘上，回收站内文档同样占容量（方案 §4.1.2）。
+
+    conn 传入时在调用方事务内查——上传/替换路径用它把“查配额+落行”锁进同一次 BEGIN IMMEDIATE，
+    两个并发操作不再各查各的、合计越限。
+    """
+    own = conn is None
+    c = conn or _conn()
     try:
         row = c.execute("SELECT COUNT(*) AS n, COALESCE(SUM(size),0) AS sz FROM kb_docs").fetchone()
     finally:
-        c.close()
+        if own:
+            c.close()
     if int(row["n"]) >= _max_docs():
         return f"知识库已达 {_max_docs()} 篇上限（含回收站），请先清理回收站或移除文档"
     if extra_size and (int(row["sz"]) + extra_size) > _max_total_mb() * 1024 * 1024:
@@ -1442,9 +1463,6 @@ def _check_quota(extra_size: int) -> Optional[str]:
 
 def register_upload(tmp: Path, filename: str, username: str, sha256: str, size: int,
                     folder_id: Optional[int] = None, force_new: bool = False) -> dict:
-    err = _check_quota(size)
-    if err:
-        return {"ok": False, "error": err}
     name = safe_name(filename)
     ext = os.path.splitext(name)[1].lower()
     ok_exts = allowed_exts()
@@ -1454,6 +1472,12 @@ def register_upload(tmp: Path, filename: str, username: str, sha256: str, size: 
         return {"ok": False, "error": "仅支持 " + " / ".join(sorted(x.lstrip(".") for x in ok_exts))}
     c = _conn()
     try:
+        # 查配额与落行同属一个写事务：并发上传不会双双过检后合计超限
+        c.execute("BEGIN IMMEDIATE")
+        err = _check_quota(size, conn=c)
+        if err:
+            c.rollback()
+            return {"ok": False, "error": err}
         dup = c.execute("SELECT id,status,name FROM kb_docs WHERE sha256=?", (sha256,)).fetchone()
         if dup:
             # force_new 只对“同内容在回收站”生效：允许另建一篇，旧文档仍留在回收站
@@ -1565,17 +1589,18 @@ def purge_doc(doc_id: int, username: str) -> dict:
     return {"ok": True, "freed_mb": round(freed / 1048576, 2)}
 
 
-def reindex_doc(doc_id: int) -> dict:
+def reindex_doc(doc_id: int, username: str = "") -> dict:
     _set_doc(doc_id, status="pending", progress=0, vec_state="pending", error="")
     _ensure_workers()
     _queue.put(doc_id)
-    _audit(doc_id, "reindex", "", "")
+    _audit(doc_id, "reindex", username, "")
     return {"ok": True}
 
 
-def replace_doc(doc_id: int, tmp: Path, filename: str, sha256: str, size: int) -> dict:
+def replace_doc(doc_id: int, tmp: Path, filename: str, sha256: str, size: int, username: str = "") -> dict:
     c = _conn()
     try:
+        c.execute("BEGIN IMMEDIATE")
         row = c.execute("SELECT * FROM kb_docs WHERE id=?", (doc_id,)).fetchone()
         if not row:
             return {"ok": False, "error": "文档不存在"}
@@ -1585,33 +1610,49 @@ def replace_doc(doc_id: int, tmp: Path, filename: str, sha256: str, size: int) -
             return {"ok": False, "error": f"该文件内容已存在于知识库（文档 id={int(dup['id'])}）"}
         extra = max(0, int(size) - int(row["size"] or 0))
         if extra:
-            qerr = _check_quota(extra)
+            qerr = _check_quota(extra, conn=c)
             if qerr:
                 return {"ok": False, "error": qerr}
         old_path = Path(_abs_path(row["path"])) if row["path"] else None
         dest = files_dir() / _disk_name(doc_id, row["name"])
+        # 上一版先把新文件 move 到 dest，再执行 UPDATE：文件名不变时 dest 就是原件路径，
+        # move 当场覆盖原件；UPDATE 若撞 IntegrityError，事务回滚了、原件却没了——
+        # 库里 sha/size 指旧内容、盘上是新内容，静默不一致。
+        # 现在同路径场景先落 .repl 暂存名，事务提交后才用 os.replace 原子换入。
+        staged = dest if (not old_path or old_path != dest) else dest.with_name(dest.name + ".repl")
         if tmp:
-            shutil.move(str(tmp), str(dest))
+            shutil.move(str(tmp), str(staged))
         try:
             c.execute("UPDATE kb_docs SET path=?,sha256=?,size=?,status='pending',progress=0,vec_state='pending',"
                       "error='',updated_at=? WHERE id=?", (_rel_path(dest), sha256, size, _now(), doc_id))
         except sqlite3.IntegrityError:
+            try:
+                staged.unlink()
+            except OSError:
+                pass
             return {"ok": False, "error": "该文件内容已存在于知识库"}
         c.commit()
     finally:
         c.close()
-    if old_path and old_path != dest and old_path.exists():
+    if staged != dest:
+        try:
+            os.replace(str(staged), str(dest))
+        except Exception as e:
+            _set_doc(doc_id, status="failed", error=("文件替换失败：" + str(e))[:300])
+            logger.warning(f"[KB] 替换落盘失败 id={doc_id}: {e}")
+            return {"ok": False, "error": "文件替换失败：原件未受影响，可重试"}
+    elif old_path and old_path != dest and old_path.exists():
         try:
             old_path.unlink()
         except Exception:
             pass
-    _audit(doc_id, "replace", "", filename)
+    _audit(doc_id, "replace", username, filename)
     _ensure_workers()
     _queue.put(doc_id)
     return {"ok": True}
 
 
-def rebuild_all() -> dict:
+def rebuild_all(username: str = "") -> dict:
     try:
         client = _chroma()
         cols = client.list_collections()
@@ -1634,6 +1675,7 @@ def rebuild_all() -> dict:
         c.close()
     _ensure_workers()
     _enqueue_pending()
+    _audit(None, "rebuild", username, "channels=" + "+".join(_target_channels()))
     return {"ok": True}
 
 
@@ -1785,7 +1827,7 @@ def reconcile() -> dict:
             finally:
                 c.close()
             for d in docs:
-                reindex_doc(d)
+                reindex_doc(d, "system")   # 对账自愈触发的重索引，审计记 system 而非空
         total_orphans += len(orphans)
         total_missing += len(missing)
     if total_orphans or total_missing:
@@ -1860,7 +1902,7 @@ def delete_folder(fid: int, username: str) -> dict:
     return {"ok": True, "moved_to_none": int(n)}
 
 
-def move_doc(doc_id: int, folder_id: Optional[int]) -> dict:
+def move_doc(doc_id: int, folder_id: Optional[int], username: str = "") -> dict:
     c = _conn()
     try:
         row = c.execute("SELECT id,name FROM kb_docs WHERE id=?", (doc_id,)).fetchone()
@@ -1873,5 +1915,5 @@ def move_doc(doc_id: int, folder_id: Optional[int]) -> dict:
         c.commit()
     finally:
         c.close()
-    _audit(doc_id, "move", "", f"folder={folder_id}")
+    _audit(doc_id, "move", username, f"folder={folder_id}")
     return {"ok": True}
