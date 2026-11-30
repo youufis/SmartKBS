@@ -412,17 +412,11 @@ def publish(row_id: str, operator: str, target_scope: str,
     rel_path = _os.path.relpath(target, str(STORAGE_DIR)).replace("\\", "/")
 
     now = _t.strftime("%Y-%m-%d %H:%M:%S")
-    from backend.plugins import _scope as _sc
-    grades_csv, classes_csv, users_csv = _sc.resolve(owner, target_scope, grades_csv, classes_csv, users_csv)
-    if target_scope in ("teacher_classes", "grade", "class") and not grades_csv:
-        raise RuntimeError("目标范围解析为空（无任教年级），请改用其他发布范围")
-    # shared_resources 口径映射：all→all；individual→teacher+users；其余→class+年级/班级
-    if target_scope == "all":
-        share_scope, users_csv = "all", ""
-    elif target_scope == "individual":
-        share_scope = "teacher"
-    else:
-        share_scope = "class"
+    # 注册模型：发布=登记进"我的资源"（私有）。是否给学生，走平台既有共享/知识点绑定。
+    share_scope = "teacher"
+    users_csv = owner
+    grades_csv, classes_csv = "", ""
+    desc = "已登记（未共享）"
     execute_insert_update(
         """INSERT INTO shared_resources
            (owner_username, file_path, file_name, resource_type, share_scope,
@@ -439,7 +433,7 @@ def publish(row_id: str, operator: str, target_scope: str,
         (owner, rel_path))
     res_id = int(r[0][0]) if r else 0
 
-    desc = _sc.describe(target_scope, grades_csv, classes_csv, users_csv)
+
 
     db.update_row(row_id, published=1, resource_id=res_id, share_desc=desc)
     try:
