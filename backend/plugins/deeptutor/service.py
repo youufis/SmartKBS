@@ -142,8 +142,17 @@ async def _execute(row: dict) -> None:
         logger.error(f"[deeptutor] 执行异常 {rid}: {e}", exc_info=True)
 
 
+def _strip_fence(raw: str) -> str:
+    """剥掉 ```html / ```markdown 代码围栏——DeepTutor 常把产物整个包在围栏里返回。"""
+    import re as _re
+    s = (raw or "").strip()
+    m = _re.match(r"^```[a-zA-Z]*\n?([\s\S]*?)\n?```$", s)
+    return m.group(1) if m else raw
+
+
 def _save_artifact(rid: str, payload: str, kind: str) -> str:
     from backend.config import STORAGE_DIR
+    payload = _strip_fence(payload)
     d = Path(STORAGE_DIR) / "dt_assets" / rid
     d.mkdir(parents=True, exist_ok=True)
     looks_html = payload.lstrip()[:15].lower().startswith(("<!doctype", "<html", "<svg"))

@@ -159,6 +159,26 @@ async def get_run(rid: str, request: Request):
     return out
 
 
+@router.get("/runs/{rid}/download")
+async def download_result(rid: str, request: Request):
+    from fastapi.responses import FileResponse
+    from pathlib import Path
+    from backend.config import STORAGE_DIR
+    user = _user(request)
+    _need_student(user)
+    row = _own_or_admin(db.get_run(rid), user)
+    if row.get("status") != "done" or not row.get("result_path"):
+        raise HTTPException(status_code=404, detail="产物不存在")
+    fp = Path(STORAGE_DIR) / str(row["result_path"])
+    if not fp.exists():
+        raise HTTPException(status_code=404, detail="产物文件已丢失")
+    kind = row.get("kind") or "research"
+    ext = ".html" if fp.suffix == ".html" else ".md"
+    safe = "".join(ch for ch in str(row.get("topic") or "report") if ch not in '\\/:*?"<>|')[:40].strip() or "report"
+    media = "text/html" if ext == ".html" else "text/markdown"
+    return FileResponse(fp, filename=f"{safe}{ext}", media_type=media)
+
+
 @router.post("/runs/{rid}/cancel")
 async def cancel_run(rid: str, request: Request):
     user = _user(request)

@@ -7,8 +7,8 @@ import {
 } from 'antd'
 import { message, modalApi } from '../utils/feedback'
 import {
-  BulbOutlined, DeleteOutlined, EyeOutlined, ReloadOutlined, RocketOutlined, StopOutlined,
-  ThunderboltOutlined,
+  BulbOutlined, DeleteOutlined, DownloadOutlined, EyeOutlined, ReloadOutlined, RocketOutlined,
+  StopOutlined, ThunderboltOutlined,
 } from '@ant-design/icons'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -18,6 +18,12 @@ import type { DtAssignment, DtRun, DtStatus } from '../api/deeptutor'
 import { fetchGrades, fetchClasses } from '../api/gradeClass'
 
 const { Paragraph, Text } = Typography
+
+/** 剥掉 ``` 代码围栏（DeepTutor 常把产物包在围栏里返回） */
+function stripFence(raw: string): { body: string; fenced: boolean } {
+  const m = raw.trim().match(/^```[a-zA-Z]*\n?([\s\S]*?)\n?```$/)
+  return m ? { body: m[1], fenced: true } : { body: raw, fenced: false }
+}
 
 const fmtTime = (ms?: number) => (ms ? new Date(ms).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '')
 
@@ -199,7 +205,27 @@ export default function StudyPartnerPage() {
             }>{t('del', '删除')}</Button>}
           </Space>
         )}
-        {r.status === 'failed' && <Text type="danger" style={{ fontSize: 12 }}>{r.error}</Text>}
+        {r.status === 'failed' && (
+          <Space direction="vertical" size={4} style={{ width: '100%' }}>
+            <Text type="danger" style={{ fontSize: 12 }}>{r.error}</Text>
+            <Space>
+              <Button size="small" type="primary" ghost icon={<RocketOutlined />} loading={busy} onClick={async () => {
+                setBusy(true)
+                try {
+                  const nr = await dtApi.createRun(r.kind, r.topic, r.depth || 'standard')
+                  setRuns(prev => [nr, ...prev])
+                  message.success(t('restarted', '已重新发起'))
+                } catch (e: any) { message.error(e?.response?.data?.detail || t('runFail', '提交失败')) }
+                finally { setBusy(false) }
+              }}>{t('retryBtn', '重新发起')}</Button>
+              <Button size="small" danger icon={<DeleteOutlined />} onClick={() =>
+                modalApi.confirm({ title: t('delTitle', '删除该记录？'), content: t('delBody', '将删除本地记录与产物文件。'),
+                  okText: t('del', '删除'), okButtonProps: { danger: true },
+                  onOk: async () => { await dtApi.deleteRun(r.id); refresh() } })
+              }>{t('del', '删除')}</Button>
+            </Space>
+          </Space>
+        )}
         {r.status === 'running' && mine && (
           <Button size="small" icon={<StopOutlined />} style={{ marginTop: 6 }} onClick={async () => {
             await dtApi.cancelRun(r.id); refresh()
@@ -409,14 +435,25 @@ export default function StudyPartnerPage() {
         </Space>
       </Modal>
 
-      <Drawer title={viewRun?.topic} width={760} open={!!viewRun} onClose={() => setViewRun(null)}>
-        {viewRun?.result && (viewRun.kind === 'visualize' && viewRun.result.trim().startsWith('<') ? (
-          <div dangerouslySetInnerHTML={{ __html: viewRun.result }} />
-        ) : (
-          <div className="dt-report" style={{ lineHeight: 1.7 }}>
-            <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]}>{viewRun.result}</ReactMarkdown>
-          </div>
-        ))}
+      <Drawer title={viewRun?.topic} width={820} open={!!viewRun} onClose={() => setViewRun(null)}
+        extra={viewRun ? (
+          <Button size="small" icon={<DownloadOutlined />} href={`/api/deeptutor/runs/${viewRun.id}/download`}>
+            {t('download', '下载')}
+          </Button>
+        ) : null}>
+        {(() => {
+          if (!viewRun?.result) return null
+          const { body, fenced } = stripFence(viewRun.result)
+          const isHtml = viewRun.kind === 'visualize' && (fenced ? /^\s*</.test(body) : body.trim().startsWith('<'))
+          return isHtml ? (
+            <iframe title="viz" sandbox="allow-scripts" srcDoc={body}
+              style={{ width: '100%', height: 'calc(100vh - 160px)', border: '1px solid var(--border-color)', borderRadius: 8, background: '#fff' }} />
+          ) : (
+            <div className="dt-report" style={{ lineHeight: 1.7 }}>
+              <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]}>{body}</ReactMarkdown>
+            </div>
+          )
+        })()}
       </Drawer>
     </div>
   )

@@ -99,5 +99,8 @@
   "fAll": "All",
   "fActive": "Active",
   "fDone": "Done",
-  "fFailed": "Failed"
+  "fFailed": "Failed",
+  "retryBtn": "Retry",
+  "restarted": "Resubmitted",
+  "download": "Download"
 }
