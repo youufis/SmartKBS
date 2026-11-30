@@ -373,9 +373,9 @@
   "cySortOrder": "排序号",
   "cyBindToKp": "绑定到知识点",
   "cyDownloadCourseware": "下载课件 (.html)",
-  "cyOpenNewTab": "新标签页打开",  "cyDownloadPage": "下载页面 (.html)",
+  "cyOpenNewTab": "新标签页打开",
+  "cyDownloadPage": "下载页面 (.html)",
   "scopeAutoOpened": "已自动为这些资源放开共享年级：{{grades}}",
-
   "cyClose": "关闭",
   "cyCoursewarePreview": "课件预览",
   "cyGenPracticeWait": "AI 正在生成练习题，请稍候...（约 30-180 秒）",
@@ -509,5 +509,6 @@
   "collapseChapter": "收起本章",
   "treeExpandHint": "可一键展开全部章节，或点章节名旁的箭头展开本章全部知识点",
   "viewCast": "查看讲演",
-  "pageSubtitle": "按学科组织课程、知识点与资源绑定"
+  "pageSubtitle": "按学科组织课程、知识点与资源绑定",
+  "subKind.openmaic": "互动课堂"
 }

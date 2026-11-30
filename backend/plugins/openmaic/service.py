@@ -402,7 +402,10 @@ def publish(row_id: str, operator: str, target_scope: str,
     title = _lesson_title(row)
     html_dir = get_account_html_dir(owner)
     _os.makedirs(html_dir, exist_ok=True)
-    fname = f"openmaic_{row['stage_id']}.html"
+    import re as _re
+    safe = _re.sub(r'[\\/:*?"<>|\s]+', '', title)[:24] or "课堂"
+    # 平台惯例：{标题}_{短标识}_互动课堂.html —— 资源中心直接以文件名为展示名
+    fname = f"{safe}_{str(row['stage_id'])[-6:]}_互动课堂.html"
     target = _os.path.join(html_dir, fname)
     with open(target, "w", encoding="utf-8") as f:
         f.write(_jump_page_html(row, title))
@@ -500,7 +503,7 @@ def reconcile_view_counts(force: bool = False) -> dict:
         from backend.database import execute_query
         for fp, total, uniq in execute_query(
             """SELECT file_path, COUNT(*), COUNT(DISTINCT student_username)
-               FROM resource_view_logs WHERE resource_type='html' AND file_path LIKE '%openmaic_%'
+               FROM resource_view_logs WHERE resource_type='html' AND (file_path LIKE '%openmaic_%' OR file_path LIKE '%_互动课堂%')
                GROUP BY file_path"""
         ):
             local_stats[str(fp or "")] = (int(total or 0), int(uniq or 0))
