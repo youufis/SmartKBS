@@ -15,10 +15,12 @@ from __future__ import annotations
 import importlib
 import logging
 
+from fastapi import APIRouter, Request
+
 logger = logging.getLogger("smartkbs.plugins")
 
 # 已实现的插件（P2 时追加 "deeptutor"；缺包自动跳过，不影响启动）
-PLUGINS: tuple[str, ...] = ("openmaic",)
+PLUGINS: tuple[str, ...] = ("openmaic", "deeptutor")
 
 
 def _load(name: str):
@@ -31,8 +33,40 @@ def _load(name: str):
         return None
 
 
+def _nav_router():
+    """轻量导航可见性端点：主开关关闭时对应分区导航整体不渲染（管理员经系统配置管理）。"""
+    router = APIRouter()
+
+    @router.get("/api/plugins/state")
+    async def plugins_state(request: Request):
+        user = getattr(request.state, "user", None) or {}
+        try:
+            role = int(user.get("role", 2))
+        except (TypeError, ValueError):
+            role = 2
+        out = {"openmaic": False, "deeptutor": False}
+        try:
+            from backend.plugins.openmaic import config as om
+            out["openmaic"] = om.enabled() and (role == 0 or (role == 1 and om.for_teacher()))
+        except Exception:
+            pass
+        try:
+            from backend.plugins.deeptutor import config as dt
+            out["deeptutor"] = dt.enabled() and (role == 0 or (role == 1 and dt.for_teacher())
+                                                 or (role == 2 and dt.for_student()))
+        except Exception:
+            pass
+        return out
+
+    return router
+
+
 def register_plugins(app) -> None:
     """挂载所有插件路由（在 main.py 的常规路由之后调用一次）。"""
+    try:
+        app.include_router(_nav_router(), tags=["插件"])
+    except Exception as e:
+        logger.error(f"[plugins] 导航可见性端点挂载失败: {e}")
     loaded = []
     for name in PLUGINS:
         mod = _load(name)
