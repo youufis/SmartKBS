@@ -644,7 +644,8 @@ def _restore_ctrl(text: str, *, drop_unknown: bool, ctx: str = "", after: str = 
                 i += 1 + len(tail)
                 continue
             if o == 0x0d and i + 1 < n and text[i + 1] == "\n":
-                i += 1                       # CRLF：正常换行，原样交给下一轮
+                out.append(text[i])          # CRLF 是正常换行，原样保留（不替别人改行尾）
+                i += 1
                 continue
             if drop_unknown and o in (0x08, 0x09, 0x0b, 0x0c, 0x0d):
                 i += 1                       # 公式段里的裸控制字符只会渲染成方块/断行
