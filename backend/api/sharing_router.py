@@ -1454,8 +1454,8 @@ async def received_shares(request: Request, include_self: bool = False):
     _om_student_open = None
     if role == 2:
         try:
-            from backend.plugins.openmaic.config import for_student as _om_for_student
-            _om_student_open = _om_for_student()
+            from backend.plugins.openmaic.config import enabled as _om_enabled
+            _om_student_open = _om_enabled()
         except Exception:
             _om_student_open = True
 

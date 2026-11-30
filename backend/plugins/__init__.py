@@ -46,7 +46,7 @@ def _nav_router():
         out = {"openmaic": False}
         try:
             from backend.plugins.openmaic import config as om
-            out["openmaic"] = om.enabled() and (role == 0 or (role == 1 and om.for_teacher()))
+            out["openmaic"] = om.enabled()
         except Exception:
             pass
         return out
