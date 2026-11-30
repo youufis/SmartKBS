@@ -62,8 +62,9 @@ export const dtApi = {
     apiClient.post<{ ok: boolean; kind: string; message: string }>('/api/deeptutor/test', {}).then(r => r.data),
   createRun: (kind: string, topic: string, depth: string) =>
     apiClient.post<{ run: DtRun }>('/api/deeptutor/runs', { kind, topic, depth }).then(r => r.data.run),
-  listRuns: () =>
-    apiClient.get<{ runs: DtRun[]; summary: DtStatus }>('/api/deeptutor/runs').then(r => r.data),
+  listRuns: (page = 1, pageSize = 10, status = '') =>
+    apiClient.get<{ runs: DtRun[]; total: number; page: number; page_size: number; summary: DtStatus }>(
+      '/api/deeptutor/runs', { params: { page, page_size: pageSize, status } }).then(r => r.data),
   getRun: (id: string) =>
     apiClient.get<DtRun & { result?: string }>(`/api/deeptutor/runs/${id}`).then(r => r.data),
   cancelRun: (id: string) => apiClient.post(`/api/deeptutor/runs/${id}/cancel`),
@@ -73,8 +74,9 @@ export const dtApi = {
 
   createAssignment: (body: { topic: string; brief?: string; depth: string; target_grades: string[]; target_classes: string[] }) =>
     apiClient.post<{ assignment: DtAssignment }>('/api/deeptutor/assignments', body).then(r => r.data.assignment),
-  listAssignments: () =>
-    apiClient.get<{ assignments: DtAssignment[] }>('/api/deeptutor/assignments').then(r => r.data.assignments),
+  listAssignments: (page = 1, pageSize = 10) =>
+    apiClient.get<{ assignments: DtAssignment[]; total: number }>('/api/deeptutor/assignments',
+      { params: { page, page_size: pageSize } }).then(r => r.data),
   closeAssignment: (id: string) => apiClient.post(`/api/deeptutor/assignments/${id}/close`),
   assignmentRuns: (id: string) =>
     apiClient.get<{ runs: DtRun[] }>(`/api/deeptutor/assignments/${id}/runs`).then(r => r.data.runs),

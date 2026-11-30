@@ -135,12 +135,17 @@ async def create_run(request: Request):
 
 
 @router.get("/runs")
-async def list_runs(request: Request):
+async def list_runs(request: Request, page: int = 1, page_size: int = 10, status: str = ""):
     user = _user(request)
     _need_teacher(user)
     mine_only = _role(user) != 0
-    rows = db.list_runs(owner_user=user.get("username") if mine_only else None)
-    return {"runs": [service.public_run(r) for r in rows], "summary": service.summary()}
+    page = max(1, int(page or 1))
+    page_size = max(1, min(int(page_size or 10), 50))
+    owner = user.get("username") if mine_only else None
+    total = db.count_runs(owner, None, status or None)
+    rows = db.list_runs(owner, limit=page_size, offset=(page - 1) * page_size, status=status or None)
+    return {"runs": [service.public_run(r) for r in rows], "total": total,
+            "page": page, "page_size": page_size, "summary": service.summary()}
 
 
 @router.get("/runs/{rid}")
@@ -253,11 +258,16 @@ async def create_assignment(request: Request):
 
 
 @router.get("/assignments")
-async def list_assignments(request: Request):
+async def list_assignments(request: Request, page: int = 1, page_size: int = 10):
     user = _user(request)
     _need_teacher(user)
     mine_only = _role(user) != 0
-    rows = db.list_assignments(user.get("username") if mine_only else None, active_only=False)
+    page = max(1, int(page or 1))
+    page_size = max(1, min(int(page_size or 10), 50))
+    owner = user.get("username") if mine_only else None
+    total = db.count_assignments(owner, active_only=False)
+    rows = db.list_assignments(owner, active_only=False, limit=page_size,
+                               offset=(page - 1) * page_size)
     out = []
     for a in rows:
         runs = db.list_runs(assignment_id=a["id"], limit=500)
@@ -267,7 +277,7 @@ async def list_assignments(request: Request):
             "run_running": sum(1 for r in runs if r.get("status") in ("queued", "running")),
             "run_failed": sum(1 for r in runs if r.get("status") in ("failed", "cancelled")),
         }))
-    return {"assignments": out}
+    return {"assignments": out, "total": total, "page": page, "page_size": page_size}
 
 
 @router.post("/assignments/{aid}/close")

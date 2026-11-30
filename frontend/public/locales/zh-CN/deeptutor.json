@@ -95,5 +95,9 @@
   "assistBtn": "AI 辅助",
   "needIdea": "先写一句知识点或想法",
   "assistOk": "草稿已生成，可直接修改",
-  "assistFail": "AI 辅助生成失败"
+  "assistFail": "AI 辅助生成失败",
+  "fAll": "全部",
+  "fActive": "进行中",
+  "fDone": "已完成",
+  "fFailed": "失败"
 }

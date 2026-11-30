@@ -58,6 +58,22 @@ def ensure_worker() -> None:
         logger.info("[deeptutor] worker 已启动")
 
 
+def recover_orphans() -> int:
+    """后端重启后，上一代 worker 的子进程无人接管：
+    把 running/queued 一律标记失败，避免 UI 永远卡在「研究中 xx%」。
+    （与代码练习 recover_stale_submissions 同一先例。）"""
+    rows = db.fetch_status_in(("running", "queued"))
+    n = 0
+    for r in rows:
+        db.update_run(r["id"], status="failed",
+                      error="后端重启导致任务中断，请重新发起",
+                      finished_at=db.now_ms())
+        n += 1
+    if n:
+        logger.info(f"[deeptutor] 启动恢复：{n} 个中断任务已标记失败")
+    return n
+
+
 def stop_worker() -> None:
     global _worker_task
     if _worker_task is not None:

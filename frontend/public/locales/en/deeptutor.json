@@ -95,5 +95,9 @@
   "assistBtn": "AI Draft",
   "needIdea": "Write a short idea first",
   "assistOk": "Draft ready — edit as needed",
-  "assistFail": "AI draft failed"
+  "assistFail": "AI draft failed",
+  "fAll": "All",
+  "fActive": "Active",
+  "fDone": "Done",
+  "fFailed": "Failed"
 }

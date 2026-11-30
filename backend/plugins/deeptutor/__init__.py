@@ -16,6 +16,7 @@ def register(app) -> None:
 
 def startup(app) -> None:
     from backend.plugins.deeptutor import config as cfg, service
+    service.recover_orphans()
     if cfg.ready():
         service.ensure_worker()
 
