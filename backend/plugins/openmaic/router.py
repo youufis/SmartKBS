@@ -254,6 +254,46 @@ async def delete_classroom(row_id: str, request: Request, purge_local: bool = Tr
     return {"status": "ok"}
 
 
+# ── 发布到班级（复用资源中心 + 共享规则；学生端零新增入口）──
+
+@router.post("/classrooms/{row_id}/publish")
+async def publish_classroom(row_id: str, request: Request):
+    user = _user(request)
+    _need_editor(user)
+    _guard_enabled()
+    row = _require_row(row_id, user)
+    body = await request.json()
+    scope = str((body or {}).get("share_scope") or "class")
+    if scope not in ("all", "staff", "class"):
+        raise HTTPException(status_code=400, detail="共享范围仅支持：全校(all)/仅教员(staff)/指定班级(class)")
+    grades = [str(x).strip() for x in ((body or {}).get("target_grades") or []) if str(x).strip()]
+    classes = [str(x).strip() for x in ((body or {}).get("target_classes") or []) if str(x).strip()]
+    if scope == "class" and not grades:
+        raise HTTPException(status_code=400, detail="按班级发布需至少选择一个年级")
+    try:
+        info = await asyncio.to_thread(
+            service.publish, row_id, user.get("username", ""), scope, grades, classes)
+    except RuntimeError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"[openmaic] 发布失败 {row_id}: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"发布失败：{e}")
+    cur = db.get_row(row_id)
+    return {"status": "ok", "publish": info, "classroom": service.public_row(cur)}
+
+
+@router.delete("/classrooms/{row_id}/publish")
+async def unpublish_classroom(row_id: str, request: Request):
+    user = _user(request)
+    _need_editor(user)
+    row = _require_row(row_id, user)
+    if not row.get("published"):
+        return {"status": "ok", "note": "not_published"}
+    await asyncio.to_thread(service.unpublish, row_id)
+    cur = db.get_row(row_id)
+    return {"status": "ok", "classroom": service.public_row(cur)}
+
+
 # ── 归档正文 ──
 
 @router.get("/classrooms/{row_id}/archive")

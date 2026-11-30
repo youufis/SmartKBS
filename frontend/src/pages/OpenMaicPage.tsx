@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  Alert, Button, Card, Drawer, Empty, Input, Progress, Space, Tag, Tooltip, Typography,
+  Alert, Button, Card, Drawer, Empty, Input, Modal, Progress, Radio, Select, Space, Tag, Tooltip, Typography,
 } from 'antd'
 import { message, modalApi } from '../utils/feedback'
 import {
@@ -12,6 +12,7 @@ import {
   ThunderboltOutlined,
 } from '@ant-design/icons'
 import { openmaicApi } from '../api/openmaic'
+import { fetchGrades, fetchClasses } from '../api/gradeClass'
 import type { OpenmaicClassroom, OpenmaicStatus } from '../api/openmaic'
 
 const { Paragraph, Text } = Typography
@@ -45,6 +46,14 @@ export default function OpenMaicPage() {
   const [archiveOpen, setArchiveOpen] = useState<OpenmaicClassroom | null>(null)
   const [archiveJson, setArchiveJson] = useState('')
   const subsRef = useRef<Record<string, () => void>>({})
+  // 发布弹窗
+  const [pubRow, setPubRow] = useState<OpenmaicClassroom | null>(null)
+  const [pubScope, setPubScope] = useState<'class' | 'all' | 'staff'>('class')
+  const [pubGrades, setPubGrades] = useState<string[]>([])
+  const [pubClasses, setPubClasses] = useState<string[]>([])
+  const [gradeOpts, setGradeOpts] = useState<string[]>([])
+  const [classOpts, setClassOpts] = useState<string[]>([])
+  const [pubBusy, setPubBusy] = useState(false)
 
   const refresh = useCallback(async () => {
     try {
@@ -88,6 +97,55 @@ export default function OpenMaicPage() {
     } catch (e: any) {
       message.error(e?.response?.data?.detail || t('submitFail', '提交失败'))
     } finally { setSubmitting(false) }
+  }
+
+  const openPublish = async (row: OpenmaicClassroom) => {
+    setPubRow(row); setPubScope('class'); setPubGrades([]); setPubClasses([])
+    try {
+      const gs = await fetchGrades()
+      setGradeOpts(gs)
+    } catch { setGradeOpts([]) }
+  }
+
+  useEffect(() => {
+    if (!pubRow || pubScope !== 'class' || pubGrades.length === 0) { return }
+    let dead = false
+    Promise.all(pubGrades.map(g => fetchClasses(g).catch(() => [] as string[])))
+      .then(lists => { if (!dead) setClassOpts(Array.from(new Set(lists.flat()))) })
+    return () => { dead = true }
+  }, [pubRow?.id, pubScope, pubGrades.join(',')])
+
+  const doPublish = async () => {
+    if (!pubRow) return
+    if (pubScope === 'class' && pubGrades.length === 0) { message.warning(t('needGrade', '请至少选择一个年级')); return }
+    setPubBusy(true)
+    try {
+      const r = await openmaicApi.publish(pubRow.id, {
+        share_scope: pubScope,
+        target_grades: pubScope === 'class' ? pubGrades : [],
+        target_classes: pubScope === 'class' ? pubClasses : [],
+      })
+      setRows(prev => prev.map(x => (x.id === r.classroom.id ? { ...x, ...r.classroom } : x)))
+      message.success(t('pubOk', '已发布，学生可在资源中心看到本课'))
+      setPubRow(null)
+    } catch (e: any) {
+      message.error(e?.response?.data?.detail || t('pubFail', '发布失败'))
+    } finally { setPubBusy(false) }
+  }
+
+  const doUnpublish = async (row: OpenmaicClassroom) => {
+    modalApi.confirm({
+      title: t('unpubTitle', '取消发布？'),
+      content: t('unpubBody', '学生端资源中心将立即不可见；云端课程库保留，可随时重新发布。'),
+      okText: t('unpubOk', '取消发布'), okButtonProps: { danger: true },
+      onOk: async () => {
+        try {
+          await openmaicApi.unpublish(row.id)
+          setRows(prev => prev.map(x => (x.id === row.id ? { ...x, published: 0, share_desc: '' } : x)))
+          message.success(t('unpubDone', '已取消发布'))
+        } catch (e: any) { message.error(e?.response?.data?.detail || t('opFail', '操作失败')) }
+      },
+    })
   }
 
   const showArchive = async (row: OpenmaicClassroom) => {
@@ -202,6 +260,18 @@ export default function OpenMaicPage() {
                             message.success(t('copied', '已复制'))
                           }}>{t('copy', '复制')}</Button>
                         </Tooltip>
+                        {r.published ? (
+                          <Tooltip title={r.share_desc || ''}>
+                            <Tag color="green" style={{ lineHeight: '30px', marginInlineEnd: 0 }}>
+                              {t('publishedTag', '已发布')} · {r.share_desc}
+                            </Tag>
+                          </Tooltip>
+                        ) : null}
+                        {r.published ? (
+                          <Button size="small" onClick={() => doUnpublish(r)}>{t('unpubBtn', '取消发布')}</Button>
+                        ) : (
+                          <Button size="small" type="primary" ghost onClick={() => openPublish(r)}>{t('publishBtn', '发布到班级')}</Button>
+                        )}
                         <Button size="small" onClick={() => showArchive(r)}>
                           {r.archive_state === 'doc_archived' ? t('viewArchive', '查看归档正文') : t('fetchArchive', '回收正文')}
                         </Button>
@@ -239,6 +309,27 @@ export default function OpenMaicPage() {
           {activeCount > 0 && <Paragraph type="secondary" style={{ marginTop: 8, fontSize: 12 }}>{t('runningNote', '云端生成中，可稍后再回来看，进度自动更新')}</Paragraph>}
         </div>
       </div>
+
+      <Modal open={!!pubRow} title={t('pubTitle', '发布互动课堂到学生端')} onCancel={() => setPubRow(null)}
+        onOk={doPublish} okText={t('pubOk2', '发布')} cancelText={t('cancel', '取消')} confirmLoading={pubBusy}
+        width={520}>
+        <Paragraph type="secondary" style={{ fontSize: 12 }}>{t('pubNote', '发布后生成一个课程入口页登记进资源中心；学生按共享规则可见，点击入口在新窗口打开云端课堂。')}</Paragraph>
+        <Radio.Group value={pubScope} onChange={e => setPubScope(e.target.value)} style={{ marginBottom: 12 }}>
+          <Radio.Button value="class">{t('scopeClass', '指定年级/班级')}</Radio.Button>
+          <Radio.Button value="all">{t('scopeAll', '全校')}</Radio.Button>
+          <Radio.Button value="staff">{t('scopeStaff', '仅教师/管理员')}</Radio.Button>
+        </Radio.Group>
+        {pubScope === 'class' && (
+          <Space direction="vertical" style={{ width: '100%' }} size={10}>
+            <Select mode="multiple" allowClear placeholder={t('gradePh', '年级（必选）')}
+              value={pubGrades} onChange={v => { setPubGrades(v); setPubClasses([]) }}
+              options={gradeOpts.map(g => ({ value: g, label: g }))} style={{ width: '100%' }} />
+            <Select mode="multiple" allowClear placeholder={t('classPh', '班级（留空=该年级全部班级）')}
+              value={pubClasses} onChange={setPubClasses}
+              options={classOpts.map(c => ({ value: c, label: c }))} style={{ width: '100%' }} />
+          </Space>
+        )}
+      </Modal>
 
       <Drawer title={t('archiveTitle', '课堂正文归档')} width={720} open={!!archiveOpen}
         onClose={() => setArchiveOpen(null)}>
