@@ -74,16 +74,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "OPENMAIC_MAX_CONCURRENT": 2,
     "OPENMAIC_AUTO_ARCHIVE": True,
     "OPENMAIC_POLL_SECONDS": 45,
-    # ── 外部教学引擎插件 · DeepTutor（研学伙伴；默认关闭）──
-    # 引擎=校内/本机自装 DeepTutor 实例（CLI 子进程调用），数据不出校、无平台配额。
-    # BIN/HOME 留空自动探测（D:\DeepTutor 优先，其次 PATH）。
-    "DEEPTUTOR_ENABLED": False,
-    "DEEPTUTOR_FOR_TEACHER": False,
-    "DEEPTUTOR_FOR_STUDENT": False,
-    "DEEPTUTOR_BIN": "",
-    "DEEPTUTOR_HOME": "",
-    "DEEPTUTOR_TIMEOUT_MIN": 20,
-    "DEEPTUTOR_CONCURRENT": 2,
     # 模型与应用配置
     "QWEN_OPENAI_API_BASE": "https://dashscope.aliyuncs.com/compatible-mode/v1",
     # ── 本地引擎（Ollama，OpenAI 兼容端点）──
@@ -713,8 +703,6 @@ def _mask_config(config: dict[str, Any]) -> dict[str, Any]:
 # ── C2/C5: 配置写入校验 ──
 
 _NUM_RANGES: dict[str, tuple[float, float]] = {
-    "DEEPTUTOR_TIMEOUT_MIN": (3, 60),
-    "DEEPTUTOR_CONCURRENT": (1, 4),
     # 外部引擎插件 · OpenMAIC（额度对齐上游：10/天、并发 2）
     "OPENMAIC_DAILY_LIMIT": (0, 10),
     "OPENMAIC_MAX_CONCURRENT": (1, 2),
@@ -839,7 +827,6 @@ _FLOAT_RANGES: dict[str, tuple[float, float]] = {
     "TTS_SPEECH_RATE": (0.5, 2.00),
 }
 _BOOL_KEYS = {
-    "DEEPTUTOR_ENABLED", "DEEPTUTOR_FOR_TEACHER", "DEEPTUTOR_FOR_STUDENT",
     "OPENMAIC_FOR_TEACHER", "OPENMAIC_FOR_STUDENT",
     "OPENMAIC_ENABLED", "OPENMAIC_AUTO_ARCHIVE",
     "EXPLORE_CANVAS_ENABLED", "EXPLORE_ASR_ENABLED", "EXPLORE_SWEEP_DRY",
@@ -866,7 +853,6 @@ _BOOL_KEYS = {
     "USER_IMPORT_PWD_DEDUP",
 }
 _STR_LIMITS: dict[str, int] = {
-    "DEEPTUTOR_BIN": 300, "DEEPTUTOR_HOME": 300,
     "OPENMAIC_API_KEY": 200, "OPENMAIC_BASE_URL": 300,
     "EXPLORE_ASR_MODEL": 60,
     "AGENT_EDITION": 64, "ORG_NAME": 100, "QWEN_OPENAI_API_BASE": 300,
@@ -1765,18 +1751,6 @@ async def update_config(req: ConfigUpdate, request: Request):
                     logger.info(f"[新闻] 主源清单已删除自动转正源，同步降级: {removed}")
         except Exception as e:
             logger.warning(f"[新闻] 转正源同步降级失败: {e}")
-
-    # DeepTutor：键变更即作废探针缓存；就绪时热启动 worker（关闭/缺 BIN 由循环自行退出）
-    if any(k.startswith("DEEPTUTOR_") for k in known):
-        try:
-            from backend.plugins.deeptutor import router as _dt_router
-            from backend.plugins.deeptutor import service as _dt_svc
-            from backend.plugins.deeptutor.config import ready as _dt_ready
-            _dt_router._probe_cache.update(ts=0.0, data=None, error=None)
-            if _dt_ready():
-                _dt_svc.ensure_worker()
-        except Exception as e:
-            logger.warning(f"[配置] DeepTutor 插件热应用失败（不影响本次保存）: {e}")
 
     # OpenMAIC：相关键变更即作废探针缓存；开关+密钥就绪时热启动轮询（关闭态由循环自行退出）
     if any(k.startswith("OPENMAIC_") for k in known):
