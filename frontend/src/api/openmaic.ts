@@ -19,6 +19,9 @@ export interface OpenmaicClassroom {
   owner_user?: string;
   owner_name?: string;
   course_node_id?: number | null;
+  view_count?: number;
+  viewer_count?: number;
+  cloud_view_count?: number;
   published?: number;
   share_desc?: string;
   last_error?: string;
@@ -50,9 +53,14 @@ export const openmaicApi = {
     apiClient.post<{ ok: boolean; kind: string; message: string; trimmed_hint?: string | null }>(
       '/api/openmaic/test', { api_key: api_key || '' }).then(r => r.data),
 
-  list: () =>
-    apiClient.get<{ classrooms: OpenmaicClassroom[]; summary: OpenmaicStatus }>(
-      '/api/openmaic/classrooms').then(r => r.data),
+  list: (page = 1, pageSize = 10, status = '') =>
+    apiClient.get<{ classrooms: OpenmaicClassroom[]; total: number; page: number;
+                    page_size: number; summary: OpenmaicStatus }>(
+      '/api/openmaic/classrooms', { params: { page, page_size: pageSize, status } }).then(r => r.data),
+
+  reconcile: () =>
+    apiClient.post<{ status: string; checked: number; updated: number }>(
+      '/api/openmaic/reconcile').then(r => r.data),
 
   create: (requirement: string, course_node_id?: number | null) =>
     apiClient.post<{ status: string; classroom: OpenmaicClassroom }>(

@@ -4,11 +4,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  Alert, Button, Card, Drawer, Empty, Input, Modal, Progress, Radio, Select, Space, Tag, Tooltip, Typography,
+  Alert, Button, Card, Drawer, Empty, Input, Modal, Pagination, Progress, Radio, Segmented, Select, Space, Tag, Tooltip, Typography,
 } from 'antd'
 import { message, modalApi } from '../utils/feedback'
 import {
-  CopyOutlined, DeleteOutlined, ExportOutlined, ReloadOutlined, RobotOutlined,
+  CopyOutlined, DeleteOutlined, ExportOutlined, EyeOutlined, ReloadOutlined, RobotOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons'
 import { openmaicApi } from '../api/openmaic'
@@ -41,6 +41,9 @@ export default function OpenMaicPage() {
   const amAdmin = user?.role === 'admin' || Number(user?.role) === 0
   const [status, setStatus] = useState<OpenmaicStatus | null>(null)
   const [rows, setRows] = useState<OpenmaicClassroom[]>([])
+  const [total, setTotal] = useState(0)
+  const [listPage, setListPage] = useState(1)
+  const [listStatus, setListStatus] = useState<string>('')
   const [req, setReq] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [archiveOpen, setArchiveOpen] = useState<OpenmaicClassroom | null>(null)
@@ -54,19 +57,24 @@ export default function OpenMaicPage() {
   const [gradeOpts, setGradeOpts] = useState<string[]>([])
   const [classOpts, setClassOpts] = useState<string[]>([])
   const [pubBusy, setPubBusy] = useState(false)
+  const [syncing, setSyncing] = useState(false)
 
   const refresh = useCallback(async () => {
     try {
-      const [st, list] = await Promise.all([openmaicApi.getStatus(), openmaicApi.list()])
+      const [st, list] = await Promise.all([
+        openmaicApi.getStatus(),
+        openmaicApi.list(listPage, 10, listStatus),
+      ])
       setStatus(st)
       setRows(list.classrooms)
+      setTotal(list.total)
     } catch (e: any) {
       const detail = e?.response?.data?.detail
       if (detail && String(detail).includes('权限')) message.warning(String(detail))
     }
   }, [])
 
-  useEffect(() => { refresh(); const tm = setInterval(refresh, 8000); return () => clearInterval(tm) }, [refresh])
+  useEffect(() => { refresh(); const tm = setInterval(refresh, 8000); return () => clearInterval(tm) }, [refresh, listPage, listStatus])
 
   // 活跃任务挂 SSE（列表轮询兜底，断流不影响状态更新）
   useEffect(() => {
@@ -91,12 +99,24 @@ export default function OpenMaicPage() {
     setSubmitting(true)
     try {
       const row = await openmaicApi.create(text)
-      setRows(prev => [row, ...prev])
       setReq('')
+      if (listPage === 1 && !listStatus) setRows(prev => [row, ...prev])
+      refresh()
       message.success(t('queuedToast', '已排队，云端开始生成后会分步推进（约 5~15 分钟）'))
     } catch (e: any) {
       message.error(e?.response?.data?.detail || t('submitFail', '提交失败'))
     } finally { setSubmitting(false) }
+  }
+
+  const doSync = async () => {
+    setSyncing(true)
+    try {
+      const r = await openmaicApi.reconcile()
+      message.success(t('syncDone2', '已对账 {{checked}} 节，更新 {{updated}} 条', { checked: r.checked ?? 0, updated: r.updated ?? 0 }))
+      refresh()
+    } catch (e: any) {
+      message.error(e?.response?.data?.detail || t('syncFail', '对账失败'))
+    } finally { setSyncing(false) }
   }
 
   const openPublish = async (row: OpenmaicClassroom) => {
@@ -185,6 +205,9 @@ export default function OpenMaicPage() {
           </Tooltip>
         )}
         <Button size="small" icon={<ReloadOutlined />} onClick={refresh}>{t('refresh', '刷新')}</Button>
+        <Tooltip title={t('syncViewsTip', '从云端拉取每节课的累计访问次数（生成后每 15 分钟也会自动对账）')}>
+          <Button size="small" icon={<EyeOutlined />} loading={syncing} onClick={doSync}>{t('syncViews', '同步访问数据')}</Button>
+        </Tooltip>
       </Space>
 
       {!status?.enabled && (
@@ -219,7 +242,18 @@ export default function OpenMaicPage() {
         </div>
 
         <div style={{ flex: '2 1 460px', minWidth: 340 }}>
-          {rows.length === 0 && <Card size="small"><Empty description={t('empty', '还没有课堂任务')} /></Card>}
+          <Segmented
+            style={{ marginBottom: 10 }}
+            value={listStatus}
+            onChange={v => { setListStatus(String(v)); setListPage(1) }}
+            options={[
+              { value: '', label: t('fAll', '全部') },
+              { value: 'active', label: t('fActive', '进行中') },
+              { value: 'succeeded', label: t('fDone', '已完成') },
+              { value: 'failed', label: t('fFailed', '失败') },
+            ]}
+          />
+          {total === 0 && <Card size="small"><Empty description={t('empty', '还没有课堂任务')} /></Card>}
           <Space direction="vertical" style={{ width: '100%' }}>
             {rows.map(r => {
               const pct = r.status === 'succeeded' ? 100
@@ -236,7 +270,17 @@ export default function OpenMaicPage() {
                       <Text ellipsis style={{ maxWidth: 260 }}>{r.requirement}</Text>
                     </Space>
                   }
-                  extra={<Text type="secondary" style={{ fontSize: 12 }}>{r.owner_name} · {fmtTime(r.created_at)}</Text>}>
+                  extra={
+                    <Space size={8}>
+                      {(r.view_count ?? 0) > 0 && (
+                        <Tooltip title={t('viewsTip2', '学生打开入口页的访问统计（{{n}} 次 / {{u}} 人；云端 viewCount {{c}}）',
+                          { n: r.view_count, u: r.viewer_count ?? 0, c: r.cloud_view_count ?? 0 })}>
+                          <Text type="secondary" style={{ fontSize: 12 }}><EyeOutlined /> {r.view_count} 次 · {r.viewer_count ?? 0} 人</Text>
+                        </Tooltip>
+                      )}
+                      <Text type="secondary" style={{ fontSize: 12 }}>{r.owner_name} · {fmtTime(r.created_at)}</Text>
+                    </Space>
+                  }>
                   {(r.status === 'queued' || r.status === 'running') && (
                     <>
                       <Progress percent={pct} status="active" size="small" />
@@ -306,6 +350,13 @@ export default function OpenMaicPage() {
               )
             })}
           </Space>
+          {total > 10 && (
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 10 }}>
+              <Pagination size="small" current={listPage} pageSize={10} total={total}
+                showSizeChanger={false}
+                onChange={p => setListPage(p)} />
+            </div>
+          )}
           {activeCount > 0 && <Paragraph type="secondary" style={{ marginTop: 8, fontSize: 12 }}>{t('runningNote', '云端生成中，可稍后再回来看，进度自动更新')}</Paragraph>}
         </div>
       </div>
