@@ -120,7 +120,7 @@ async def create_run(request: Request):
     body = await request.json()
     kind = str((body or {}).get("kind") or "research")
     topic = str((body or {}).get("topic") or "").strip()
-    depth = str((body or {}).get("depth") or "quick")
+    depth = str((body or {}).get("depth") or "standard")
     if kind not in ("research", "visualize"):
         raise HTTPException(status_code=400, detail="kind 仅支持 research / visualize")
     if len(topic) < 4:
@@ -128,7 +128,7 @@ async def create_run(request: Request):
     if len(topic) > 500:
         raise HTTPException(status_code=400, detail="主题过长（上限 500 字）")
     if depth not in ("quick", "standard"):
-        depth = "quick"
+        depth = "standard"
     rid = service.enqueue(kind, topic, depth, user.get("username", ""),
                           user.get("name") or user.get("username", ""), _role(user))
     return {"status": "ok", "run": service.public_run(db.get_run(rid))}
@@ -284,7 +284,7 @@ async def student_start(request: Request):
             if r.get("status") in ("queued", "running", "done")]
     if mine:
         return {"status": "ok", "run": service.public_run(mine[0]), "reused": True}
-    rid = service.enqueue("research", a["topic"], a.get("depth") or "quick",
+    rid = service.enqueue("research", a["topic"], a.get("depth") or "standard",
                           user.get("username", ""), user.get("name") or user.get("username", ""),
                           _role(user), aid)
     return {"status": "ok", "run": service.public_run(db.get_run(rid))}
