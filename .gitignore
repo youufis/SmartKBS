@@ -108,6 +108,8 @@ question_media/
 whiteboard_assets/
 # 对话附件（已入档，含学生上传的图片/文件，随使用增长，绝不可入库）
 chat_assets/
+# 互动课堂（OpenMAIC 插件）云端产物正文归档目录
+openmaic_assets/
 
 # ── 开发期验证产物（活动重置功能调试用） ──
 .playwright-mcp/
