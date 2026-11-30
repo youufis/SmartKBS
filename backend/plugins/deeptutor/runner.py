@@ -19,6 +19,7 @@ from backend.plugins.deeptutor import config as cfg
 
 # 运行中的进程登记：run_id -> Popen（取消用）
 _procs: dict[str, subprocess.Popen] = {}
+_cancel_requested: set[str] = set()
 _lock = threading.Lock()
 
 
@@ -66,7 +67,13 @@ def _run(args: list[str], timeout_s: float, on_stage: Callable[[str], None] | No
     result_meta: dict = {}
     fail_err: str = ""
     raw_tail: list[str] = []
-    timer = threading.Timer(timeout_s, lambda: _kill(proc, "timeout"))
+    timed_out = {"v": False}
+
+    def _on_timeout():
+        timed_out["v"] = True
+        _kill(proc, "timeout")
+
+    timer = threading.Timer(timeout_s, _on_timeout)
     timer.daemon = True
     timer.start()
     cancelled = False
@@ -112,9 +119,11 @@ def _run(args: list[str], timeout_s: float, on_stage: Callable[[str], None] | No
             except Exception:
                 pass
 
-    if cancelled:
+    with _lock:
+        was_cancel = run_key in _cancel_requested
+    if cancelled or was_cancel:
         raise DtError("cancelled", "任务已取消")
-    if proc.returncode == -9 or (proc.poll() is not None and proc.poll() < 0 and not cancelled):
+    if timed_out["v"] or proc.returncode == -9 or (proc.poll() is not None and proc.poll() < 0):
         raise DtError("timeout", f"执行超时（>{int(timeout_s)}s），已终止")
     if not result_meta and fail_err:
         raise DtError("failed", f"DeepTutor 执行失败：{fail_err}")
@@ -129,15 +138,26 @@ def _kill(proc: subprocess.Popen, why: str) -> None:
 
 
 def cancel(run_key: str) -> bool:
+    """标记取消意图并杀掉当前进程；_run 与重试循环都会尊重该标记，不再复活。"""
     with _lock:
+        _cancel_requested.add(run_key)
         p = _procs.get(run_key)
     if p:
         try:
             p.kill()
-            return True
         except Exception:
-            return False
-    return False
+            pass
+    return True
+
+
+def _is_cancelled(run_key: str) -> bool:
+    with _lock:
+        return run_key in _cancel_requested
+
+
+def _clear_cancelled(run_key: str) -> None:
+    with _lock:
+        _cancel_requested.discard(run_key)
 
 
 def _clean_outline(sub_topics: list) -> list[dict]:
@@ -154,14 +174,17 @@ def deep_research(topic: str, depth: str, run_key: str,
                   on_stage: Callable[[str], None] | None = None) -> dict:
     """两段式无人值守研究：大纲(≤7min) → 成文(≤timeout)。返回 {report, outline_count}。"""
     timeout_s = cfg.timeout_min() * 60
+    _clear_cancelled(run_key)
     outline: list[dict] = []
-    for attempt in (1, 2):   # 大纲阶段偶发空返回（上游抖动），自动补一次
+    for attempt in (1, 2):   # 大纲阶段偶发空返回（上游抖动），自动补一次（取消不重试）
         p1 = _run(["deep_research", topic, "--config", "mode=report",
                    "--config", f"depth={depth}"],
                   min(timeout_s, 600.0), on_stage, run_key)
         outline = _clean_outline(p1.get("sub_topics") or [])
         if outline:
             break
+        if _is_cancelled(run_key):
+            raise DtError("cancelled", "任务已取消")
         if attempt == 1 and on_stage:
             on_stage("retry_outline")
     if not outline:
@@ -183,7 +206,7 @@ def deep_research(topic: str, depth: str, run_key: str,
                 break
             last_err = DtError("failed", "成文阶段未返回内容（output_dir 可能已产出文件）")
         except DtError as e:
-            if e.kind in ("cancelled", "missing_bin") or attempt == 2:
+            if e.kind in ("cancelled", "missing_bin", "timeout") or attempt == 2:
                 raise
             last_err = e
             if on_stage:
