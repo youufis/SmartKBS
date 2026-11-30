@@ -265,15 +265,22 @@ async def create_assignment(request: Request):
     topic = str((body or {}).get("topic") or "").strip()
     if len(topic) < 4:
         raise HTTPException(status_code=400, detail="请填写研究任务主题")
-    grades = [str(x).strip() for x in ((body or {}).get("target_grades") or []) if str(x).strip()]
-    classes = [str(x).strip() for x in ((body or {}).get("target_classes") or []) if str(x).strip()]
-    if not grades:
-        raise HTTPException(status_code=400, detail="请至少选择一个年级")
-    depth = str((body or {}).get("depth") or "quick")
+    from backend.plugins._scope import VALID_SCOPES
+    scope = str((body or {}).get("target_scope") or "teacher_classes")
+    if scope not in VALID_SCOPES:
+        raise HTTPException(status_code=400, detail="目标范围无效")
+    grades_csv = str((body or {}).get("target_grade") or "")
+    classes_csv = str((body or {}).get("target_class") or "")
+    users_csv = str((body or {}).get("target_users") or "")
+    if scope in ("grade", "class") and not grades_csv.strip():
+        raise HTTPException(status_code=400, detail="按年级/班级布置需至少选择一个年级")
+    if scope == "individual" and not users_csv.strip():
+        raise HTTPException(status_code=400, detail="指定学生需至少选择一人")
+    depth = str((body or {}).get("depth") or "standard")
     aid = db.create_assignment(topic, str((body or {}).get("brief") or "")[:1000],
-                               depth, ",".join(grades), ",".join(classes),
+                               depth, grades_csv, classes_csv,
                                (body or {}).get("deadline_at"), user.get("username", ""),
-                               user.get("name") or user.get("username", ""))
+                               user.get("name") or user.get("username", ""), scope, users_csv)
     return {"status": "ok", "assignment": service.public_assignment(db.get_assignment(aid))}
 
 

@@ -305,16 +305,21 @@ async def publish_classroom(row_id: str, request: Request):
     _guard_enabled()
     row = _require_row(row_id, user)
     body = await request.json()
-    scope = str((body or {}).get("share_scope") or "class")
-    if scope not in ("all", "staff", "class"):
-        raise HTTPException(status_code=400, detail="共享范围仅支持：全校(all)/仅教员(staff)/指定班级(class)")
-    grades = [str(x).strip() for x in ((body or {}).get("target_grades") or []) if str(x).strip()]
-    classes = [str(x).strip() for x in ((body or {}).get("target_classes") or []) if str(x).strip()]
-    if scope == "class" and not grades:
-        raise HTTPException(status_code=400, detail="按班级发布需至少选择一个年级")
+    from backend.plugins._scope import VALID_SCOPES
+    scope = str((body or {}).get("target_scope") or "teacher_classes")
+    if scope not in VALID_SCOPES:
+        raise HTTPException(status_code=400, detail="目标范围无效")
+    grades_csv = str((body or {}).get("target_grade") or "")
+    classes_csv = str((body or {}).get("target_class") or "")
+    users_csv = str((body or {}).get("target_users") or "")
+    if scope in ("grade", "class") and not grades_csv.strip():
+        raise HTTPException(status_code=400, detail="按年级/班级发布需至少选择一个年级")
+    if scope == "individual" and not users_csv.strip():
+        raise HTTPException(status_code=400, detail="指定学生需至少选择一人")
     try:
         info = await asyncio.to_thread(
-            service.publish, row_id, user.get("username", ""), scope, grades, classes)
+            service.publish, row_id, user.get("username", ""), scope,
+            grades_csv, classes_csv, users_csv)
     except RuntimeError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:

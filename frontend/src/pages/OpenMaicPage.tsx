@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  Alert, Button, Card, Drawer, Empty, Input, Modal, Pagination, Progress, Radio, Segmented, Select, Space, Tag, Tooltip, Typography,
+  Alert, Button, Card, Drawer, Empty, Input, Modal, Pagination, Progress, Segmented, Space, Tag, Tooltip, Typography,
 } from 'antd'
 import { message, modalApi } from '../utils/feedback'
 import {
@@ -12,7 +12,8 @@ import {
   ThunderboltOutlined,
 } from '@ant-design/icons'
 import { openmaicApi } from '../api/openmaic'
-import { fetchGrades, fetchClasses } from '../api/gradeClass'
+import ActivityScopeSelector from '../components/ActivityScopeSelector'
+import type { ActivityScopeValue } from '../components/ActivityScopeSelector'
 import type { OpenmaicClassroom, OpenmaicStatus } from '../api/openmaic'
 
 const { Paragraph, Text } = Typography
@@ -51,11 +52,7 @@ export default function OpenMaicPage() {
   const subsRef = useRef<Record<string, () => void>>({})
   // 发布弹窗
   const [pubRow, setPubRow] = useState<OpenmaicClassroom | null>(null)
-  const [pubScope, setPubScope] = useState<'class' | 'all' | 'staff'>('class')
-  const [pubGrades, setPubGrades] = useState<string[]>([])
-  const [pubClasses, setPubClasses] = useState<string[]>([])
-  const [gradeOpts, setGradeOpts] = useState<string[]>([])
-  const [classOpts, setClassOpts] = useState<string[]>([])
+  const [scopeVal, setScopeVal] = useState<ActivityScopeValue>({ target_scope: 'teacher_classes', target_grade: '', target_class: '', target_users: '' })
   const [pubBusy, setPubBusy] = useState(false)
   const [syncing, setSyncing] = useState(false)
 
@@ -119,32 +116,22 @@ export default function OpenMaicPage() {
     } finally { setSyncing(false) }
   }
 
-  const openPublish = async (row: OpenmaicClassroom) => {
-    setPubRow(row); setPubScope('class'); setPubGrades([]); setPubClasses([])
-    try {
-      const gs = await fetchGrades()
-      setGradeOpts(gs)
-    } catch { setGradeOpts([]) }
+  const openPublish = (row: OpenmaicClassroom) => {
+    setPubRow(row)
+    setScopeVal({ target_scope: 'teacher_classes', target_grade: '', target_class: '', target_users: '' })
   }
-
-  useEffect(() => {
-    if (!pubRow || pubScope !== 'class' || pubGrades.length === 0) { return }
-    let dead = false
-    Promise.all(pubGrades.map(g => fetchClasses(g).catch(() => [] as string[])))
-      .then(lists => { if (!dead) setClassOpts(Array.from(new Set(lists.flat()))) })
-    return () => { dead = true }
-  }, [pubRow?.id, pubScope, pubGrades.join(',')])
 
   const doPublish = async () => {
     if (!pubRow) return
-    if (pubScope === 'class' && pubGrades.length === 0) { message.warning(t('needGrade', '请至少选择一个年级')); return }
+    if ((scopeVal.target_scope === 'grade' || scopeVal.target_scope === 'class') && !scopeVal.target_grade) {
+      message.warning(t('needGrade', '请至少选择一个年级')); return
+    }
+    if (scopeVal.target_scope === 'individual' && !scopeVal.target_users) {
+      message.warning(t('needUsers', '请至少选择一名学生')); return
+    }
     setPubBusy(true)
     try {
-      const r = await openmaicApi.publish(pubRow.id, {
-        share_scope: pubScope,
-        target_grades: pubScope === 'class' ? pubGrades : [],
-        target_classes: pubScope === 'class' ? pubClasses : [],
-      })
+      const r = await openmaicApi.publish(pubRow.id, scopeVal)
       setRows(prev => prev.map(x => (x.id === r.classroom.id ? { ...x, ...r.classroom } : x)))
       message.success(t('pubOk', '已发布，学生可在资源中心看到本课'))
       setPubRow(null)
@@ -371,21 +358,7 @@ export default function OpenMaicPage() {
         onOk={doPublish} okText={t('pubOk2', '发布')} cancelText={t('cancel', '取消')} confirmLoading={pubBusy}
         width={520}>
         <Paragraph type="secondary" style={{ fontSize: 12 }}>{t('pubNote', '发布后生成一个课程入口页登记进资源中心；学生按共享规则可见，点击入口在新窗口打开云端课堂。')}</Paragraph>
-        <Radio.Group value={pubScope} onChange={e => setPubScope(e.target.value)} style={{ marginBottom: 12 }}>
-          <Radio.Button value="class">{t('scopeClass', '指定年级/班级')}</Radio.Button>
-          <Radio.Button value="all">{t('scopeAll', '全校')}</Radio.Button>
-          <Radio.Button value="staff">{t('scopeStaff', '仅教师/管理员')}</Radio.Button>
-        </Radio.Group>
-        {pubScope === 'class' && (
-          <Space direction="vertical" style={{ width: '100%' }} size={10}>
-            <Select mode="multiple" allowClear placeholder={t('gradePh', '年级（必选）')}
-              value={pubGrades} onChange={v => { setPubGrades(v); setPubClasses([]) }}
-              options={gradeOpts.map(g => ({ value: g, label: g }))} style={{ width: '100%' }} />
-            <Select mode="multiple" allowClear placeholder={t('classPh', '班级（留空=该年级全部班级）')}
-              value={pubClasses} onChange={setPubClasses}
-              options={classOpts.map(c => ({ value: c, label: c }))} style={{ width: '100%' }} />
-          </Space>
-        )}
+        <ActivityScopeSelector value={scopeVal} onChange={setScopeVal} showAllOption={amAdmin} />
       </Modal>
 
       <Drawer title={t('archiveTitle', '课堂正文归档')} width={720} open={!!archiveOpen}

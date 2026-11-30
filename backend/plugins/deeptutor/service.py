@@ -27,7 +27,8 @@ def public_run(r: dict) -> dict:
 def public_assignment(a: dict, extra: dict | None = None) -> dict:
     out = {k: a.get(k) for k in (
         "id", "topic", "brief", "depth", "target_grades", "target_classes",
-        "deadline_at", "status", "owner_user", "owner_name", "created_at")}
+        "deadline_at", "status", "owner_user", "owner_name", "created_at",
+        "target_scope", "scope_desc")}
     if extra:
         out.update(extra)
     return out
@@ -199,18 +200,35 @@ def _student_grade_class(username: str) -> tuple[str, set[str]]:
 
 
 def assignments_for_student(user: dict) -> list[dict]:
-    """按年级/班级匹配可见的 active 任务（年级必填匹配；班级为空=全年级）。"""
-    grade, cls_variants = _student_grade_class(str(user.get("username") or ""))
+    """按统一范围语义（all/teacher_classes/grade/class/individual）匹配可见 active 任务。"""
+    uname = str(user.get("username") or "")
+    grade, cls_variants = _student_grade_class(uname)
     out = []
+    from backend.plugins._scope import describe as _describe
     for a in db.list_assignments(active_only=True):
+        scope = str(a.get("target_scope") or "teacher_classes")
         grades = [g.strip() for g in str(a.get("target_grades") or "").split(",") if g.strip()]
         classes = [c.strip() for c in str(a.get("target_classes") or "").split(",") if c.strip()]
-        if grades and grade not in grades:
-            continue
-        if classes and not any(
-            c in cls_variants or any(c in v or v in c for v in cls_variants) for c in classes
-        ):
-            continue
+        users = [u.strip() for u in str(a.get("target_users") or "").split(",") if u.strip()]
+        if scope == "all":
+            pass
+        elif scope == "individual":
+            if uname not in users:
+                continue
+        elif scope == "teacher_classes":
+            from backend.permission_service import is_student_in_teacher_scope
+            if not is_student_in_teacher_scope(uname, str(a.get("owner_user") or "")):
+                continue
+        else:  # grade / class
+            if grades and grade not in grades:
+                continue
+            if scope == "class" and classes and not any(
+                c in cls_variants or any(c in v or v in c for v in cls_variants) for c in classes
+            ):
+                continue
+        a = dict(a)
+        a["scope_desc"] = _describe(scope, a.get("target_grades") or "",
+                                    a.get("target_classes") or "", a.get("target_users") or "")
         mine = [r for r in db.list_runs(owner_user=user.get("username"),
                                         assignment_id=a["id"], limit=20)]
         latest = mine[0] if mine else None

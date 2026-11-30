@@ -104,5 +104,6 @@
   "restarted": "已重新发起",
   "download": "下载",
   "full": "全屏",
-  "exitFull": "退出全屏"
+  "exitFull": "退出全屏",
+  "needUsers": "请至少选择一名学生"
 }

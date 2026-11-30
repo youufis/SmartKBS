@@ -43,12 +43,20 @@ CREATE INDEX IF NOT EXISTS idx_dt_runs_assign ON dt_runs(assignment_id);
 _UPD_RUN = {"status", "stage", "outline_count", "result_path", "result_len",
             "error", "started_at", "finished_at"}
 _UPD_ASSIGN = {"topic", "brief", "depth", "target_grades", "target_classes",
-               "deadline_at", "status"}
+               "deadline_at", "status", "target_scope", "target_users"}
 
 
 def ensure_tables() -> None:
     with get_connection() as conn:
         conn.executescript(_SCHEMA)
+        for col, ddl in (
+            ("target_scope", "TEXT DEFAULT 'teacher_classes'"),
+            ("target_users", "TEXT DEFAULT ''"),
+        ):
+            try:
+                conn.execute(f"ALTER TABLE dt_assignments ADD COLUMN {col} {ddl}")
+            except Exception:
+                pass
 
 
 def now_ms() -> int:
@@ -62,15 +70,17 @@ def _id(p: str) -> str:
 # ── assignments ──
 
 def create_assignment(topic: str, brief: str, depth: str, grades: str, classes: str,
-                      deadline_at: int | None, owner_user: str, owner_name: str) -> str:
+                      deadline_at: int | None, owner_user: str, owner_name: str,
+                      scope: str = "teacher_classes", users: str = "") -> str:
     aid = _id("dta")
     ts = now_ms()
     with get_connection() as conn:
         conn.execute(
             "INSERT INTO dt_assignments (id, topic, brief, depth, target_grades, target_classes,"
-            " deadline_at, owner_user, owner_name, created_at, updated_at)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            (aid, topic, brief, depth, grades, classes, deadline_at, owner_user, owner_name, ts, ts))
+            " deadline_at, owner_user, owner_name, target_scope, target_users, created_at, updated_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (aid, topic, brief, depth, grades, classes, deadline_at, owner_user, owner_name,
+             scope, users, ts, ts))
         conn.commit()
     return aid
 

@@ -14,8 +14,9 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import { dtApi } from '../api/deeptutor'
+import ActivityScopeSelector from '../components/ActivityScopeSelector'
+import type { ActivityScopeValue } from '../components/ActivityScopeSelector'
 import type { DtAssignment, DtRun, DtStatus } from '../api/deeptutor'
-import { fetchGrades, fetchClasses } from '../api/gradeClass'
 
 const { Paragraph, Text } = Typography
 
@@ -64,10 +65,7 @@ export default function StudyPartnerPage() {
   const [pTopic, setPTopic] = useState('')
   const [pBrief, setPBrief] = useState('')
   const [pDepth, setPDepth] = useState('standard')
-  const [pGrades, setPGrades] = useState<string[]>([])
-  const [pClasses, setPClasses] = useState<string[]>([])
-  const [gradeOpts, setGradeOpts] = useState<string[]>([])
-  const [classOpts, setClassOpts] = useState<string[]>([])
+  const [scopeVal, setScopeVal] = useState<ActivityScopeValue>({ target_scope: 'teacher_classes', target_grade: '', target_class: '', target_users: '' })
   const [detailAssign, setDetailAssign] = useState<DtAssignment | null>(null)
   const [idea, setIdea] = useState('')
   const [assisting, setAssisting] = useState(false)
@@ -102,17 +100,10 @@ export default function StudyPartnerPage() {
     return () => clearInterval(tm)
   }, [refresh, runsPage, runsStatus, assignPage, stuAssigns.length])
 
-  const openPub = async () => {
+  const openPub = () => {
     setPubOpen(true)
-    try { setGradeOpts(await fetchGrades()) } catch { setGradeOpts([]) }
+    setScopeVal({ target_scope: 'teacher_classes', target_grade: '', target_class: '', target_users: '' })
   }
-  useEffect(() => {
-    if (!pubOpen || pGrades.length === 0) return
-    let dead = false
-    Promise.all(pGrades.map(g => fetchClasses(g).catch(() => [] as string[])))
-      .then(ls => { if (!dead) setClassOpts(Array.from(new Set(ls.flat()))) })
-    return () => { dead = true }
-  }, [pubOpen, pGrades.join(',')])
 
   const submitRun = async () => {
     const text = topic.trim()
@@ -141,15 +132,21 @@ export default function StudyPartnerPage() {
 
   const submitPub = async () => {
     if (pTopic.trim().length < 4) { message.warning(t('needTopic', '请填写至少 4 个字的研究主题')); return }
-    if (pGrades.length === 0) { message.warning(t('needGrade', '请至少选择一个年级')); return }
+    if ((scopeVal.target_scope === 'grade' || scopeVal.target_scope === 'class') && !scopeVal.target_grade) {
+      message.warning(t('needGrade', '请至少选择一个年级')); return
+    }
+    if (scopeVal.target_scope === 'individual' && !scopeVal.target_users) {
+      message.warning(t('needUsers', '请至少选择一名学生')); return
+    }
     setBusy(true)
     try {
       const a = await dtApi.createAssignment({
         topic: pTopic.trim(), brief: pBrief.trim(), depth: pDepth,
-        target_grades: pGrades, target_classes: pClasses,
+        target_scope: scopeVal.target_scope, target_grade: scopeVal.target_grade,
+        target_class: scopeVal.target_class, target_users: scopeVal.target_users,
       })
       setAssigns(prev => [a, ...prev])
-      setPubOpen(false); setPTopic(''); setPBrief(''); setPGrades([]); setPClasses([])
+      setPubOpen(false); setPTopic(''); setPBrief(''); setIdea('')
       message.success(t('pubOk', '研学任务已发布给学生'))
     } catch (e: any) { message.error(e?.response?.data?.detail || t('pubFail', '发布失败')) }
     finally { setBusy(false) }
@@ -306,8 +303,7 @@ export default function StudyPartnerPage() {
                     extra={<a onClick={async () => { setDetailAssign(a); setDetailRuns(await dtApi.assignmentRuns(a.id)) }}>{t('viewRuns', '完成情况')}</a>}>
                     <Space direction="vertical" size={2} style={{ width: '100%' }}>
                       <Text type="secondary" style={{ fontSize: 12 }}>
-                        {(a.target_grades || '').split(',').filter(Boolean).join('、')}
-                        {a.target_classes ? `：${(a.target_classes || '').split(',').filter(Boolean).join('、')}` : '（全年级）'}
+                        {a.scope_desc || (a.target_grades || '').split(',').filter(Boolean).join('、')}
                         {a.owner_name ? ` · ${a.owner_name}` : ''}
                       </Text>
                       <Progress percent={a.run_total ? Math.round(100 * (a.run_done || 0) / a.run_total) : 0}
@@ -416,11 +412,7 @@ export default function StudyPartnerPage() {
             <Radio.Button value="standard">{t('dStd', '标准')}</Radio.Button>
             <Radio.Button value="quick">{t('dQuick', '快速')}</Radio.Button>
           </Radio.Group>
-          <Select mode="multiple" placeholder={t('gradePh', '年级（必选）')} value={pGrades}
-            onChange={v => { setPGrades(v); setPClasses([]) }}
-            options={gradeOpts.map(g => ({ value: g, label: g }))} style={{ width: '100%' }} />
-          <Select mode="multiple" allowClear placeholder={t('classPh', '班级（留空=全年级）')} value={pClasses}
-            onChange={setPClasses} options={classOpts.map(c => ({ value: c, label: c }))} style={{ width: '100%' }} />
+          <ActivityScopeSelector value={scopeVal} onChange={setScopeVal} showAllOption={role === 'admin'} />
           <Alert type="info" showIcon message={t('pubNote', '发布后学生在「研学伙伴」分区看到任务并自行开始；每份报告由本地引擎生成，按并发数排队。')} />
         </Space>
       </Modal>

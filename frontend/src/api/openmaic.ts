@@ -72,7 +72,7 @@ export const openmaicApi = {
     apiClient.post<{ status: string; classroom: OpenmaicClassroom }>(
       `/api/openmaic/classrooms/${id}/retry`).then(r => r.data.classroom),
 
-  publish: (id: string, body: { share_scope: string; target_grades: string[]; target_classes: string[] }) =>
+  publish: (id: string, body: { target_scope: string; target_grade: string; target_class: string; target_users: string }) =>
     apiClient.post<{ status: string; publish: { resource_id: number; share_desc: string; file_path: string }; classroom: OpenmaicClassroom }>(
       `/api/openmaic/classrooms/${id}/publish`, body).then(r => r.data),
 
