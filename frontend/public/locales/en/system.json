@@ -2080,7 +2080,7 @@
   "zone_plugins_desc": "Enable and tune external teaching-engine plugins (all off by default; secrets live only in environment variables)",
   "group_openmaic": "External Engine · OpenMAIC (AI Classroom)",
   "field_OPENMAIC_ENABLED": "Enable AI Classroom plugin",
-  "field_OPENMAIC_ENABLED_desc": "Shows the AI Classroom section for teachers; zero footprint when off (no external requests)",
+  "field_OPENMAIC_ENABLED_desc": "When on, teachers get the AI Classroom section and students can access published lessons; when off, zero footprint (no external requests, nav hidden)",
   "field_OPENMAIC_ENABLED_tip": "Shows the AI Classroom section for teachers; zero footprint when off (no external requests). Access code dual channel: this page wins; empty falls back to env var OPENMAIC_API_KEY. Requirement text is sent to open.maic.chat; lesson content is auto-archived locally.",
   "field_OPENMAIC_AUTO_ARCHIVE": "Auto-archive lesson content",
   "field_OPENMAIC_AUTO_ARCHIVE_desc": "After success, save the outline and scene JSON locally for records and future offline rendering",
