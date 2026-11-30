@@ -19,8 +19,7 @@ from fastapi import APIRouter, Request
 
 logger = logging.getLogger("smartkbs.plugins")
 
-# 已实现的插件（P2 时追加 "deeptutor"；缺包自动跳过，不影响启动）
-PLUGINS: tuple[str, ...] = ("openmaic", "deeptutor")
+PLUGINS: tuple[str, ...] = ("openmaic",)
 
 
 def _load(name: str):
@@ -44,16 +43,10 @@ def _nav_router():
             role = int(user.get("role", 2))
         except (TypeError, ValueError):
             role = 2
-        out = {"openmaic": False, "deeptutor": False}
+        out = {"openmaic": False}
         try:
             from backend.plugins.openmaic import config as om
             out["openmaic"] = om.enabled() and (role == 0 or (role == 1 and om.for_teacher()))
-        except Exception:
-            pass
-        try:
-            from backend.plugins.deeptutor import config as dt
-            out["deeptutor"] = dt.enabled() and (role == 0 or (role == 1 and dt.for_teacher())
-                                                 or (role == 2 and dt.for_student()))
         except Exception:
             pass
         return out

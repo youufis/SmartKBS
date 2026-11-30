@@ -16,7 +16,6 @@ import apiClient from '../api/client'
 import { authedFileUrl } from '../api/client'
 import BackupPanel from '../components/BackupPanel'
 import OpenmaicEngineStatus from '../components/OpenmaicEngineStatus'
-import DtEngineStatus from '../components/DtEngineStatus'
 import { TagListInput, DurationPicker, SuggestionInput } from '../components/systemConfig/FieldControls'
 import { useAuthStore } from '../stores/authStore'
 import { asrSelfCheck, type AsrCheckResult } from '../api/explore'
@@ -137,7 +136,7 @@ const CONFIG_ZONES: ConfigZone[] = [
     id: 'plugins',
     titleKey: 'zone_plugins',
     descKey: 'zone_plugins_desc',
-    sections: ['openmaic', 'deeptutor'],
+    sections: ['openmaic'],
   },
   {
     id: 'storage',
@@ -163,7 +162,6 @@ const SECTION_TITLES: Record<string, string> = {
   ollama: 'group_ollama',
   knowledgebase: 'group_knowledgebase',
   openmaic: 'group_openmaic',
-  deeptutor: 'group_deeptutor',
   chat: 'group_chat',
   quality: 'group_quality',
   aioutput: 'group_aioutput',
@@ -686,14 +684,6 @@ const GLOBAL_CONFIG_FIELDS: ConfigField[] = [
 { key: 'OPENMAIC_POLL_SECONDS', labelKey: 'field_OPENMAIC_POLL_SECONDS', descKey: 'field_OPENMAIC_POLL_SECONDS_desc', type: 'number', group: 'openmaic', level: 'advanced', unitKey: 'unitSecond', required: false },
 { key: 'OPENMAIC_BASE_URL', labelKey: 'field_OPENMAIC_BASE_URL', descKey: 'field_OPENMAIC_BASE_URL_desc', type: 'text', group: 'openmaic', level: 'advanced', required: false },
 
-// ══ ⑤ 插件 · 外部引擎 DeepTutor（研学伙伴；本机/内网实例，数据不出校）══
-{ key: 'DEEPTUTOR_ENABLED', labelKey: 'field_DEEPTUTOR_ENABLED', descKey: 'field_DEEPTUTOR_ENABLED_desc', longDescKey: 'field_DEEPTUTOR_ENABLED_tip', type: 'boolean', group: 'deeptutor', level: 'basic', required: false },
-{ key: 'DEEPTUTOR_FOR_TEACHER', labelKey: 'field_DEEPTUTOR_FOR_TEACHER', descKey: 'field_DEEPTUTOR_FOR_TEACHER_desc', type: 'boolean', group: 'deeptutor', level: 'basic', required: false },
-{ key: 'DEEPTUTOR_FOR_STUDENT', labelKey: 'field_DEEPTUTOR_FOR_STUDENT', descKey: 'field_DEEPTUTOR_FOR_STUDENT_desc', longDescKey: 'field_DEEPTUTOR_FOR_STUDENT_tip', type: 'boolean', group: 'deeptutor', level: 'basic', required: false },
-{ key: 'DEEPTUTOR_BIN', labelKey: 'field_DEEPTUTOR_BIN', descKey: 'field_DEEPTUTOR_BIN_desc', type: 'text', group: 'deeptutor', level: 'basic', required: false },
-{ key: 'DEEPTUTOR_TIMEOUT_MIN', labelKey: 'field_DEEPTUTOR_TIMEOUT_MIN', descKey: 'field_DEEPTUTOR_TIMEOUT_MIN_desc', type: 'number', group: 'deeptutor', level: 'advanced', unitKey: 'unitMinute', required: false },
-{ key: 'DEEPTUTOR_CONCURRENT', labelKey: 'field_DEEPTUTOR_CONCURRENT', descKey: 'field_DEEPTUTOR_CONCURRENT_desc', type: 'number', group: 'deeptutor', level: 'advanced', required: false },
-{ key: 'DEEPTUTOR_HOME', labelKey: 'field_DEEPTUTOR_HOME', descKey: 'field_DEEPTUTOR_HOME_desc', type: 'text', group: 'deeptutor', level: 'advanced', required: false },
 ]
 
 // tags 类字段的键：保存时统一把逗号分隔字符串转回数组（留空 -> []，允许清空）
@@ -3516,7 +3506,6 @@ const SystemConfigPage: React.FC = () => {
             />
           )}
           {group === 'openmaic' && <OpenmaicEngineStatus />}
-          {group === 'deeptutor' && <DtEngineStatus />}
           {basicFields.map(renderFieldBox)}
           {/* 登录闸门：三项合成一张卡片，共用一条说明 */}
           {gateFields.length > 0 && (
