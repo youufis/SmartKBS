@@ -1450,6 +1450,15 @@ async def received_shares(request: Request, include_self: bool = False):
             (username,),
         )
 
+    # OpenMAIC 课堂入口对学生是否可见：由插件「学生端开放」开关统一控制（教师/管理员不受限）
+    _om_student_open = None
+    if role == 2:
+        try:
+            from backend.plugins.openmaic.config import enabled as _om_enabled
+            _om_student_open = _om_enabled()
+        except Exception:
+            _om_student_open = True
+
     # 对所有角色的结果再做一次精确的 Python 层权限过滤
     # （弥补 SQL 复杂匹配因数据格式差异（如 "高一1班" vs "1"）可能存在的偏差）
     filtered = []
@@ -1469,6 +1478,8 @@ async def received_shares(request: Request, include_self: bool = False):
             _tc = str(r[8] or "").strip()
             if not _tg and not _tc and (_tu == {username} or not _tu):
                 continue
+        if _om_student_open is False and ('/openmaic_' in str(r[2] or '') or '_互动课堂' in str(r[2] or '')):
+            continue
         filtered.append(r)
     rows = filtered
 
