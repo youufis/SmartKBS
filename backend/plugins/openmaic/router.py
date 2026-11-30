@@ -359,7 +359,9 @@ async def unpublish_classroom(row_id: str, request: Request):
         return {"status": "ok", "note": "not_published"}
     await asyncio.to_thread(service.unpublish, row_id)
     cur = db.get_row(row_id)
-    return {"status": "ok", "classroom": service.public_row(cur)}
+    pr = service.public_row(cur)
+    pr.update(_share_state(cur))
+    return {"status": "ok", "classroom": pr}
 
 
 # ── 归档正文 ──

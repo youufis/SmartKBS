@@ -78,7 +78,7 @@ export const openmaicApi = {
       `/api/openmaic/classrooms/${id}/publish`, {}).then(r => r.data),
 
   unpublish: (id: string) =>
-    apiClient.delete<{ status: string }>(`/api/openmaic/classrooms/${id}/publish`),
+    apiClient.delete<{ status: string; classroom?: OpenmaicClassroom }>(`/api/openmaic/classrooms/${id}/publish`).then(r => r.data),
 
   remove: (id: string, purgeCloud = false) =>
     apiClient.delete<{ status: string; cloud?: string }>(`/api/openmaic/classrooms/${id}`,
