@@ -19,6 +19,8 @@ export interface OpenmaicClassroom {
   owner_user?: string;
   owner_name?: string;
   course_node_id?: number | null;
+  published?: number;
+  share_desc?: string;
   last_error?: string;
   queue_position?: number;
   created_at?: number;
@@ -59,6 +61,13 @@ export const openmaicApi = {
   retry: (id: string) =>
     apiClient.post<{ status: string; classroom: OpenmaicClassroom }>(
       `/api/openmaic/classrooms/${id}/retry`).then(r => r.data.classroom),
+
+  publish: (id: string, body: { share_scope: string; target_grades: string[]; target_classes: string[] }) =>
+    apiClient.post<{ status: string; publish: { resource_id: number; share_desc: string; file_path: string }; classroom: OpenmaicClassroom }>(
+      `/api/openmaic/classrooms/${id}/publish`, body).then(r => r.data),
+
+  unpublish: (id: string) =>
+    apiClient.delete<{ status: string }>(`/api/openmaic/classrooms/${id}/publish`),
 
   remove: (id: string) =>
     apiClient.delete<{ status: string }>(`/api/openmaic/classrooms/${id}`),

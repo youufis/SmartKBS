@@ -55,7 +55,7 @@ def public_row(row: dict, position: int | None = None) -> dict:
         "id", "job_id", "run_id", "stage_id", "requirement", "status", "step",
         "scenes_done", "scenes_total", "result_url", "warning", "error", "retryable",
         "archive_state", "owner_user", "owner_name", "course_node_id", "last_error",
-        "created_at", "updated_at", "finished_at")}
+        "created_at", "updated_at", "finished_at", "published", "resource_id", "share_desc")}
     out["engine"] = "openmaic"
     if position is not None:
         out["queue_position"] = position
@@ -299,3 +299,158 @@ def summary() -> dict:
         "running": sum(1 for r in rows if r["status"] == "running"),
         "polling": _poller_task is not None and not _poller_task.done(),
     }
+
+
+# ── P3 发布链路：跳转页 + shared_resources 登记（复用资源中心与共享规则）──
+
+_JUMP_CSS = """
+:root{color-scheme:light dark}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,'Segoe UI','Microsoft YaHei',sans-serif;background:#f5f7fa;
+ min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}
+.card{max-width:560px;width:100%;background:#fff;border-radius:16px;padding:36px 32px;
+ box-shadow:0 8px 30px rgba(30,60,120,.10)}
+.badge{display:inline-block;font-size:12px;color:#1677ff;background:#e8f1ff;border-radius:999px;
+ padding:4px 12px;margin-bottom:14px;letter-spacing:.5px}
+h1{font-size:22px;color:#17233d;margin-bottom:10px;line-height:1.35}
+.meta{font-size:12px;color:#7a869a;margin-bottom:14px}
+.desc{font-size:14px;color:#3d4a63;line-height:1.7;margin-bottom:22px}
+.btn{display:block;text-align:center;background:#1677ff;color:#fff;text-decoration:none;
+ font-size:17px;font-weight:600;border-radius:10px;padding:14px 0;transition:background .2s}
+.btn:hover{background:#0958d9}
+.tip{font-size:12px;color:#8a94a6;line-height:1.8;margin-top:18px}
+.foot{font-size:11px;color:#b3bac6;margin-top:22px;border-top:1px solid #eef1f5;padding-top:12px}
+@media (prefers-color-scheme:dark){body{background:#141821}
+ .card{background:#1d2330;box-shadow:none}h1{color:#e8edf6}.desc{color:#b9c3d6}
+ .meta,.tip{color:#7e8aa0}.foot{color:#5d6678;border-color:#2a3242}}
+"""
+
+
+def _esc(x: str) -> str:
+    import html as _h
+    return _h.escape(str(x or ""), quote=True)
+
+
+def _lesson_title(row: dict) -> str:
+    """优先归档 index.json 的云端标题；没有就取需求前 24 字。"""
+    try:
+        if row.get("archive_path"):
+            from backend.config import STORAGE_DIR
+            import json as _j
+            from pathlib import Path as _P
+            idx = _P(STORAGE_DIR) / row["archive_path"] / "index.json"
+            if idx.exists():
+                ttl = (_j.loads(idx.read_text(encoding="utf-8")) or {}).get("title")
+                if ttl:
+                    return str(ttl).strip()
+    except Exception:
+        pass
+    req = (row.get("requirement") or "").strip()
+    return req[:24] + ("…" if len(req) > 24 else "")
+
+
+def _jump_page_html(row: dict, title: str) -> str:
+    import time as _t
+    scenes = f"{row.get('scenes_total') or row.get('scenes_done') or ''} 个场景" if (row.get("scenes_total") or row.get("scenes_done")) else "AI 编排"
+    desc = (row.get("requirement") or "").strip()[:120]
+    return (
+        "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
+        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+        f"<title>{_esc(title)} · 互动课堂</title><style>{_JUMP_CSS}</style></head><body>"
+        "<div class=\"card\"><span class=\"badge\">互动课堂 · AI 多智能体</span>"
+        f"<h1>{_esc(title)}</h1>"
+        f"<p class=\"meta\">{_esc(row.get('owner_name') or '')} · {scenes} · 发布于 {_t.strftime('%Y-%m-%d')}</p>"
+        f"<p class=\"desc\">{_esc(desc)}</p>"
+        f"<a class=\"btn\" href=\"{_esc(row.get('result_url') or '')}\" target=\"_blank\" rel=\"noopener\">▶ 进入课堂</a>"
+        "<p class=\"tip\">课堂在新窗口打开：可直接与 AI 老师、AI 同学对话，完成随堂测验，无需注册。<br>"
+        "打不开？请确认校园网可访问 open.maic.chat，或联系任课老师。</p>"
+        "<p class=\"foot\">由 SmartKBS 发布 · 本页为课程入口，内容归属以云端课堂为准</p>"
+        "</div></body></html>"
+    )
+
+
+def publish(row_id: str, operator: str, share_scope: str,
+            grades: list[str], classes: list[str]) -> dict:
+    row = db.get_row(row_id)
+    if not row:
+        raise RuntimeError("课堂任务不存在")
+    if row.get("status") != "succeeded" or not row.get("result_url") or not row.get("stage_id"):
+        raise RuntimeError("课堂尚未生成完成，无法发布")
+    from backend.utils import get_account_html_dir
+    from backend.config import STORAGE_DIR
+    from backend.database import execute_query, execute_insert_update
+    import os as _os
+    import time as _t
+
+    owner = row.get("owner_user") or operator
+    title = _lesson_title(row)
+    html_dir = get_account_html_dir(owner)
+    _os.makedirs(html_dir, exist_ok=True)
+    fname = f"openmaic_{row['stage_id']}.html"
+    target = _os.path.join(html_dir, fname)
+    with open(target, "w", encoding="utf-8") as f:
+        f.write(_jump_page_html(row, title))
+    rel_path = _os.path.relpath(target, str(STORAGE_DIR)).replace("\\", "/")
+
+    now = _t.strftime("%Y-%m-%d %H:%M:%S")
+    grades_csv = ",".join(grades)
+    classes_csv = ",".join(classes)
+    execute_insert_update(
+        """INSERT INTO shared_resources
+           (owner_username, file_path, file_name, resource_type, share_scope,
+            target_users, target_grade, target_class, created_at, updated_at)
+           VALUES (?,?,?,?,?,'',?,?,?,?)
+           ON CONFLICT(owner_username, file_path, resource_type)
+           DO UPDATE SET share_scope=excluded.share_scope, target_grade=excluded.target_grade,
+                         target_class=excluded.target_class, file_name=excluded.file_name,
+                         updated_at=excluded.updated_at""",
+        (owner, rel_path, title, "html", share_scope, grades_csv, classes_csv, now, now),
+    )
+    r = execute_query(
+        "SELECT id FROM shared_resources WHERE owner_username=? AND file_path=? AND resource_type='html'",
+        (owner, rel_path))
+    res_id = int(r[0][0]) if r else 0
+
+    if share_scope == "all":
+        desc = "全校"
+    elif share_scope == "staff":
+        desc = "全体教员"
+    else:
+        desc = "、".join(grades) + (f"（{ '、'.join(classes) }）" if classes else "（全年级）")
+
+    db.update_row(row_id, published=1, resource_id=res_id, share_desc=desc)
+    try:
+        from backend import shared_assets
+        shared_assets.invalidate_cache()
+    except Exception:
+        pass
+    logger.info(f"[openmaic] 已发布 {row_id} → 资源中心 id={res_id} scope={share_scope} ({desc})")
+    return {"resource_id": res_id, "share_desc": desc, "file_path": rel_path}
+
+
+def unpublish(row_id: str) -> None:
+    row = db.get_row(row_id)
+    if not row:
+        return
+    res_id = int(row.get("resource_id") or 0)
+    if res_id:
+        from backend.database import execute_insert_update, execute_query
+        r = execute_query("SELECT owner_username, file_path FROM shared_resources WHERE id=?", (res_id,))
+        if r:
+            owner, rel_path = r[0][0], r[0][1]
+            execute_insert_update("DELETE FROM shared_resources WHERE id=?", (res_id,))
+            try:
+                import os as _os
+                from backend.config import STORAGE_DIR
+                fp = _os.path.join(str(STORAGE_DIR), *rel_path.split("/"))
+                if _os.path.exists(fp):
+                    _os.remove(fp)
+            except Exception:
+                pass
+    db.update_row(row_id, published=0, resource_id=0, share_desc="")
+    try:
+        from backend import shared_assets
+        shared_assets.invalidate_cache()
+    except Exception:
+        pass
+    logger.info(f"[openmaic] 已取消发布 {row_id}")

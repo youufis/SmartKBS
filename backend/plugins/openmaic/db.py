@@ -46,6 +46,16 @@ CREATE TABLE IF NOT EXISTS openmaic_quota (
 def ensure_tables() -> None:
     with get_connection() as conn:
         conn.executescript(_SCHEMA)
+        # P3 发布链路列（幂等追加；老库升级零迁移成本）
+        for col, ddl in (
+            ("published", "INTEGER DEFAULT 0"),
+            ("resource_id", "INTEGER DEFAULT 0"),
+            ("share_desc", "TEXT DEFAULT ''"),
+        ):
+            try:
+                conn.execute(f"ALTER TABLE openmaic_classrooms ADD COLUMN {col} {ddl}")
+            except Exception:
+                pass  # 列已存在
 
 
 def now_ms() -> int:
@@ -72,7 +82,7 @@ def insert_row(requirement: str, owner_user: str, owner_name: str,
 
 _UPDATABLE = {"job_id", "run_id", "stage_id", "status", "step", "scenes_done", "scenes_total",
               "result_url", "warning", "error", "retryable", "archive_state", "archive_path",
-              "last_error", "finished_at"}
+              "last_error", "finished_at", "published", "resource_id", "share_desc"}
 
 
 def update_row(rid: str, **fields: Any) -> None:
