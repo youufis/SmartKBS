@@ -15,6 +15,7 @@ import { Modal, Timeline, Progress, Descriptions, Table } from 'antd'
 import apiClient from '../api/client'
 import { authedFileUrl } from '../api/client'
 import BackupPanel from '../components/BackupPanel'
+import OpenmaicEngineStatus from '../components/OpenmaicEngineStatus'
 import { TagListInput, DurationPicker, SuggestionInput } from '../components/systemConfig/FieldControls'
 import { useAuthStore } from '../stores/authStore'
 import { asrSelfCheck, type AsrCheckResult } from '../api/explore'
@@ -132,6 +133,12 @@ const CONFIG_ZONES: ConfigZone[] = [
     sections: ['credentials', 'models', 'ollama', 'knowledgebase', 'imagegen', 'tts', 'asr', 'chat', 'quality', 'aioutput', 'memory', 'grading', 'explore', 'docx'],
   },
   {
+    id: 'plugins',
+    titleKey: 'zone_plugins',
+    descKey: 'zone_plugins_desc',
+    sections: ['openmaic'],
+  },
+  {
     id: 'storage',
     titleKey: 'zone_storage',
     descKey: 'zone_storage_desc',
@@ -154,6 +161,7 @@ const SECTION_TITLES: Record<string, string> = {
   models: 'group_models',
   ollama: 'group_ollama',
   knowledgebase: 'group_knowledgebase',
+  openmaic: 'group_openmaic',
   chat: 'group_chat',
   quality: 'group_quality',
   aioutput: 'group_aioutput',
@@ -664,6 +672,16 @@ const GLOBAL_CONFIG_FIELDS: ConfigField[] = [
   { key: 'auto_pull_enabled', labelKey: 'field_auto_pull_enabled', descKey: 'field_auto_pull_enabled_desc', type: 'boolean', group: 'upgrade', level: 'basic', danger: true },
   // 升级前自动留底（backend/api/upgrade_router.py Step 1d）：默认关，关掉只保留配置守护快照
   { key: 'UPGRADE_AUTO_BACKUP', labelKey: 'field_UPGRADE_AUTO_BACKUP', descKey: 'field_UPGRADE_AUTO_BACKUP_desc', longDescKey: 'field_UPGRADE_AUTO_BACKUP_tip', type: 'boolean', group: 'upgrade', level: 'basic', required: false },
+
+// ══ ⑤ 插件 · 外部引擎 OpenMAIC（互动课堂；访问码双通道：本页优先，留空回落环境变量）══
+{ key: 'OPENMAIC_API_KEY', labelKey: 'field_OPENMAIC_API_KEY', descKey: 'field_OPENMAIC_API_KEY_desc', longDescKey: 'field_OPENMAIC_API_KEY_tip', type: 'password', group: 'openmaic', level: 'basic', required: false, placeholderKey: 'ph_OPENMAIC_API_KEY' },
+{ key: 'OPENMAIC_ENABLED', labelKey: 'field_OPENMAIC_ENABLED', descKey: 'field_OPENMAIC_ENABLED_desc', longDescKey: 'field_OPENMAIC_ENABLED_tip', type: 'boolean', group: 'openmaic', level: 'basic', required: false },
+{ key: 'OPENMAIC_AUTO_ARCHIVE', labelKey: 'field_OPENMAIC_AUTO_ARCHIVE', descKey: 'field_OPENMAIC_AUTO_ARCHIVE_desc', type: 'boolean', group: 'openmaic', level: 'basic', required: false },
+{ key: 'OPENMAIC_DAILY_LIMIT', labelKey: 'field_OPENMAIC_DAILY_LIMIT', descKey: 'field_OPENMAIC_DAILY_LIMIT_desc', type: 'number', group: 'openmaic', level: 'basic', required: false },
+{ key: 'OPENMAIC_MAX_CONCURRENT', labelKey: 'field_OPENMAIC_MAX_CONCURRENT', descKey: 'field_OPENMAIC_MAX_CONCURRENT_desc', type: 'number', group: 'openmaic', level: 'advanced', required: false },
+{ key: 'OPENMAIC_POLL_SECONDS', labelKey: 'field_OPENMAIC_POLL_SECONDS', descKey: 'field_OPENMAIC_POLL_SECONDS_desc', type: 'number', group: 'openmaic', level: 'advanced', unitKey: 'unitSecond', required: false },
+{ key: 'OPENMAIC_BASE_URL', labelKey: 'field_OPENMAIC_BASE_URL', descKey: 'field_OPENMAIC_BASE_URL_desc', type: 'text', group: 'openmaic', level: 'advanced', required: false },
+
 ]
 
 // tags 类字段的键：保存时统一把逗号分隔字符串转回数组（留空 -> []，允许清空）
@@ -3241,15 +3259,15 @@ const SystemConfigPage: React.FC = () => {
                   }
                   extra={descNode(field)}
                 >
-                  // autoComplete=new-password 是唯一各家浏览器都认的“别替我填”信号，lp/1p 标记
-                  // 管密码管理器扩展。缺这层时 Edge 会把登录页存过的账号密码填进 API Key 框，
-                  // 一进页面就挂「1 项未保存」，管理员顺手点保存就把密钥写成登录密码（实测踩过）。
+                  {/* autoComplete=new-password 是各家浏览器都认的“别替我填”信号，lp/1p 标记管密码管理器扩展。
+                       缺这层时 Edge 会把登录页存过的账号密码填进 API Key 框，一进页面就挂「1 项未保存」，
+                       管理员顺手点保存就把密钥写成登录密码（实测踩过）。 */}
                   <Input.Password
                     autoComplete="new-password"
                     data-lpignore="true"
                     data-1p-ignore="true"
                     data-form-type="other"
-                    placeholder={apikeyStatus?.configured ? t('placeholder_notCover') : t('placeholder_enterApiKey')}
+                    placeholder={field.placeholderKey ? t(field.placeholderKey) : (apikeyStatus?.configured ? t('placeholder_notCover') : t('placeholder_enterApiKey'))}
                   />
                 </Form.Item>
               ) : field.type === 'tags' ? (
@@ -3485,6 +3503,7 @@ const SystemConfigPage: React.FC = () => {
               message={t('ollamaModelMismatch', { models: ollamaModelMismatch.join('，') })}
             />
           )}
+          {group === 'openmaic' && <OpenmaicEngineStatus />}
           {basicFields.map(renderFieldBox)}
           {/* 登录闸门：三项合成一张卡片，共用一条说明 */}
           {gateFields.length > 0 && (

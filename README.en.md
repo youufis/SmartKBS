@@ -4,10 +4,10 @@
 >
 > **An AI-powered smart teaching platform for primary, junior secondary and senior secondary schools** — subjects, grades and classes are all configuration-driven, **with no subject hard-coded anywhere**.
 >
-> It covers the five tracks **teach · learn · practise · assess · manage**, with one chapter per track across the 52 feature areas and 60+ capabilities:
+> It covers the five tracks **teach · learn · practise · assess · manage**, with one chapter per track across the 53 feature areas and 60+ capabilities:
 >
 > - 🏠 **Entry · Home and To-Dos** — role-aware dashboard, student task list (multi-facet filters · views · focus mode)
-> - 🧑‍🏫 **Teach · Teaching and Resources** — course syllabus (five-level tree · three view modes), AI lesson cast, AI podcast, AI teaching assistant (teaching snapshot), smart question bank (generate / extract / manual entry / id link · cross-subject formula and chemical-equation rendering), deterministic figure rendering (function graphs / charts / geometry) with tag maintenance, online exams (pre-publish checklist · zero-attempt unpublish), paper composing with Word export (native formulas, no dropped questions), AI resource recommendations, AI-generated HTML resources, resource centre and management, file centre, local library (standalone knowledge base)
+> - 🧑‍🏫 **Teach · Teaching and Resources** — course syllabus (five-level tree · three view modes), AI lesson cast, AI podcast, AI interactive classroom (OpenMAIC cloud engine · multi-agent lessons), AI teaching assistant (teaching snapshot), smart question bank (generate / extract / manual entry / id link · cross-subject formula and chemical-equation rendering), deterministic figure rendering (function graphs / charts / geometry) with tag maintenance, online exams (pre-publish checklist · zero-attempt unpublish), paper composing with Word export (native formulas, no dropped questions), AI resource recommendations, AI-generated HTML resources, resource centre and management, file centre, local library (standalone knowledge base)
 > - 🎓 **Learn · Learning and Practice** — AI knowledge Q&A, AI learning companion (profile · memory · care), explore canvas (AI-powered infinite canvas), course exercises, targeted practice (AI-graded subjective answers · roster reminders), wrong-answer review, daily picks and trending news, code practice
 > - 🎪 **Practise · Classroom Activities** — class quiz (AI-graded subjective answers · manual re-grading · pick from question bank), classroom voting, question management, class drill, class ladder, buzzer rounds, group discussions, collaborative whiteboard, smart roll call and attendance, knowledge quests, assignments (chat / files, AI grading, expected roster & reminders)
 > - 📊 **Assess · Analytics and Motivation** — AI learning analytics, AI class summary, teaching briefing, progress and activity monitoring, data export, growth portfolio and the AI portrait, plus 12-level titles, achievement badges and the automatic points engine
@@ -37,6 +37,7 @@
 
 > 📌 **Highlights of V9.3.0** (outline · grouped by feature)
 >
+> - 🏫 **AI Classroom (OpenMAIC cloud engine)**: a new Plugins zone in System Settings — enter an access code and enable it, then a one-line brief becomes a multi-agent interactive lesson (AI teacher + AI classmates; slides, quizzes, simulations, narration); artifacts are saved into My Resources and reach students through the platform's unified sharing / knowledge-point binding; off by default with zero footprint when off
 > - 📚 **Knowledge base & AI chain**: new standalone local library (upload / folders / trash; keyword + vector hybrid retrieval with citations); one fixed chain for every feature — cloud KB → local library → LLM, identical across sync / streaming / async; tiers decoupled (the AI tier only picks the generation engine, a local model still uses the cloud KB); embedding channel cloud or local; unified status chips on teacher pages
 > - 📚 **Local library · experience polish**: tables fit narrow screens and follow the dark theme, debounced search, policy notices demoted to low-noise hints; batch move / re-index / remove; chunked preview paging with quick actions in the detail drawer; search test with adjustable recall and click-through to sources; audit entries now name the operator; upload quota is race-safe and file replacement is atomic; teacher folders join full-site backups and the storage overview lists every local-library database and folder
 > - 🧠 **Companion, assistant & chat UX**: multi-turn context fixed, long-term memory settles as you chat; teaching snapshot injected automatically; per-message copy / regenerate, mobile sidebar drawer, multi-theme support
@@ -72,6 +73,8 @@ AI capabilities go through a single invocation service, taken over by priority a
 3. **Direct model invocation** — the fallback path, compatible with DashScope and DeepSeek
 
 **Dual engine**: the generation step can run on the cloud (DashScope / DeepSeek) or a local Ollama engine, switched across cloud / hybrid / local tiers; cloud KB retrieval stays on Bailian, while the local library can use cloud or local embeddings (capability matrix in System Settings).
+
+**External engine plugins (optional)**: System Settings carries a Plugins zone — currently AI Classroom (OpenMAIC cloud engine: one line of requirements becomes a multi-agent interactive lesson). It runs over its own cloud channel outside the chain above; plugins are off by default and leave zero footprint when off (nav hidden, no external requests).
 
 **Two independent dimensions**: the AI tier (cloud / hybrid / local) only decides which engine does the *generation*; whether knowledge-base retrieval runs — and whether it leaves the network — is set by the knowledge-base switch and the embedding channel. So "local model + cloud knowledge base" is a normal combination (generate locally, retrieve in the cloud). For a truly offline box: turn off cloud KB retrieval and set the embedding channel to local.
 
@@ -134,11 +137,11 @@ The six chapters map one-to-one onto the tracks listed in the preface (🏠 Entr
 | Track | Chapter | Covers | Areas |
 | --- | --- | --- | :---: |
 | 🏠 Entry | [Home and To-Dos](#ch-home) | Role-aware dashboard, aggregated student to-dos | 2 |
-| 🧑‍🏫 Teach | [Teaching and Resources](#ch-teach) | Course syllabus (drag-to-order subjects and courses), AI lesson cast, AI podcast, AI teaching assistant (teaching snapshot · structured output), question bank management (generate / extract / manual entry / id link · cross-subject formulas · deterministic figures) and tag maintenance (with recycle bin), exam publishing, smart paper generation and Word export, AI teaching resource recommendations, AI-generated HTML resources, resource centre, resource management, file centre, local library | 13 |
+| 🧑‍🏫 Teach | [Teaching and Resources](#ch-teach) | Course syllabus (drag-to-order subjects and courses), AI lesson cast, AI interactive classroom (OpenMAIC cloud engine), AI podcast, AI teaching assistant (teaching snapshot · structured output), question bank management (generate / extract / manual entry / id link · cross-subject formulas · deterministic figures) and tag maintenance (with recycle bin), exam publishing, smart paper generation and Word export, AI teaching resource recommendations, AI-generated HTML resources, resource centre, resource management, file centre, local library | 14 |
 | 🎓 Learn | [Learning and Practice](#ch-learn) | AI chat, AI companion (profile · long-term memory · care), explore canvas, course exercises, targeted practice, wrong-answer review, daily picks and news, code practice | 8 |
 | 🎪 Practise | [Classroom Activities](#ch-practice) | Class quiz, voting, questions, class drill, class ladder, buzzer rounds, discussions, whiteboard, attendance and roll call, assignments (chat / files), knowledge quests | 9 |
 | 📊 Assess | [Analytics and Motivation](#ch-assess) | Learning analytics, class summary, teaching briefing, progress, activity monitoring, view tracking, exports, points, classroom points, hall of glory, growth portfolio, My portrait | 12 |
-| ⚙️ Manage | [System Management](#ch-manage) | Users, announcements, configuration (cloud/local dual engine), skills, notifications, upgrade, about, other services | 8 |
+| ⚙️ Manage | [System Management](#ch-manage) | Users, announcements, configuration (cloud/local dual engine · external engine plugins), skills, notifications, upgrade, about, other services | 8 |
 
 > The **permission note** at the end of each section states which roles can reach that feature; the full matrix is in the [Permissions Overview](#permissions).
 
@@ -1258,6 +1261,13 @@ Git-based online incremental upgrade system:
 Current version **9.3.0**. Only changes a reader can notice are listed; per-commit detail lives in the git history. Everything up to v9.2.0 is merged into one section below.
 
 ### v9.3.0
+
+**🏫 External Engine Plugins**
+
+- 🏫 **AI Classroom (new section)**: powered by the OpenMAIC cloud — a one-line brief becomes a multi-agent interactive lesson (AI teacher + AI classmates; slides, in-class quizzes, simulations, narration), typically 2-15 minutes per lesson
+- 🧩 **Plugin framework**: a new Plugins zone in System Settings — off by default (nav hidden, zero external requests); access code via this page or a system environment variable, sanitized on save
+- 📤 **Saved to My Resources**: lesson artifacts register as ordinary resources (new "AI Classroom" content type); student visibility reuses the platform's unified sharing / knowledge-point binding, with automatic view-count reconciliation from the entry page
+- 📊 **Task experience**: status filters plus an always-visible pager; step-by-step progress; cloud lesson titles and generation duration written back automatically; content archiving, in-place retry, and optional cloud-side deletion
 
 **📚 Knowledge base & AI chain**
 
