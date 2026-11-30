@@ -102,5 +102,7 @@
   "fFailed": "Failed",
   "retryBtn": "Retry",
   "restarted": "Resubmitted",
-  "download": "Download"
+  "download": "Download",
+  "full": "Fullscreen",
+  "exitFull": "Exit fullscreen"
 }
