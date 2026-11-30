@@ -104,5 +104,6 @@
   "restarted": "Resubmitted",
   "download": "Download",
   "full": "Fullscreen",
-  "exitFull": "Exit fullscreen"
+  "exitFull": "Exit fullscreen",
+  "needUsers": "Select at least one student"
 }

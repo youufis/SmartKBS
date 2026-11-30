@@ -28,6 +28,8 @@ export interface DtAssignment {
   target_grades?: string
   target_classes?: string
   status?: string
+  target_scope?: string
+  scope_desc?: string
   owner_name?: string
   created_at?: number
   run_total?: number
@@ -72,7 +74,7 @@ export const dtApi = {
   assistDraft: (idea: string, grade?: string) =>
     apiClient.post<{ status: string; topic: string; brief: string }>('/api/deeptutor/assist-draft', { idea, grade }).then(r => r.data),
 
-  createAssignment: (body: { topic: string; brief?: string; depth: string; target_grades: string[]; target_classes: string[] }) =>
+  createAssignment: (body: { topic: string; brief?: string; depth: string; target_scope: string; target_grade: string; target_class: string; target_users: string }) =>
     apiClient.post<{ assignment: DtAssignment }>('/api/deeptutor/assignments', body).then(r => r.data.assignment),
   listAssignments: (page = 1, pageSize = 10) =>
     apiClient.get<{ assignments: DtAssignment[]; total: number }>('/api/deeptutor/assignments',
