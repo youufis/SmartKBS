@@ -437,11 +437,16 @@ export default function StudyPartnerPage() {
       </Modal>
 
       <Modal open={!!viewRun} onCancel={() => { setViewRun(null); setViewFull(false) }} footer={null}
-        width={viewFull ? '100vw' : 920}
-        style={viewFull ? { top: 0, maxWidth: '100vw', paddingBottom: 0 } : { top: 36 }}
-        styles={{ body: { padding: viewFull ? 12 : '12px 20px', height: viewFull ? 'calc(100vh - 88px)' : 'min(76vh, 720px)', overflow: 'auto' } }}
+        width={viewFull ? '100vw' : 960}
+        style={viewFull ? { top: 0, left: 0, margin: 0, padding: 0, maxWidth: '100vw', paddingBottom: 0 } : { top: 20, paddingBottom: 0 }}
+        styles={{
+          content: viewFull ? { borderRadius: 0, padding: 0 } : undefined,
+          body: viewFull
+            ? { height: 'calc(100vh - 55px)', padding: 0, overflow: 'auto' }
+            : { height: 'min(80vh, 760px)', padding: '6px 12px', overflow: 'auto' },
+        }}
         title={
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, paddingInlineEnd: 40 }}>
             <Text strong ellipsis style={{ flex: 1, minWidth: 0 }}>{viewRun?.topic}</Text>
             {viewRun ? (
               <Button size="small" icon={<DownloadOutlined />} href={`/api/deeptutor/runs/${viewRun.id}/download`}>
@@ -457,12 +462,11 @@ export default function StudyPartnerPage() {
           if (!viewRun?.result) return null
           const { body, fenced } = stripFence(viewRun.result)
           const isHtml = viewRun.kind === 'visualize' && (fenced ? /^\s*</.test(body) : body.trim().startsWith('<'))
-          const h = viewFull ? 'calc(100vh - 116px)' : 'min(72vh, 680px)'
           return isHtml ? (
             <iframe title="viz" sandbox="allow-scripts" srcDoc={body}
-              style={{ width: '100%', height: h, border: '1px solid var(--border-color)', borderRadius: 8, background: '#fff' }} />
+              style={{ width: '100%', height: '100%', display: 'block', border: viewFull ? 'none' : '1px solid var(--border-color)', borderRadius: viewFull ? 0 : 8, background: '#fff' }} />
           ) : (
-            <div className="dt-report" style={{ lineHeight: 1.7 }}>
+            <div className="dt-report" style={{ lineHeight: 1.7, padding: viewFull ? '8px 28px' : 0 }}>
               <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]}>{body}</ReactMarkdown>
             </div>
           )
