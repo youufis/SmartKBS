@@ -3,12 +3,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  Alert, Button, Card, Drawer, Empty, Input, Modal, Pagination, Progress, Radio, Segmented, Select, Space, Tag, Tooltip, Typography,
+  Alert, Button, Card, Empty, Input, Modal, Pagination, Progress, Radio, Segmented, Select, Space, Tag, Tooltip, Typography,
 } from 'antd'
 import { message, modalApi } from '../utils/feedback'
 import {
-  BulbOutlined, DeleteOutlined, DownloadOutlined, EyeOutlined, ReloadOutlined, RocketOutlined,
-  StopOutlined, ThunderboltOutlined,
+  BulbOutlined, DeleteOutlined, DownloadOutlined, EyeOutlined, FullscreenExitOutlined, FullscreenOutlined,
+  ReloadOutlined, RocketOutlined, StopOutlined, ThunderboltOutlined,
 } from '@ant-design/icons'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -58,6 +58,7 @@ export default function StudyPartnerPage() {
   const [busy, setBusy] = useState(false)
   const [viewRun, setViewRun] = useState<(DtRun & { result?: string }) | null>(null)
   const [viewing, setViewing] = useState(false)
+  const [viewFull, setViewFull] = useState(false)
   // 布置弹窗
   const [pubOpen, setPubOpen] = useState(false)
   const [pTopic, setPTopic] = useState('')
@@ -435,26 +436,38 @@ export default function StudyPartnerPage() {
         </Space>
       </Modal>
 
-      <Drawer title={viewRun?.topic} width={820} open={!!viewRun} onClose={() => setViewRun(null)}
-        extra={viewRun ? (
-          <Button size="small" icon={<DownloadOutlined />} href={`/api/deeptutor/runs/${viewRun.id}/download`}>
-            {t('download', '下载')}
-          </Button>
-        ) : null}>
+      <Modal open={!!viewRun} onCancel={() => { setViewRun(null); setViewFull(false) }} footer={null}
+        width={viewFull ? '100vw' : 920}
+        style={viewFull ? { top: 0, maxWidth: '100vw', paddingBottom: 0 } : { top: 36 }}
+        styles={{ body: { padding: viewFull ? 12 : '12px 20px', height: viewFull ? 'calc(100vh - 88px)' : 'min(76vh, 720px)', overflow: 'auto' } }}
+        title={
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Text strong ellipsis style={{ flex: 1, minWidth: 0 }}>{viewRun?.topic}</Text>
+            {viewRun ? (
+              <Button size="small" icon={<DownloadOutlined />} href={`/api/deeptutor/runs/${viewRun.id}/download`}>
+                {t('download', '下载')}
+              </Button>
+            ) : null}
+            <Button size="small" type="text"
+              icon={viewFull ? <FullscreenExitOutlined /> : <FullscreenOutlined />}
+              onClick={() => setViewFull(v => !v)} title={viewFull ? t('exitFull', '退出全屏') : t('full', '全屏')} />
+          </div>
+        }>
         {(() => {
           if (!viewRun?.result) return null
           const { body, fenced } = stripFence(viewRun.result)
           const isHtml = viewRun.kind === 'visualize' && (fenced ? /^\s*</.test(body) : body.trim().startsWith('<'))
+          const h = viewFull ? 'calc(100vh - 116px)' : 'min(72vh, 680px)'
           return isHtml ? (
             <iframe title="viz" sandbox="allow-scripts" srcDoc={body}
-              style={{ width: '100%', height: 'calc(100vh - 160px)', border: '1px solid var(--border-color)', borderRadius: 8, background: '#fff' }} />
+              style={{ width: '100%', height: h, border: '1px solid var(--border-color)', borderRadius: 8, background: '#fff' }} />
           ) : (
             <div className="dt-report" style={{ lineHeight: 1.7 }}>
               <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]}>{body}</ReactMarkdown>
             </div>
           )
         })()}
-      </Drawer>
+      </Modal>
     </div>
   )
 }
