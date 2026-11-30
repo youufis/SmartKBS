@@ -36,6 +36,7 @@ import {
 import { Outlet, useNavigate, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useAuthStore } from '../stores/authStore'
+import { fetchPluginNav } from '../api/plugins'
 import apiClient from '../api/client'
 import NotificationBell from './NotificationBell'
 import TitleCelebration from './TitleCelebration'
@@ -123,6 +124,18 @@ function buildStudentMenu(t: (k: string) => string) {
 }
 
 /** 构建教师/管理员菜单（基于当前翻译） */
+/** 主开关关闭 → 对应分区导航整体移除（含空组折叠） */
+function applyPluginNav(items: any[], nav: { openmaic: boolean }): any[] {
+  const hide = new Set<string>()
+  if (!nav.openmaic) hide.add('/openmaic')
+  if (hide.size === 0) return items
+  return items
+    .map((g: any) => (g && g.children
+      ? { ...g, children: g.children.filter((c: any) => !hide.has(c.key)) }
+      : g))
+    .filter((g: any) => g && (!g.children || g.children.length > 0))
+}
+
 function buildTeacherMenu(t: (k: string) => string) {
   const g = (key: string) => t(key)
   const m: TeacherMenuItem[] = [
@@ -140,6 +153,7 @@ function buildTeacherMenu(t: (k: string) => string) {
       { key: '/explore', icon: <EditOutlined />, label: g('exploreCanvas') },
       { key: '/shared-center', icon: <FolderOutlined />, label: g('resourceCenter'), adminOrTeacherOnly: true },
       { key: '/knowledge-base', icon: <DatabaseOutlined />, label: g('knowledgeBase'), adminOrTeacherOnly: true },
+      { key: '/openmaic', icon: <RobotOutlined />, label: g('openmaicClassroom'), adminOrTeacherOnly: true },
     ]},
     { type: 'group', icon: <FileAddOutlined />, label: g('coding'), key: 'coding', children: [
       { key: '/code-practice', icon: <FileAddOutlined />, label: g('codePractice') },
@@ -224,6 +238,13 @@ const AppLayout: React.FC = () => {
   }, [])
 
   // 根据用户角色过滤菜单项并转为 Ant Design Menu 格式
+  const [pluginNav, setPluginNav] = useState<{ openmaic: boolean }>({ openmaic: false })
+  useEffect(() => {
+    let dead = false
+    fetchPluginNav().then(v => { if (!dead) setPluginNav(v) })
+    return () => { dead = true }
+  }, [])
+
   const buildMenuItems = () => {
     const raw: (TeacherMenuItem | typeof studentMenuGroups[number])[] = isStudent ? studentMenuGroups : teacherMenuItems
     return raw.map((item) => {
@@ -453,7 +474,7 @@ const AppLayout: React.FC = () => {
             mode="inline"
             inlineCollapsed={collapsed}
             selectedKeys={[location.pathname]}
-            items={buildMenuItems()}
+            items={applyPluginNav(buildMenuItems(), pluginNav)}
             onClick={({ key }) => navigate(key)}
             openKeys={collapsed ? [] : openKeys}
             onOpenChange={setOpenKeys}
@@ -500,7 +521,7 @@ const AppLayout: React.FC = () => {
           >
             <Menu
               mode="inline"
-              items={buildMobileMenuItems() as never}
+              items={applyPluginNav(buildMobileMenuItems(), pluginNav) as never}
               selectedKeys={[location.pathname]}
               defaultOpenKeys={['overview', 'learn', 'learnCenter', 'exam-practice', 'interactive', 'growth', 'explore', 'teach', 'classroom', 'analytics', 'coding']}
               onClick={({ key }) => {

@@ -24,6 +24,7 @@ const DEFAULT_KINDS: ResourceKind[] = [
   { key: 'custom', label: '自定义页面' },
   { key: 'activity', label: '互动活动' },
   { key: 'handout', label: '讲义纲要' },
+  { key: 'openmaic', label: '互动课堂' },
   { key: 'other', label: '未归类网页' },
 ]
 

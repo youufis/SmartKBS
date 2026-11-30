@@ -489,9 +489,20 @@ async def lifespan(app: FastAPI):
 
         print(f"[main] 启动闯关僵尸局清理失败: {e}", file=sys.stderr)
 
+    # 外部教学引擎插件：默认关闭时不启动任何后台任务（零足迹）
+    try:
+        startup_plugins(app)
+    except Exception as e:
+        print(f"[main] 外部引擎插件启动失败(已忽略, 不影响主程序): {e}")
+
     yield
 
     # ── shutdown ──
+
+    try:
+        shutdown_plugins(app)
+    except Exception:
+        pass
 
     _task = getattr(app.state, "discussion_auto_trigger_task", None)
 
@@ -818,6 +829,11 @@ app.include_router(showcase_router, prefix="/api", tags=["荣耀殿堂"])
 from backend.api.sync_service import router as sync_service_router
 
 app.include_router(sync_service_router, prefix="/api", tags=[])
+
+# ── 外部教学引擎插件（默认关闭：未配置=未安装，对本站零影响）──
+from backend.plugins import register_plugins, startup_plugins, shutdown_plugins
+
+register_plugins(app)
 
 # ── 试题配图不做静态挂载 ──
 
