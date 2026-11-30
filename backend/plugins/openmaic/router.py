@@ -63,6 +63,7 @@ async def get_status(request: Request, refresh: bool = False):
     user = _user(request)
     _need_editor(user)
     out = service.summary()
+    out['key_source'] = cfg.key_source()  # 无论开关态都上报来源，管理员据此决定下一步
     if not (cfg.enabled() and cfg.configured()):
         out["reachable"] = None
         out["caps"] = None

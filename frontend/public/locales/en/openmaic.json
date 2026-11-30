@@ -8,7 +8,7 @@
   "quota": "Today {{used}}/{{limit}}",
   "quotaTip": "OpenMAIC quota per access code, resets daily",
   "refresh": "Refresh",
-  "offAdmin": "Powered by OpenMAIC cloud (off by default). Enter an access code and enable to generate multi-agent lessons.",
+  "offAdmin": "AI Classroom is powered by OpenMAIC cloud (off by default). Enable it at System Settings → Plugins → External Engine · OpenMAIC; the access code comes from system env var OPENMAIC_API_KEY.",
   "offTeacher": "AI Classroom is not enabled. Please contact your administrator.",
   "newTask": "New Lesson",
   "needLonger": "Describe at least 4 characters: topic, audience, depth",
@@ -65,5 +65,15 @@
   "tpl.new": "Topic: ",
   "tpl.exercise": "Topic: ",
   "tpl.review": "Topic: ",
-  "tpl.lab": "Topic: "
+  "tpl.lab": "Topic: ",
+  "srcProcess": "process env",
+  "srcMachine": "system env",
+  "srcUser": "user env",
+  "srcNone": "not set",
+  "keyReady": "Key ready",
+  "keyMissing": "Env variable not found",
+  "keySrcTip": "Access code comes from system env var OPENMAIC_API_KEY (never stored in config files); restart the backend after changing it",
+  "reachable": "Cloud reachable",
+  "cloudLib": "{{n}} lessons in cloud",
+  "probing": "Status not probed"
 }

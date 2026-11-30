@@ -15,6 +15,7 @@ import { Modal, Timeline, Progress, Descriptions, Table } from 'antd'
 import apiClient from '../api/client'
 import { authedFileUrl } from '../api/client'
 import BackupPanel from '../components/BackupPanel'
+import OpenmaicEngineStatus from '../components/OpenmaicEngineStatus'
 import { TagListInput, DurationPicker, SuggestionInput } from '../components/systemConfig/FieldControls'
 import { useAuthStore } from '../stores/authStore'
 import { asrSelfCheck, type AsrCheckResult } from '../api/explore'
@@ -66,7 +67,7 @@ interface ConfigField {
   longDescKey?: string
   type: 'text' | 'password' | 'number' | 'float' | 'boolean' | 'kv' | 'tags' | 'roles' | 'notifications' | 'question_types' | 'wrong_book_sources' | 'model_select' | 'tts_model' | 'tts_voice' | 'image_size' | 'select' | 'radio' | 'login_gate' | 'tags_select' | 'duration' | 'combobox'
   /** 字段旁的附加动作按钮（目前只有语音识别自检） */
-  action?: 'asr_check' | 'news_discover' | 'tldraw_license'
+  action?: 'asr_check' | 'news_discover' | 'tldraw_license' | 'openmaic_test'
   group: string
   /** 面向管理员的常用项，默认可见；未标注 = advanced */
   level?: 'basic' | 'advanced'
@@ -132,6 +133,12 @@ const CONFIG_ZONES: ConfigZone[] = [
     sections: ['credentials', 'models', 'ollama', 'knowledgebase', 'imagegen', 'tts', 'asr', 'chat', 'quality', 'aioutput', 'memory', 'grading', 'explore', 'docx'],
   },
   {
+    id: 'plugins',
+    titleKey: 'zone_plugins',
+    descKey: 'zone_plugins_desc',
+    sections: ['openmaic'],
+  },
+  {
     id: 'storage',
     titleKey: 'zone_storage',
     descKey: 'zone_storage_desc',
@@ -154,6 +161,7 @@ const SECTION_TITLES: Record<string, string> = {
   models: 'group_models',
   ollama: 'group_ollama',
   knowledgebase: 'group_knowledgebase',
+  openmaic: 'group_openmaic',
   chat: 'group_chat',
   quality: 'group_quality',
   aioutput: 'group_aioutput',
@@ -664,6 +672,14 @@ const GLOBAL_CONFIG_FIELDS: ConfigField[] = [
   { key: 'auto_pull_enabled', labelKey: 'field_auto_pull_enabled', descKey: 'field_auto_pull_enabled_desc', type: 'boolean', group: 'upgrade', level: 'basic', danger: true },
   // 升级前自动留底（backend/api/upgrade_router.py Step 1d）：默认关，关掉只保留配置守护快照
   { key: 'UPGRADE_AUTO_BACKUP', labelKey: 'field_UPGRADE_AUTO_BACKUP', descKey: 'field_UPGRADE_AUTO_BACKUP_desc', longDescKey: 'field_UPGRADE_AUTO_BACKUP_tip', type: 'boolean', group: 'upgrade', level: 'basic', required: false },
+
+// ══ ⑤ 插件 · 外部引擎 OpenMAIC（互动课堂；访问码走系统环境变量，不在此页存储）══
+{ key: 'OPENMAIC_ENABLED', labelKey: 'field_OPENMAIC_ENABLED', descKey: 'field_OPENMAIC_ENABLED_desc', longDescKey: 'field_OPENMAIC_ENABLED_tip', type: 'boolean', group: 'openmaic', level: 'basic', action: 'openmaic_test', required: false },
+{ key: 'OPENMAIC_AUTO_ARCHIVE', labelKey: 'field_OPENMAIC_AUTO_ARCHIVE', descKey: 'field_OPENMAIC_AUTO_ARCHIVE_desc', type: 'boolean', group: 'openmaic', level: 'basic', required: false },
+{ key: 'OPENMAIC_DAILY_LIMIT', labelKey: 'field_OPENMAIC_DAILY_LIMIT', descKey: 'field_OPENMAIC_DAILY_LIMIT_desc', type: 'number', group: 'openmaic', level: 'basic', required: false },
+{ key: 'OPENMAIC_MAX_CONCURRENT', labelKey: 'field_OPENMAIC_MAX_CONCURRENT', descKey: 'field_OPENMAIC_MAX_CONCURRENT_desc', type: 'number', group: 'openmaic', level: 'advanced', required: false },
+{ key: 'OPENMAIC_POLL_SECONDS', labelKey: 'field_OPENMAIC_POLL_SECONDS', descKey: 'field_OPENMAIC_POLL_SECONDS_desc', type: 'number', group: 'openmaic', level: 'advanced', unitKey: 'unitSecond', required: false },
+{ key: 'OPENMAIC_BASE_URL', labelKey: 'field_OPENMAIC_BASE_URL', descKey: 'field_OPENMAIC_BASE_URL_desc', type: 'text', group: 'openmaic', level: 'advanced', required: false },
 ]
 
 // tags 类字段的键：保存时统一把逗号分隔字符串转回数组（留空 -> []，允许清空）
@@ -3120,6 +3136,7 @@ const SystemConfigPage: React.FC = () => {
         ) : null}
         {field.action === 'asr_check' ? <AsrCheckButton /> : null}
         {field.action === 'tldraw_license' ? <TLDrawLicenseStatus /> : null}
+        {field.action === 'openmaic_test' ? <OpenmaicEngineStatus /> : null}
 
       </span>
     )

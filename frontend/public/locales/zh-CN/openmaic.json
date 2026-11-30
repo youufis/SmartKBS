@@ -8,7 +8,7 @@
   "quota": "今日 {{used}}/{{limit}}",
   "quotaTip": "OpenMAIC 云端按访问码限额，每日重置",
   "refresh": "刷新",
-  "offAdmin": "互动课堂由 OpenMAIC 云提供（默认关闭）。填写访问码并开启后即可生成多智能体互动课。",
+  "offAdmin": "互动课堂由 OpenMAIC 云提供（默认关闭）。请到「系统配置 → 插件 → 外部引擎 · OpenMAIC」开启；访问码设置为系统环境变量 OPENMAIC_API_KEY。",
   "offTeacher": "互动课堂未启用，请联系管理员在系统内开启。",
   "newTask": "新建互动课堂",
   "needLonger": "请至少写 4 个字：讲什么、给谁上、讲到什么程度",
@@ -65,5 +65,15 @@
   "tpl.new": "主题：",
   "tpl.exercise": "主题：",
   "tpl.review": "主题：",
-  "tpl.lab": "主题："
+  "tpl.lab": "主题：",
+  "srcProcess": "进程环境",
+  "srcMachine": "系统环境变量",
+  "srcUser": "用户环境变量",
+  "srcNone": "未设置",
+  "keyReady": "密钥就绪",
+  "keyMissing": "未检测到环境变量",
+  "keySrcTip": "访问码来自系统环境变量 OPENMAIC_API_KEY，不写入配置文件；改码后重启后端即生效",
+  "reachable": "云端可达",
+  "cloudLib": "云库 {{n}} 节",
+  "probing": "状态未探测"
 }
