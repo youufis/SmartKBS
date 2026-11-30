@@ -2095,10 +2095,5 @@
   "field_OPENMAIC_API_KEY": "访问码",
   "field_OPENMAIC_API_KEY_desc": "可为空：填写则优先使用（保存即生效）；留空回落系统环境变量 OPENMAIC_API_KEY",
   "field_OPENMAIC_API_KEY_tip": "在 open.maic.chat → 右上角账号 → 访问码设置 生成（sk- 开头）。保存后仅脱敏显示（****尾4位）；本页填写优先，清空本页值后改用环境变量。云端额度：每码每日 10 次、同时最多 2 个任务。",
-  "ph_OPENMAIC_API_KEY": "sk- 开头；留空=用环境变量",
-  "field_OPENMAIC_FOR_TEACHER": "教师端开放",
-  "field_OPENMAIC_FOR_TEACHER_desc": "允许教师在「互动课堂」分区生成与管理课堂（管理员不受此开关限制）",
-  "field_OPENMAIC_FOR_STUDENT": "学生端开放",
-  "field_OPENMAIC_FOR_STUDENT_desc": "允许学生在资源中心看到并进入教师已发布的课堂入口页",
-  "field_OPENMAIC_FOR_STUDENT_tip": "关闭时：已发布的课堂入口在学生端一律隐藏、入口页显示\"暂未开放\"；重新开放后自动恢复。学生访问云端课堂需要校园网可达 open.maic.chat。"
+  "ph_OPENMAIC_API_KEY": "sk- 开头；留空=用环境变量"
 }
