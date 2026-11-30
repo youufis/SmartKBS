@@ -232,7 +232,10 @@ async def _advance_running() -> None:
         if cur:
             await _broadcast(cur)
             if fields.get("status") == "succeeded":
-                await _on_success(cur)
+                try:
+                    await _on_success(cur)
+                except Exception as e:
+                    logger.warning(f"[openmaic] 成功后处理异常 {row['id']}: {e}")
 
 
 async def _on_success(row: dict) -> None:
@@ -404,6 +407,8 @@ def publish(row_id: str, operator: str, target_scope: str,
     now = _t.strftime("%Y-%m-%d %H:%M:%S")
     from backend.plugins import _scope as _sc
     grades_csv, classes_csv, users_csv = _sc.resolve(owner, target_scope, grades_csv, classes_csv, users_csv)
+    if target_scope in ("teacher_classes", "grade", "class") and not grades_csv:
+        raise RuntimeError("目标范围解析为空（无任教年级），请改用其他发布范围")
     # shared_resources 口径映射：all→all；individual→teacher+users；其余→class+年级/班级
     if target_scope == "all":
         share_scope, users_csv = "all", ""

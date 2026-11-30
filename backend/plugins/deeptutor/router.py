@@ -276,6 +276,11 @@ async def create_assignment(request: Request):
         raise HTTPException(status_code=400, detail="按年级/班级布置需至少选择一个年级")
     if scope == "individual" and not users_csv.strip():
         raise HTTPException(status_code=400, detail="指定学生需至少选择一人")
+    if scope == "teacher_classes":
+        from backend.plugins._scope import resolve as _resolve
+        _g, _c, _u = _resolve(user.get("username", ""), scope, "", "", "")
+        if not _g:
+            raise HTTPException(status_code=400, detail="您还没有配置任教班级，无法按任教范围布置，请改用其他范围")
     depth = str((body or {}).get("depth") or "standard")
     aid = db.create_assignment(topic, str((body or {}).get("brief") or "")[:1000],
                                depth, grades_csv, classes_csv,
@@ -295,9 +300,15 @@ async def list_assignments(request: Request, page: int = 1, page_size: int = 10)
     total = db.count_assignments(owner, active_only=False)
     rows = db.list_assignments(owner, active_only=False, limit=page_size,
                                offset=(page - 1) * page_size)
+    from backend.plugins._scope import describe as _describe
     out = []
     for a in rows:
         runs = db.list_runs(assignment_id=a["id"], limit=500)
+        a = dict(a)
+        a["scope_desc"] = _describe(str(a.get("target_scope") or "teacher_classes"),
+                                    str(a.get("target_grades") or ""),
+                                    str(a.get("target_classes") or ""),
+                                    str(a.get("target_users") or ""))
         out.append(service.public_assignment(a, {
             "run_total": len(runs),
             "run_done": sum(1 for r in runs if r.get("status") == "done"),

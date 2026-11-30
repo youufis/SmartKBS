@@ -111,6 +111,7 @@ async def _drain() -> None:
 
 async def _execute(row: dict) -> None:
     rid = row["id"]
+    runner._clear_cancelled(rid)
 
     def on_stage(stage: str) -> None:
         try:
@@ -135,11 +136,15 @@ async def _execute(row: dict) -> None:
         logger.info(f"[deeptutor] 完成 {rid} len={len(payload)}")
     except runner.DtError as e:
         status = "cancelled" if e.kind == "cancelled" else "failed"
-        db.update_run(rid, status=status, error=f"[{e.kind}] {e.message}",
-                      finished_at=db.now_ms())
+        cur = db.get_row_status(rid)
+        if cur != "cancelled":          # 用户已点取消：不覆写
+            db.update_run(rid, status=status, error=f"[{e.kind}] {e.message}",
+                          finished_at=db.now_ms())
         logger.warning(f"[deeptutor] 失败/取消 {rid}: {e.kind} {e.message}")
     except Exception as e:
-        db.update_run(rid, status="failed", error=str(e)[:300], finished_at=db.now_ms())
+        cur = db.get_row_status(rid)
+        if cur != "cancelled":
+            db.update_run(rid, status="failed", error=str(e)[:300], finished_at=db.now_ms())
         logger.error(f"[deeptutor] 执行异常 {rid}: {e}", exc_info=True)
 
 
@@ -172,9 +177,8 @@ def read_result(rid: str) -> str:
 
 
 def cancel(rid: str) -> bool:
-    killed = runner.cancel(rid)
     db.update_run(rid, status="cancelled", finished_at=db.now_ms())
-    return killed
+    return runner.cancel(rid)
 
 
 # ── 研学任务（教师布置 → 学生执行）──

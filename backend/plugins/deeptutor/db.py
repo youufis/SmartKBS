@@ -160,6 +160,12 @@ def update_run(rid: str, **f: Any) -> None:
         conn.commit()
 
 
+def get_row_status(rid: str) -> str:
+    with get_connection() as conn:
+        r = conn.execute("SELECT status FROM dt_runs WHERE id=?", (rid,)).fetchone()
+        return str(r[0]) if r else ""
+
+
 def get_run(rid: str) -> dict | None:
     with get_connection() as conn:
         conn.row_factory = _rf
