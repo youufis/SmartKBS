@@ -22,12 +22,14 @@ export interface OpenmaicClassroom {
   view_count?: number;
   viewer_count?: number;
   cloud_view_count?: number;
+  title?: string;
   published?: number;
   share_desc?: string;
   last_error?: string;
   queue_position?: number;
   created_at?: number;
   updated_at?: number;
+  finished_at?: number;
 }
 
 export interface OpenmaicStatus {
@@ -77,8 +79,9 @@ export const openmaicApi = {
   unpublish: (id: string) =>
     apiClient.delete<{ status: string }>(`/api/openmaic/classrooms/${id}/publish`),
 
-  remove: (id: string) =>
-    apiClient.delete<{ status: string }>(`/api/openmaic/classrooms/${id}`),
+  remove: (id: string, purgeCloud = false) =>
+    apiClient.delete<{ status: string; cloud?: string }>(`/api/openmaic/classrooms/${id}`,
+      { params: { purge_cloud: purgeCloud } }),
 
   archive: (id: string) =>
     apiClient.get<{ index?: any; stage?: any; manifest?: any; scenes?: any }>(

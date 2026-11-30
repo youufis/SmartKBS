@@ -108,5 +108,16 @@
   "fDone": "Done",
   "fFailed": "Failed",
   "viewsTip": "Cloud total views (auto-reconciled every 15 min)",
-  "viewsTip2": "Student access stats ({{n}} views / {{u}} students, auto-reconciled every 15 min)"
+  "viewsTip2": "Student access stats ({{n}} views / {{u}} students, auto-reconciled every 15 min)",
+  "phTitle": "Unreplaced placeholders",
+  "phBody": "{n} brace placeholders found (e.g. {first}). Go back to replace them (selection is focused for typing), or strip braces and submit as-is.",
+  "phOk": "Strip braces & submit",
+  "phBack": "Back to edit",
+  "took": "Took {{t}}",
+  "copyWarn": "The link is open to anyone who has it. For class use, publish via Publish to students instead of forwarding the link.",
+  "delBody2": "Local record, archive and published entry will be removed.",
+  "delCloudOpt": "Also delete the cloud lesson (irreversible on open.maic.chat)",
+  "noScenes": "No scenes yet",
+  "rawJson": "Raw archive data",
+  "quotaOutBtn": "Daily quota used (submits will queue for tomorrow)"
 }
