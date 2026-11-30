@@ -2095,5 +2095,10 @@
   "field_OPENMAIC_API_KEY": "Access code",
   "field_OPENMAIC_API_KEY_desc": "Optional: value here takes priority (effective on save); leave empty to fall back to system env var OPENMAIC_API_KEY",
   "field_OPENMAIC_API_KEY_tip": "Generate at open.maic.chat → account → Access Code settings (starts with sk-). Stored masked (****last4). Env var is used only when this field is empty. Cloud limits: 10/day, 2 concurrent per code.",
-  "ph_OPENMAIC_API_KEY": "starts with sk-; empty = use env var"
+  "ph_OPENMAIC_API_KEY": "starts with sk-; empty = use env var",
+  "field_OPENMAIC_FOR_TEACHER": "Open for teachers",
+  "field_OPENMAIC_FOR_TEACHER_desc": "Teachers may generate and manage lessons in AI Classroom (admins are not restricted by this switch)",
+  "field_OPENMAIC_FOR_STUDENT": "Open for students",
+  "field_OPENMAIC_FOR_STUDENT_desc": "Students can see and enter published lesson entry pages in the Resource Center",
+  "field_OPENMAIC_FOR_STUDENT_tip": "When off: published entries are hidden from students and entry pages show \"not open yet\". Student access requires reaching open.maic.chat."
 }

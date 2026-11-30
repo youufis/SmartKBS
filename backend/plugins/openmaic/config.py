@@ -12,6 +12,8 @@ from typing import Any
 
 DEFAULTS: dict[str, Any] = {
     "OPENMAIC_ENABLED": False,
+    "OPENMAIC_FOR_TEACHER": False,   # 教师端分区开放（管理员单独不受限）
+    "OPENMAIC_FOR_STUDENT": False,   # 学生端可见已发布课堂入口
     # 访问码双通道：DEFAULT_CONFIG 里登记（页面可填，脱敏回显）；留空回落环境变量
     "OPENMAIC_API_KEY": "",
     "OPENMAIC_BASE_URL": "https://open.maic.chat",
@@ -31,6 +33,14 @@ def _cfg(key: str, default: Any = None) -> Any:
 
 def enabled() -> bool:
     return bool(_cfg("OPENMAIC_ENABLED", DEFAULTS["OPENMAIC_ENABLED"]))
+
+
+def for_teacher() -> bool:
+    return enabled() and bool(_cfg("OPENMAIC_FOR_TEACHER", False))
+
+
+def for_student() -> bool:
+    return enabled() and bool(_cfg("OPENMAIC_FOR_STUDENT", False))
 
 
 import sys as _sys
