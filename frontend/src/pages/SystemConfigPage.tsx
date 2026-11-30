@@ -676,6 +676,8 @@ const GLOBAL_CONFIG_FIELDS: ConfigField[] = [
 // ══ ⑤ 插件 · 外部引擎 OpenMAIC（互动课堂；访问码双通道：本页优先，留空回落环境变量）══
 { key: 'OPENMAIC_API_KEY', labelKey: 'field_OPENMAIC_API_KEY', descKey: 'field_OPENMAIC_API_KEY_desc', longDescKey: 'field_OPENMAIC_API_KEY_tip', type: 'password', group: 'openmaic', level: 'basic', required: false, placeholderKey: 'ph_OPENMAIC_API_KEY' },
 { key: 'OPENMAIC_ENABLED', labelKey: 'field_OPENMAIC_ENABLED', descKey: 'field_OPENMAIC_ENABLED_desc', longDescKey: 'field_OPENMAIC_ENABLED_tip', type: 'boolean', group: 'openmaic', level: 'basic', required: false },
+{ key: 'OPENMAIC_FOR_TEACHER', labelKey: 'field_OPENMAIC_FOR_TEACHER', descKey: 'field_OPENMAIC_FOR_TEACHER_desc', type: 'boolean', group: 'openmaic', level: 'basic', required: false },
+{ key: 'OPENMAIC_FOR_STUDENT', labelKey: 'field_OPENMAIC_FOR_STUDENT', descKey: 'field_OPENMAIC_FOR_STUDENT_desc', longDescKey: 'field_OPENMAIC_FOR_STUDENT_tip', type: 'boolean', group: 'openmaic', level: 'basic', required: false },
 { key: 'OPENMAIC_AUTO_ARCHIVE', labelKey: 'field_OPENMAIC_AUTO_ARCHIVE', descKey: 'field_OPENMAIC_AUTO_ARCHIVE_desc', type: 'boolean', group: 'openmaic', level: 'basic', required: false },
 { key: 'OPENMAIC_DAILY_LIMIT', labelKey: 'field_OPENMAIC_DAILY_LIMIT', descKey: 'field_OPENMAIC_DAILY_LIMIT_desc', type: 'number', group: 'openmaic', level: 'basic', required: false },
 { key: 'OPENMAIC_MAX_CONCURRENT', labelKey: 'field_OPENMAIC_MAX_CONCURRENT', descKey: 'field_OPENMAIC_MAX_CONCURRENT_desc', type: 'number', group: 'openmaic', level: 'advanced', required: false },

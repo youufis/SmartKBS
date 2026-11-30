@@ -41,6 +41,12 @@ def _need_editor(user: dict) -> None:
         raise HTTPException(status_code=403, detail="权限不足：仅管理员和教师可使用互动课堂")
 
 
+def _need_teacher_usage(user: dict) -> None:
+    """生成/任务类操作：管理员放行（配置自测），教师受 FOR_TEACHER 开关控制。"""
+    if _role(user) == 1 and not cfg.for_teacher():
+        raise HTTPException(status_code=403, detail="互动课堂教师端未开放，请联系管理员（系统配置 → 插件 → 开放范围）")
+
+
 def _guard_enabled() -> None:
     if not cfg.enabled():
         raise HTTPException(status_code=400,
@@ -63,7 +69,9 @@ async def get_status(request: Request, refresh: bool = False):
     user = _user(request)
     _need_editor(user)
     out = service.summary()
-    out['key_source'] = cfg.key_source()  # 无论开关态都上报来源，管理员据此决定下一步
+    out['key_source'] = cfg.key_source()
+    out['for_teacher'] = cfg.for_teacher()
+    out['for_student'] = cfg.for_student()  # 无论开关态都上报来源，管理员据此决定下一步
     if not (cfg.enabled() and cfg.configured()):
         out["reachable"] = None
         out["caps"] = None
@@ -157,6 +165,7 @@ async def list_classrooms(request: Request, page: int = 1, page_size: int = 10,
 async def create_classroom(request: Request):
     user = _user(request)
     _need_editor(user)
+    _need_teacher_usage(user)
     _guard_enabled()
     body = await request.json()
     requirement = str((body or {}).get("requirement") or "").strip()
@@ -222,6 +231,7 @@ async def classroom_events(row_id: str, request: Request):
 async def retry_classroom(row_id: str, request: Request):
     user = _user(request)
     _need_editor(user)
+    _need_teacher_usage(user)
     _guard_enabled()
     row = _require_row(row_id, user)
     if row.get("status") != "failed" or not row.get("retryable"):
@@ -261,6 +271,14 @@ async def delete_classroom(row_id: str, request: Request, purge_local: bool = Tr
     return {"status": "ok"}
 
 
+# ── 学生端闸门（跳转页脚本调用；任何登录用户可查）──
+
+@router.get("/student-gate")
+async def student_gate(request: Request):
+    _user(request)
+    return {"open": cfg.for_student()}
+
+
 # ── viewCount 手动对账（教师端"同步访问数据"按钮；轮询器另有 15 分钟自动档）──
 
 @router.post("/reconcile")
@@ -283,6 +301,7 @@ async def reconcile(request: Request):
 async def publish_classroom(row_id: str, request: Request):
     user = _user(request)
     _need_editor(user)
+    _need_teacher_usage(user)
     _guard_enabled()
     row = _require_row(row_id, user)
     body = await request.json()

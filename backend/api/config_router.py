@@ -65,6 +65,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # ── 外部教学引擎插件 · OpenMAIC 云（互动课堂；默认关闭=未安装）──
     # 访问码在 open.maic.chat「访问码设置」生成（sk- 开头）；填码+开启才产生出网请求。
     "OPENMAIC_ENABLED": False,
+    "OPENMAIC_FOR_TEACHER": False,
+    "OPENMAIC_FOR_STUDENT": False,
     # 访问码双通道：本页填写优先；留空回落系统环境变量 OPENMAIC_API_KEY（进程/Machine/User 级）
     "OPENMAIC_API_KEY": "",
     "OPENMAIC_BASE_URL": "https://open.maic.chat",
@@ -825,6 +827,7 @@ _FLOAT_RANGES: dict[str, tuple[float, float]] = {
     "TTS_SPEECH_RATE": (0.5, 2.00),
 }
 _BOOL_KEYS = {
+    "OPENMAIC_FOR_TEACHER", "OPENMAIC_FOR_STUDENT",
     "OPENMAIC_ENABLED", "OPENMAIC_AUTO_ARCHIVE",
     "EXPLORE_CANVAS_ENABLED", "EXPLORE_ASR_ENABLED", "EXPLORE_SWEEP_DRY",
     "EXPLORE_LOG_RAW_PROMPT",

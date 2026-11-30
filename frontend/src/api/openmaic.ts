@@ -40,6 +40,8 @@ export interface OpenmaicStatus {
   queued: number;
   running: number;
   polling: boolean;
+  for_teacher?: boolean;
+  for_student?: boolean;
   caps?: Record<string, boolean> | null;
   cloud_stages?: number | null;
   material_formats?: string[];

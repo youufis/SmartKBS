@@ -107,5 +107,6 @@
   "fActive": "Active",
   "fDone": "Done",
   "fFailed": "Failed",
-  "viewsTip": "Cloud total views (auto-reconciled every 15 min)"
+  "viewsTip": "Cloud total views (auto-reconciled every 15 min)",
+  "teacherClosed": "AI Classroom for teachers is not open yet. Ask an admin to enable it in System Settings → Plugins."
 }

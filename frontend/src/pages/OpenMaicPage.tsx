@@ -219,6 +219,11 @@ export default function OpenMaicPage() {
 
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         <div style={{ flex: '1 1 340px', minWidth: 320, maxWidth: 520 }}>
+          {!amAdmin && status?.enabled && status?.for_teacher === false ? (
+            <Card size="small">
+              <Alert type="warning" showIcon message={t('teacherClosed', '互动课堂教师端暂未开放，请联系管理员在「系统配置 → 插件」中开启。')} />
+            </Card>
+          ) : (
           <Card size="small" title={t('newTask', '新建互动课堂')}>
             <Space direction="vertical" style={{ width: '100%' }}>
               <Space wrap size={4}>
@@ -234,11 +239,12 @@ export default function OpenMaicPage() {
                 placeholder={t('reqPh', '例：为高一学生制作一节《牛顿运动定律》单元导学互动课，3~5 个场景，含随堂小测与一个生活情境仿真')} />
               <Alert type="warning" showIcon message={t('egressNote', '提交后，需求描述将发送至 open.maic.chat 云端生成（每节课约 5~15 分钟）')} />
               <Button type="primary" icon={<ThunderboltOutlined />} loading={submitting}
-                disabled={!status?.enabled || !status?.configured} onClick={submit} block>
+                disabled={!status?.enabled || !status?.configured || (!amAdmin && status?.for_teacher === false)} onClick={submit} block>
                 {t('submitBtn', '生成互动课堂')}
               </Button>
             </Space>
           </Card>
+          )}
         </div>
 
         <div style={{ flex: '2 1 460px', minWidth: 340 }}>
