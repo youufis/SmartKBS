@@ -39,7 +39,7 @@ export default function StudyPartnerPage() {
   const [assigns, setAssigns] = useState<DtAssignment[]>([])
   const [stuAssigns, setStuAssigns] = useState<DtAssignment[]>([])
   const [topic, setTopic] = useState('')
-  const [depth, setDepth] = useState('quick')
+  const [depth, setDepth] = useState('standard')
   const [kind, setKind] = useState<'research' | 'visualize'>('research')
   const [busy, setBusy] = useState(false)
   const [viewRun, setViewRun] = useState<(DtRun & { result?: string }) | null>(null)
@@ -48,7 +48,7 @@ export default function StudyPartnerPage() {
   const [pubOpen, setPubOpen] = useState(false)
   const [pTopic, setPTopic] = useState('')
   const [pBrief, setPBrief] = useState('')
-  const [pDepth, setPDepth] = useState('quick')
+  const [pDepth, setPDepth] = useState('standard')
   const [pGrades, setPGrades] = useState<string[]>([])
   const [pClasses, setPClasses] = useState<string[]>([])
   const [gradeOpts, setGradeOpts] = useState<string[]>([])
@@ -227,8 +227,8 @@ export default function StudyPartnerPage() {
                     : t('phVis', '例：可视化演示光合作用光反应与暗反应的能量转换')} />
                 <Space>
                   <Radio.Group value={depth} onChange={e => setDepth(e.target.value)} size="small">
-                    <Radio.Button value="quick">{t('dQuick', '快速')}</Radio.Button>
                     <Radio.Button value="standard">{t('dStd', '标准')}</Radio.Button>
+                    <Radio.Button value="quick">{t('dQuick', '快速')}</Radio.Button>
                   </Radio.Group>
                   <Button type="primary" icon={<RocketOutlined />} loading={busy}
                     disabled={!status?.ready || teacherClosed} onClick={submitRun}>
@@ -336,8 +336,8 @@ export default function StudyPartnerPage() {
           <Input.TextArea rows={3} placeholder={t('phPubBrief', '任务说明（可选）：研究目标、交付要求、评价口径')}
             value={pBrief} onChange={e => setPBrief(e.target.value)} maxLength={1000} />
           <Radio.Group value={pDepth} onChange={e => setPDepth(e.target.value)} size="small">
-            <Radio.Button value="quick">{t('dQuick', '快速')}</Radio.Button>
             <Radio.Button value="standard">{t('dStd', '标准')}</Radio.Button>
+            <Radio.Button value="quick">{t('dQuick', '快速')}</Radio.Button>
           </Radio.Group>
           <Select mode="multiple" placeholder={t('gradePh', '年级（必选）')} value={pGrades}
             onChange={v => { setPGrades(v); setPClasses([]) }}

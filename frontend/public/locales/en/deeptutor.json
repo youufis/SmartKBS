@@ -20,7 +20,7 @@
   "dQuick": "Quick",
   "dStd": "Standard",
   "start": "Generate",
-  "localNote": "Runs on the local/LAN engine: data stays on campus, no daily quota. Reports take ~2-10 min.",
+  "localNote": "Reports take ~2-10 min (Standard is stable; Quick depends on upstream load and can be slower)",
   "runQueued": "Queued — the engine will start (minutes to ~15 min)",
   "runFail": "Submit failed",
   "myAssign": "Study Assignments",

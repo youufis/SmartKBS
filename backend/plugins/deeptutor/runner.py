@@ -84,6 +84,8 @@ def _run(args: list[str], timeout_s: float, on_stage: Callable[[str], None] | No
                 raw_tail.pop(0)
             raw_tail.append(line[:300])
             ty = d.get("type")
+            if ty == "error":
+                fail_err = fail_err or str((d.get("metadata") or {}).get("error_code") or "") or str(d.get("content") or "")[:200]
             if ty == "stage_start":
                 if on_stage:
                     on_stage(str(d.get("stage") or ""))
@@ -115,7 +117,7 @@ def _run(args: list[str], timeout_s: float, on_stage: Callable[[str], None] | No
     if proc.returncode == -9 or (proc.poll() is not None and proc.poll() < 0 and not cancelled):
         raise DtError("timeout", f"执行超时（>{int(timeout_s)}s），已终止")
     if not result_meta and fail_err:
-        raise DtError("failed", f"DeepTutor 执行失败：{fail_err}｜尾部:{';'.join(x[:60] for x in raw_tail[-3:])}")
+        raise DtError("failed", f"DeepTutor 执行失败：{fail_err}")
     return result_meta
 
 
@@ -156,7 +158,7 @@ def deep_research(topic: str, depth: str, run_key: str,
     for attempt in (1, 2):   # 大纲阶段偶发空返回（上游抖动），自动补一次
         p1 = _run(["deep_research", topic, "--config", "mode=report",
                    "--config", f"depth={depth}"],
-                  min(timeout_s, 420.0), on_stage, run_key)
+                  min(timeout_s, 600.0), on_stage, run_key)
         outline = _clean_outline(p1.get("sub_topics") or [])
         if outline:
             break
@@ -166,6 +168,8 @@ def deep_research(topic: str, depth: str, run_key: str,
         raise DtError("failed", "大纲阶段两次均未返回子题（引擎或模型服务异常），请到系统配置→插件 运行引擎自检")
     if on_stage:
         on_stage("writing")
+    # 上游研究队列硬上限 2 个子题（1.7.4 实测：>2 直接 "Queue has reached maximum capacity"）
+    outline = outline[:2]
     cfg_json = json.dumps({"mode": "report", "depth": depth, "confirmed_outline": outline},
                           ensure_ascii=False)
     report = ""
