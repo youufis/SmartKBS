@@ -71,9 +71,12 @@
   "srcUser": "用户环境变量",
   "srcNone": "未设置",
   "keyReady": "密钥就绪",
-  "keyMissing": "未检测到环境变量",
-  "keySrcTip": "访问码来自系统环境变量 OPENMAIC_API_KEY，不写入配置文件；改码后重启后端即生效",
+  "keyMissing": "未配置访问码",
+  "keySrcTip": "访问码：本页填写优先；留空则读系统环境变量 OPENMAIC_API_KEY（改后重启后端生效）",
   "reachable": "云端可达",
   "cloudLib": "云库 {{n}} 节",
-  "probing": "状态未探测"
+  "probing": "状态未探测",
+  "srcConfig": "配置文件",
+  "engineStatusTitle": "引擎状态",
+  "recheck": "刷新状态"
 }

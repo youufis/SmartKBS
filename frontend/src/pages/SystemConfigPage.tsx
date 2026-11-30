@@ -67,7 +67,7 @@ interface ConfigField {
   longDescKey?: string
   type: 'text' | 'password' | 'number' | 'float' | 'boolean' | 'kv' | 'tags' | 'roles' | 'notifications' | 'question_types' | 'wrong_book_sources' | 'model_select' | 'tts_model' | 'tts_voice' | 'image_size' | 'select' | 'radio' | 'login_gate' | 'tags_select' | 'duration' | 'combobox'
   /** 字段旁的附加动作按钮（目前只有语音识别自检） */
-  action?: 'asr_check' | 'news_discover' | 'tldraw_license' | 'openmaic_test'
+  action?: 'asr_check' | 'news_discover' | 'tldraw_license'
   group: string
   /** 面向管理员的常用项，默认可见；未标注 = advanced */
   level?: 'basic' | 'advanced'
@@ -674,7 +674,8 @@ const GLOBAL_CONFIG_FIELDS: ConfigField[] = [
   { key: 'UPGRADE_AUTO_BACKUP', labelKey: 'field_UPGRADE_AUTO_BACKUP', descKey: 'field_UPGRADE_AUTO_BACKUP_desc', longDescKey: 'field_UPGRADE_AUTO_BACKUP_tip', type: 'boolean', group: 'upgrade', level: 'basic', required: false },
 
 // ══ ⑤ 插件 · 外部引擎 OpenMAIC（互动课堂；访问码走系统环境变量，不在此页存储）══
-{ key: 'OPENMAIC_ENABLED', labelKey: 'field_OPENMAIC_ENABLED', descKey: 'field_OPENMAIC_ENABLED_desc', longDescKey: 'field_OPENMAIC_ENABLED_tip', type: 'boolean', group: 'openmaic', level: 'basic', action: 'openmaic_test', required: false },
+{ key: 'OPENMAIC_API_KEY', labelKey: 'field_OPENMAIC_API_KEY', descKey: 'field_OPENMAIC_API_KEY_desc', longDescKey: 'field_OPENMAIC_API_KEY_tip', type: 'password', group: 'openmaic', level: 'basic', required: false, placeholderKey: 'ph_OPENMAIC_API_KEY' },
+{ key: 'OPENMAIC_ENABLED', labelKey: 'field_OPENMAIC_ENABLED', descKey: 'field_OPENMAIC_ENABLED_desc', longDescKey: 'field_OPENMAIC_ENABLED_tip', type: 'boolean', group: 'openmaic', level: 'basic', required: false },
 { key: 'OPENMAIC_AUTO_ARCHIVE', labelKey: 'field_OPENMAIC_AUTO_ARCHIVE', descKey: 'field_OPENMAIC_AUTO_ARCHIVE_desc', type: 'boolean', group: 'openmaic', level: 'basic', required: false },
 { key: 'OPENMAIC_DAILY_LIMIT', labelKey: 'field_OPENMAIC_DAILY_LIMIT', descKey: 'field_OPENMAIC_DAILY_LIMIT_desc', type: 'number', group: 'openmaic', level: 'basic', required: false },
 { key: 'OPENMAIC_MAX_CONCURRENT', labelKey: 'field_OPENMAIC_MAX_CONCURRENT', descKey: 'field_OPENMAIC_MAX_CONCURRENT_desc', type: 'number', group: 'openmaic', level: 'advanced', required: false },
@@ -3136,7 +3137,6 @@ const SystemConfigPage: React.FC = () => {
         ) : null}
         {field.action === 'asr_check' ? <AsrCheckButton /> : null}
         {field.action === 'tldraw_license' ? <TLDrawLicenseStatus /> : null}
-        {field.action === 'openmaic_test' ? <OpenmaicEngineStatus /> : null}
 
       </span>
     )
@@ -3502,6 +3502,7 @@ const SystemConfigPage: React.FC = () => {
               message={t('ollamaModelMismatch', { models: ollamaModelMismatch.join('，') })}
             />
           )}
+          {group === 'openmaic' && <OpenmaicEngineStatus />}
           {basicFields.map(renderFieldBox)}
           {/* 登录闸门：三项合成一张卡片，共用一条说明 */}
           {gateFields.length > 0 && (
