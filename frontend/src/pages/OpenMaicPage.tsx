@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import {
-  Alert, Button, Card, Checkbox, Collapse, Drawer, Empty, Input, Modal, Pagination, Progress, Segmented, Space, Tag, Tooltip, Typography,
+  Alert, Button, Card, Checkbox, Collapse, Drawer, Empty, Input, Pagination, Progress, Segmented, Space, Tag, Tooltip, Typography,
 } from 'antd'
 import { message, modalApi } from '../utils/feedback'
 import {
