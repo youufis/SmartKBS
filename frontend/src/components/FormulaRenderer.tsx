@@ -289,6 +289,8 @@ export function demoteUnsupported(src: string): string {
 
 const MATHISH = new Set('{}^_\\$0123456789'.split(''))
 const FENCE_SPLIT = /(```[\s\S]*?```|~~~[\s\S]*?~~~)/g
+/** 代码块 + 行内代码：语法归一与降级都要跳过（示例代码必须原样显示） */
+const CODE_SPLIT = /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`)/g
 const TAIL_LETTERS = /^[A-Za-z]+/
 const OVER_ESCAPED = /\\{2,}([A-Za-z]+)/g
 
@@ -444,8 +446,10 @@ function maskDollars(text: string): string {
 export function normalizeMath(src: string): string {
   if (!src) return src
   // 顺序：语法归一（siunitx / amsmath 环境）→ 兜底降级（未知命令）→ 转义还原
-  let text = normalizeMathSyntax(src)
-  text = demoteUnsupported(text)
+  // 代码围栏里是"要原样显示"的示例代码，这三步都必须跳过（否则 \SI{...} 会被改写）
+  const outsideFences = (s: string, fn: (chunk: string) => string) =>
+    s.split(CODE_SPLIT).map((chunk, i) => (i % 2 ? chunk : fn(chunk))).join('')
+  let text = outsideFences(src, (chunk) => demoteUnsupported(normalizeMathSyntax(chunk)))
   text = repairMathEscapes(text).replace(/\r\n/g, '\n')
   // \(\) -> $：旧实现用 [^)] 排除右括号，凡是公式里带 ")"（\(f(0)=3\)、\times(-1)）
   // 就整段匹配不上，公式原样显示成文本 —— 改成非贪婪吃到第一个 \)，跨空行则不动。

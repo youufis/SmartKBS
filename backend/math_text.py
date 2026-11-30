@@ -692,7 +692,8 @@ def _math_spans(text: str) -> list[tuple[int, int]]:
 
 
 def _repair_region(text: str) -> str:
-    """一段非代码文本：先还原控制字符，再在公式段内折叠多余反斜杠"""
+    """一段非代码文本：先做语法归一，再在公式段内还原控制字符 + 折叠多余反斜杠"""
+    text = normalize_math_syntax(text)     # 只在非代码段做（围栏里的示例代码必须原样）
     spans = _math_spans(text)
     if not spans:
         return _restore_ctrl(text, drop_unknown=False)
@@ -901,26 +902,41 @@ _CE_LIMITS = {"(aq)": r"\text{(aq)}", "(s)": r"\text{(s)}", "(l)": r"\text{(l)}"
 
 
 def _ce_body_to_latex(body: str) -> str:
-    """\\ce{} 里的一小段化学式 → 等价 LaTeX（覆盖教材常见写法）"""
+    r"""\ce{} 里的一小段化学式 → 等价 LaTeX（覆盖教材常见写法，含"加号不带空格"的写法）
+
+    处理顺序很关键（都是实测踩过的坑）：
+    1. 箭头先换成**带空格**的 LaTeX —— 否则 \rightarrow 末尾的字母会让后面的系数
+       被当成下标（2H2+O2->2H2O 会变成 \rightarrow_{2}）
+    2. 先认电荷、再认下标 —— Fe3+ 必须变成 Fe^{3+}，不能先被当成 Fe_{3}+
+    3. 电荷的判据是"符号后面不再接元素"：A+B 是反应式的加号，H+ / OH- / Fe3+ 才是电荷
+    """
     s = (body or "").strip()
-    # 箭头 / 沉淀气体 / 水合物点（点后面留空格，避免把随后的系数当成下标）
-    s = (s.replace("<=>", r"\rightleftharpoons").replace("-->", r"\longrightarrow")
-         .replace("->", r"\rightarrow").replace("<-", r"\leftarrow")
-         .replace("↑", r"\uparrow").replace("↓", r"\downarrow")
-         .replace("·", r"\cdot "))
-    # 状态标记（(aq)/(s)/(l)/(g)）走正体
+    s = (s.replace("<=>", " \\rightleftharpoons ").replace("<-->", " \\leftrightarrow ")
+         .replace("-->", " \\longrightarrow ").replace("->", " \\rightarrow ")
+         .replace("<-", " \\leftarrow "))
+    s = s.replace("↑", " \\uparrow ").replace("↓", " \\downarrow ").replace("·", "\\cdot ")
     for k, v in _CE_LIMITS.items():
         s = s.replace(k, v)
-    # mhchem 的沉淀/气体简写：独立的 v / ^
-    s = re.sub(r"(?<=\s)v(?=\s|$)", r"\\downarrow", s)
-    s = re.sub(r"(?<=\s)\^(?=\s|$)", r"\\uparrow", s)
-    # 元素/右括号后的数字 → 下标（系数 2H2O 的 2 前面不是字母，不受影响）
-    s = re.sub(r"(?<=[A-Za-z\)\}])(\d+)", lambda m: "_{%s}" % m.group(1), s)
-    # 电荷：先 ^2+ 形式，再紧跟物种的裸 + /（Fe3+、H+、COO-）
-    s = re.sub(r"\^(\d*[+-])", lambda m: "^{%s}" % m.group(1), s)
-    s = re.sub(r"(?<=[A-Za-z])(\d{0,2})([+-])(?![>=])",
+    # mhchem 的沉淀/气体简写：行尾独立的 v / ^（也允许紧贴元素，如 CO2^）
+    s = re.sub(r"(?<=[\s\)\]\d])v[ \t]*$", r" \\downarrow", s)
+    s = re.sub(r"\^[ \t]*$", r" \\uparrow", s)
+    # 上标先"寄存"（含已有的 ^{...} 与 ^2+ 写法），避免电荷/下标规则二次处理
+    sup: list[str] = []
+
+    def _hold(m):
+        sup.append(m.group(1))
+        return "\x02%d\x03" % (len(sup) - 1)
+
+    s = re.sub(r"\^\{([^{}]*)\}", _hold, s)
+    s = re.sub(r"\^(\d*[+-])", _hold, s)
+    # ① 电荷：紧跟元素/括号的 3+ / + / -（后面不再接元素才算电荷；A+B 里的 + 是加号）
+    s = re.sub(r"(?<=[A-Za-z0-9)\]}])(\d{0,2})([+-])(?![A-Za-z0-9(\[])",
                lambda m: "^{%s%s}" % (m.group(1), m.group(2)), s)
-    return s
+    # ② 下标：元素/括号后的数字
+    s = re.sub(r"(?<=[A-Za-z)\]}])(\d+)", lambda m: "_{%s}" % m.group(1), s)
+    # 还原寄存的上标
+    s = re.sub("\x02(\\d+)\x03", lambda m: "^{%s}" % sup[int(m.group(1))], s)
+    return re.sub(r"[ \t]{2,}", " ", s).strip()
 
 
 def ce_to_latex(text: str) -> str:
@@ -931,9 +947,14 @@ def ce_to_latex(text: str) -> str:
     i, n = 0, len(text)
     while i < n:
         j = text.find("\\ce", i)
-        if j < 0 or j + 3 >= n or text[j + 3] not in "{[":
+        if j < 0:
             out.append(text[i:])
             break
+        if j + 3 >= n or text[j + 3] not in "{[":
+            # 不是 \ce{...}（可能是别的前缀）：放过这段，继续找后面的
+            out.append(text[i:j + 3])
+            i = j + 3
+            continue
         out.append(text[i:j])
         open_ch = text[j + 3]
         close_ch = "}" if open_ch == "{" else "]"
@@ -1126,11 +1147,10 @@ def repair_math_text(text: str) -> str:
     """
     if not isinstance(text, str) or not text:
         return text
-    text = normalize_math_syntax(text)
-    if not needs_math_repair(text):
-        return text
     if _looks_like_json_blob(text):
         return text
+    # 注意：不再用 needs_math_repair 提前返回 —— 语法归一（\SI/\pu/aligned
+    # 等）本身也可能命中"没有任何控制字符"的文本，跳过就漏修了。
     out: list[str] = []
     pos = 0
     for m in _FENCE_RE.finditer(text):       # 围栏代码块整段保护
