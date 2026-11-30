@@ -1,16 +1,16 @@
-/** 互动课堂 · OpenMAIC 云引擎（教师端分区；插件默认关闭，未启用时引导管理员配置） */
+/** 互动课堂 · OpenMAIC 云引擎（教师端分区）。
+ *  引擎启用与参数设置归管理员，统一在「系统配置 → AI → 外部引擎」；访问码走系统环境变量。
+ *  本页只做：状态展示（只读）+ 生成向导 + 任务/产物管理。 */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  Alert, Button, Card, Collapse, Drawer, Empty, Input, InputNumber, Modal, Progress,
-  Space, Switch, Tag, Tooltip, Typography,
+  Alert, Button, Card, Drawer, Empty, Input, Progress, Space, Tag, Tooltip, Typography,
 } from 'antd'
 import { message, modalApi } from '../utils/feedback'
 import {
   CopyOutlined, DeleteOutlined, ExportOutlined, ReloadOutlined, RobotOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons'
-import apiClient from '../api/client'
 import { openmaicApi } from '../api/openmaic'
 import type { OpenmaicClassroom, OpenmaicStatus } from '../api/openmaic'
 
@@ -44,13 +44,6 @@ export default function OpenMaicPage() {
   const [submitting, setSubmitting] = useState(false)
   const [archiveOpen, setArchiveOpen] = useState<OpenmaicClassroom | null>(null)
   const [archiveJson, setArchiveJson] = useState('')
-  // 管理员配置态
-  const [enabled, setEnabled] = useState(false)
-  const [apiKey, setApiKey] = useState('')
-  const [baseUrl, setBaseUrl] = useState('')
-  const [dailyLimit, setDailyLimit] = useState(10)
-  const [testing, setTesting] = useState(false)
-  const [testTag, setTestTag] = useState<{ ok: boolean; msg: string } | null>(null)
   const subsRef = useRef<Record<string, () => void>>({})
 
   const refresh = useCallback(async () => {
@@ -58,21 +51,11 @@ export default function OpenMaicPage() {
       const [st, list] = await Promise.all([openmaicApi.getStatus(), openmaicApi.list()])
       setStatus(st)
       setRows(list.classrooms)
-      if (amAdmin) {
-        // 表单仅在未编辑时同步（掩码回显不覆盖正在输入的新码）
-        try {
-          const cfg = (await apiClient.get('/api/config')).data?.config || {}
-          setEnabled(!!cfg.OPENMAIC_ENABLED)
-          setBaseUrl(cfg.OPENMAIC_BASE_URL || 'https://open.maic.chat')
-          setDailyLimit(Number(cfg.OPENMAIC_DAILY_LIMIT ?? 10))
-          setApiKey(prev => prev || cfg.OPENMAIC_API_KEY || '')
-        } catch { /* 配置读取失败不阻塞列表 */ }
-      }
     } catch (e: any) {
       const detail = e?.response?.data?.detail
       if (detail && String(detail).includes('权限')) message.warning(String(detail))
     }
-  }, [amAdmin])
+  }, [])
 
   useEffect(() => { refresh(); const tm = setInterval(refresh, 8000); return () => clearInterval(tm) }, [refresh])
 
@@ -91,7 +74,6 @@ export default function OpenMaicPage() {
         })
       }
     })
-    return () => { subsRef.current = {}; Object.values(subsRef.current).forEach(f => f()) }
   }, [rows.map(r => r.id + r.status).join('|')])
 
   const submit = async () => {
@@ -108,38 +90,17 @@ export default function OpenMaicPage() {
     } finally { setSubmitting(false) }
   }
 
-  const saveConfig = async (patch: Record<string, unknown>) => {
-    try {
-      await apiClient.put('/api/config', { config: patch })
-      message.success(t('saved', '已保存'))
-      refresh()
-    } catch (e: any) {
-      message.error(e?.response?.data?.detail || t('saveFail', '保存失败'))
-    }
-  }
-
-  const testConn = async () => {
-    setTesting(true); setTestTag(null)
-    try {
-      const r = await openmaicApi.testConnection(apiKey.startsWith('****') ? '' : apiKey)
-      setTestTag({ ok: r.ok, msg: r.message + (r.trimmed_hint ? `（${r.trimmed_hint}）` : '') })
-    } catch (e: any) {
-      setTestTag({ ok: false, msg: e?.response?.data?.detail || t('testFail', '测试失败') })
-    } finally { setTesting(false) }
-  }
-
   const showArchive = async (row: OpenmaicClassroom) => {
     setArchiveOpen(row); setArchiveJson(t('loading', '加载中…'))
     try {
-      const a = await openmaicApi.archive(row.id)
-      setArchiveJson(JSON.stringify(a, null, 1))
-    } catch (e: any) {
-      // 未归档 → 直接触发一次回收再读
+      setArchiveJson(JSON.stringify(await openmaicApi.archive(row.id), null, 1))
+    } catch {
+      // 未归档 → 触发一次回收再读
       try {
         await openmaicApi.runArchive(row.id)
         setArchiveJson(JSON.stringify(await openmaicApi.archive(row.id), null, 1))
       } catch (e2: any) {
-        setArchiveJson(String(e2?.response?.data?.detail || e?.message || e2?.message))
+        setArchiveJson(String(e2?.response?.data?.detail || e2?.message))
       }
     }
   }
@@ -147,7 +108,7 @@ export default function OpenMaicPage() {
   const statusPill = () => {
     if (!status) return <Tag>{t('loading', '加载中…')}</Tag>
     if (!status.enabled) return <Tag color="default">{t('off', '未启用')}</Tag>
-    if (!status.configured) return <Tag color="orange">{t('noKey', '未填访问码')}</Tag>
+    if (!status.configured) return <Tag color="orange">{t('noKey', '未检测到访问码环境变量')}</Tag>
     if (status.reachable === false) return <Tag color="red">{status.probe_error?.message || t('unreachable', '云端不可达')}</Tag>
     return <Tag color="green">{t('ready', '就绪')}</Tag>
   }
@@ -156,7 +117,7 @@ export default function OpenMaicPage() {
 
   return (
     <div style={{ padding: 16 }}>
-      <Space align="center" style={{ marginBottom: 12 }}>
+      <Space align="center" style={{ marginBottom: 12 }} wrap>
         <RobotOutlined style={{ fontSize: 20, color: '#1677ff' }} />
         <Text strong style={{ fontSize: 18 }}>{t('title', '互动课堂')}</Text>
         {statusPill()}
@@ -170,14 +131,14 @@ export default function OpenMaicPage() {
 
       {!status?.enabled && (
         <Alert type="info" showIcon style={{ marginBottom: 12 }}
-          message={amAdmin ? t('offAdmin', '互动课堂由 OpenMAIC 云提供（默认关闭）。填写访问码并开启后即可生成多智能体互动课。')
-                           : t('offTeacher', '互动课堂未启用，请联系管理员在系统内开启。')} />
+          message={amAdmin
+            ? t('offAdmin', '互动课堂由 OpenMAIC 云提供（默认关闭）。请到「系统配置 → AI → 外部引擎 · OpenMAIC」开启；访问码设置为系统环境变量 OPENMAIC_API_KEY。')
+            : t('offTeacher', '互动课堂未启用，请联系管理员在系统配置中开启。')} />
       )}
 
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-        {/* 左：新建 + 管理员设置 */}
         <div style={{ flex: '1 1 340px', minWidth: 320, maxWidth: 520 }}>
-          <Card size="small" title={t('newTask', '新建互动课堂')} style={{ marginBottom: 12 }}>
+          <Card size="small" title={t('newTask', '新建互动课堂')}>
             <Space direction="vertical" style={{ width: '100%' }}>
               <Space wrap size={4}>
                 {TEMPLATES.map(tp => (
@@ -197,44 +158,8 @@ export default function OpenMaicPage() {
               </Button>
             </Space>
           </Card>
-
-          {amAdmin && (
-            <Card size="small" title={t('engineCfg', '引擎设置（管理员）')}>
-              <Collapse ghost items={[{
-                key: 'cfg',
-                label: t('cfgShort', '访问码 / 开关 / 额度'),
-                children: (
-                  <Space direction="vertical" style={{ width: '100%' }}>
-                    <Space>
-                      <Text>{t('enable', '启用互动课堂')}</Text>
-                      <Switch checked={enabled} onChange={v => { setEnabled(v); saveConfig({ OPENMAIC_ENABLED: v }) }} />
-                    </Space>
-                    <Input.Password placeholder={t('keyPh', 'sk- 开头的访问码（open.maic.chat → 访问码设置）')}
-                      value={apiKey} onChange={e => { setApiKey(e.target.value); setTestTag(null) }} />
-                    <Space>
-                      <Button loading={testing} onClick={testConn}>{t('testBtn', '测试连接')}</Button>
-                      {testTag && <Tag color={testTag.ok ? 'green' : 'red'}>{testTag.msg}</Tag>}
-                    </Space>
-                    <Text type="secondary">{t('baseUrl', '服务地址（自托管时改）')}</Text>
-                    <Input value={baseUrl} onChange={e => setBaseUrl(e.target.value)}
-                      onBlur={() => saveConfig({ OPENMAIC_BASE_URL: baseUrl })} />
-                    <Space>
-                      <Text>{t('limit', '每日上限')}</Text>
-                      <InputNumber min={0} max={10} value={dailyLimit} onChange={v => setDailyLimit(Number(v))} />
-                      <Button size="small" onClick={() => saveConfig({ OPENMAIC_DAILY_LIMIT: dailyLimit, OPENMAIC_API_KEY: apiKey.startsWith('****') ? apiKey : apiKey })}>
-                        {t('save', '保存')}
-                      </Button>
-                    </Space>
-                    <Alert type="info" showIcon
-                      message={t('keyStoreNote', '访问码仅存服务器本地配置文件（脱敏显示）；云端产物归属该访问码所在的 open.maic.chat 账号。')} />
-                  </Space>
-                ),
-              }]} />
-            </Card>
-          )}
         </div>
 
-        {/* 右：任务列表 */}
         <div style={{ flex: '2 1 460px', minWidth: 340 }}>
           {rows.length === 0 && <Card size="small"><Empty description={t('empty', '还没有课堂任务')} /></Card>}
           <Space direction="vertical" style={{ width: '100%' }}>
@@ -260,8 +185,7 @@ export default function OpenMaicPage() {
                       <Text type="secondary" style={{ fontSize: 12 }}>
                         {STEP_KEYS[r.step || ''] ? t(STEP_KEYS[r.step || '']) : (r.step || '')}
                         {r.scenes_total ? ` · ${r.scenes_done}/${r.scenes_total} ${t('scenes', '场景')}` : ''}
-                        {r.status === 'queued' && r.queue_position ? ` · ${t('pos', '第 {{n}} 位')
-                          .replace('{{n}}', String(r.queue_position))}` : ''}
+                        {r.status === 'queued' && r.queue_position ? ` · ${t('pos', '第 {{n}} 位').replace('{{n}}', String(r.queue_position))}` : ''}
                       </Text>
                       {r.last_error && <div><Text type="warning" style={{ fontSize: 12 }}>{r.last_error}</Text></div>}
                     </>

@@ -50,7 +50,7 @@ def _backup_file() -> Path:
     return CONFIG_FILE.with_name(CONFIG_FILE.name + ".bak")
 
 
-_SECRET_KEYS = ("dashscope_api_key", "OPENMAIC_API_KEY")  # C3: 不回显明文                          # C3: 不回显明文
+_SECRET_KEYS = ("dashscope_api_key",)  # C3: 不回显明文                          # C3: 不回显明文
 _MASK_PREFIX = "****"
 
 # ── 默认配置（与 config.py 保持一致） ──
@@ -65,7 +65,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # ── 外部教学引擎插件 · OpenMAIC 云（互动课堂；默认关闭=未安装）──
     # 访问码在 open.maic.chat「访问码设置」生成（sk- 开头）；填码+开启才产生出网请求。
     "OPENMAIC_ENABLED": False,
-    "OPENMAIC_API_KEY": "",
+    # 访问码不落配置文件：唯一来源为系统环境变量 OPENMAIC_API_KEY（进程/Machine/User 级）
     "OPENMAIC_BASE_URL": "https://open.maic.chat",
     "OPENMAIC_DAILY_LIMIT": 10,
     "OPENMAIC_MAX_CONCURRENT": 2,
@@ -849,7 +849,7 @@ _BOOL_KEYS = {
     "USER_IMPORT_PWD_DEDUP",
 }
 _STR_LIMITS: dict[str, int] = {
-    "OPENMAIC_API_KEY": 200, "OPENMAIC_BASE_URL": 300,
+    "OPENMAIC_BASE_URL": 300,
     "EXPLORE_ASR_MODEL": 60,
     "AGENT_EDITION": 64, "ORG_NAME": 100, "QWEN_OPENAI_API_BASE": 300,
     "MODEL_LONG_NAME": 80, "MODEL_VL_NAME": 80, "MODEL_NAME": 80,
@@ -1717,13 +1717,9 @@ async def update_config(req: ConfigUpdate, request: Request):
             known.pop(k)
     # C2: 类型/范围校验, 不合法整批拒绝(不做部分写入)
     known = _validate_config_updates(known)
-    # OpenMAIC 访问码：保存前清洗（PoC 实测两类翻车：界面掩码尾巴、粘贴混入非 ASCII）
-    if isinstance(known.get("OPENMAIC_API_KEY"), str) and known["OPENMAIC_API_KEY"]:
-        try:
-            from backend.plugins.openmaic.config import sanitize_key
-            known["OPENMAIC_API_KEY"], _ = sanitize_key(known["OPENMAIC_API_KEY"])
-        except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e))
+    # OpenMAIC 访问码已改环境变量唯一来源：配置文件拒写（防明文落盘/进备份）
+    if "OPENMAIC_API_KEY" in req.config:
+        raise HTTPException(status_code=400, detail="OpenMAIC 访问码不再存入配置文件：请设置系统环境变量 OPENMAIC_API_KEY（设置后重启后端生效）")
     if not known:
         # 没有实际变更(例如只提交了掩码密钥)时不写盘, 避免无意义的文件重写
         return {"status": "ok", "config": _mask_config(current), "updated": []}

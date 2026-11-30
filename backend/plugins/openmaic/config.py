@@ -12,7 +12,7 @@ from typing import Any
 
 DEFAULTS: dict[str, Any] = {
     "OPENMAIC_ENABLED": False,
-    "OPENMAIC_API_KEY": "",
+    # 注意：访问码不走配置文件存储，唯一来源是系统环境变量 OPENMAIC_API_KEY
     "OPENMAIC_BASE_URL": "https://open.maic.chat",
     "OPENMAIC_DAILY_LIMIT": 10,          # 上游政策上限，可下调不可上浮
     "OPENMAIC_MAX_CONCURRENT": 2,        # 对齐 ACTIVE_RUN_LIMIT
@@ -32,12 +32,52 @@ def enabled() -> bool:
     return bool(_cfg("OPENMAIC_ENABLED", DEFAULTS["OPENMAIC_ENABLED"]))
 
 
+import sys as _sys
+import time as _time
+
+_REG_CACHE: dict = {"ts": 0.0, "val": "", "src": ""}
+
+
+def _registry_key() -> tuple[str, str]:
+    """Windows 下热读 Machine/User 级环境变量（后台服务早于 setx 启动也能感知）。"""
+    now = _time.time()
+    if now - _REG_CACHE["ts"] < 60:
+        return _REG_CACHE["val"], _REG_CACHE["src"]
+    val, src = "", "none"
+    if _sys.platform == "win32":
+        try:
+            import winreg
+            for hive, sub, tag in (
+                (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment", "machine"),
+                (winreg.HKEY_CURRENT_USER, "Environment", "user"),
+            ):
+                try:
+                    with winreg.OpenKey(hive, sub) as h:
+                        v, _ = winreg.QueryValueEx(h, "OPENMAIC_API_KEY")
+                    if isinstance(v, str) and v.strip():
+                        val, src = v.strip(), tag
+                        break
+                except OSError:
+                    continue
+        except Exception:
+            pass
+    _REG_CACHE.update(ts=now, val=val, src=src)
+    return val, src
+
+
 def api_key() -> str:
-    raw = str(_cfg("OPENMAIC_API_KEY", "") or "").strip()
-    if not raw:
-        # 仅开发机便利：系统配置留空时允许用环境变量注入
-        raw = os.environ.get("OPENMAIC_API_KEY", "").strip()
-    return raw
+    """密钥唯一来源：环境变量 OPENMAIC_API_KEY（不落配置文件，不进备份/升级包）。"""
+    v = os.environ.get("OPENMAIC_API_KEY", "").strip()
+    if v:
+        return v
+    return _registry_key()[0]
+
+
+def key_source() -> str:
+    """'process' | 'machine' | 'user' | 'none'（status 端点展示用）"""
+    if os.environ.get("OPENMAIC_API_KEY", "").strip():
+        return "process"
+    return _registry_key()[1] or "none"
 
 
 def base_url() -> str:
