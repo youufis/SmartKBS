@@ -2081,7 +2081,7 @@
   "group_openmaic": "External Engine · OpenMAIC (AI Classroom)",
   "field_OPENMAIC_ENABLED": "Enable AI Classroom plugin",
   "field_OPENMAIC_ENABLED_desc": "Shows the AI Classroom section for teachers; zero footprint when off (no external requests)",
-  "field_OPENMAIC_ENABLED_tip": "The access code is NOT stored here: set system environment variable OPENMAIC_API_KEY (generate at open.maic.chat → account → Access Code, starts with sk-), then restart the backend. Cloud limits: 10 generations/day and 2 concurrent per code; requirement text is sent to open.maic.chat for generation. Lesson content is auto-archived locally.",
+  "field_OPENMAIC_ENABLED_tip": "Shows the AI Classroom section for teachers; zero footprint when off (no external requests). Access code dual channel: this page wins; empty falls back to env var OPENMAIC_API_KEY. Requirement text is sent to open.maic.chat; lesson content is auto-archived locally.",
   "field_OPENMAIC_AUTO_ARCHIVE": "Auto-archive lesson content",
   "field_OPENMAIC_AUTO_ARCHIVE_desc": "After success, save the outline and scene JSON locally for records and future offline rendering",
   "field_OPENMAIC_DAILY_LIMIT": "Daily generation limit",
@@ -2091,5 +2091,9 @@
   "field_OPENMAIC_POLL_SECONDS": "Progress poll interval (seconds)",
   "field_OPENMAIC_POLL_SECONDS_desc": "Cadence for checking cloud job status (15-300, default 45; sparse polling recommended upstream)",
   "field_OPENMAIC_BASE_URL": "Base URL",
-  "field_OPENMAIC_BASE_URL_desc": "Official cloud https://open.maic.chat by default; point to your self-hosted OpenMAIC instance if needed"
+  "field_OPENMAIC_BASE_URL_desc": "Official cloud https://open.maic.chat by default; point to your self-hosted OpenMAIC instance if needed",
+  "field_OPENMAIC_API_KEY": "Access code",
+  "field_OPENMAIC_API_KEY_desc": "Optional: value here takes priority (effective on save); leave empty to fall back to system env var OPENMAIC_API_KEY",
+  "field_OPENMAIC_API_KEY_tip": "Generate at open.maic.chat → account → Access Code settings (starts with sk-). Stored masked (****last4). Env var is used only when this field is empty. Cloud limits: 10/day, 2 concurrent per code.",
+  "ph_OPENMAIC_API_KEY": "starts with sk-; empty = use env var"
 }

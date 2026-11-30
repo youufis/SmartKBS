@@ -71,9 +71,12 @@
   "srcUser": "user env",
   "srcNone": "not set",
   "keyReady": "Key ready",
-  "keyMissing": "Env variable not found",
-  "keySrcTip": "Access code comes from system env var OPENMAIC_API_KEY (never stored in config files); restart the backend after changing it",
+  "keyMissing": "Access code not set",
+  "keySrcTip": "Access code: value on this page wins; when empty, system env var OPENMAIC_API_KEY is used (restart backend after changing it)",
   "reachable": "Cloud reachable",
   "cloudLib": "{{n}} lessons in cloud",
-  "probing": "Status not probed"
+  "probing": "Status not probed",
+  "srcConfig": "config file",
+  "engineStatusTitle": "Engine status",
+  "recheck": "Refresh"
 }

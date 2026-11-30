@@ -12,7 +12,8 @@ from typing import Any
 
 DEFAULTS: dict[str, Any] = {
     "OPENMAIC_ENABLED": False,
-    # 注意：访问码不走配置文件存储，唯一来源是系统环境变量 OPENMAIC_API_KEY
+    # 访问码双通道：DEFAULT_CONFIG 里登记（页面可填，脱敏回显）；留空回落环境变量
+    "OPENMAIC_API_KEY": "",
     "OPENMAIC_BASE_URL": "https://open.maic.chat",
     "OPENMAIC_DAILY_LIMIT": 10,          # 上游政策上限，可下调不可上浮
     "OPENMAIC_MAX_CONCURRENT": 2,        # 对齐 ACTIVE_RUN_LIMIT
@@ -66,7 +67,10 @@ def _registry_key() -> tuple[str, str]:
 
 
 def api_key() -> str:
-    """密钥唯一来源：环境变量 OPENMAIC_API_KEY（不落配置文件，不进备份/升级包）。"""
+    """双通道：系统配置填写优先；留空回落环境变量（进程 → Machine/User 注册表）。"""
+    v = str(_cfg("OPENMAIC_API_KEY", "") or "").strip()
+    if v:
+        return v
     v = os.environ.get("OPENMAIC_API_KEY", "").strip()
     if v:
         return v
@@ -74,7 +78,9 @@ def api_key() -> str:
 
 
 def key_source() -> str:
-    """'process' | 'machine' | 'user' | 'none'（status 端点展示用）"""
+    """'config' | 'process' | 'machine' | 'user' | 'none'（status 端点展示用）"""
+    if str(_cfg("OPENMAIC_API_KEY", "") or "").strip():
+        return "config"
     if os.environ.get("OPENMAIC_API_KEY", "").strip():
         return "process"
     return _registry_key()[1] or "none"
