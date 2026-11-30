@@ -2080,7 +2080,7 @@
   "zone_plugins_desc": "外部教学引擎插件的启用与参数（默认全部关闭；密钥类只走环境变量，不落配置文件）",
   "group_openmaic": "外部引擎 · OpenMAIC（互动课堂）",
   "field_OPENMAIC_ENABLED": "启用互动课堂插件",
-  "field_OPENMAIC_ENABLED_desc": "开启后教师端出现「互动课堂」分区；关闭时零足迹（不发起任何外部请求）",
+  "field_OPENMAIC_ENABLED_desc": "开启后教师端出现「互动课堂」分区，教师发布的课堂学生可见；关闭时零足迹（不发起任何外部请求，分区导航隐藏）",
   "field_OPENMAIC_ENABLED_tip": "开启后教师端出现「互动课堂」分区，关闭时零足迹（不发起任何外部请求）。访问码双通道：本页「访问码」填写优先，留空读系统环境变量 OPENMAIC_API_KEY。提交后需求描述将发送至 open.maic.chat 生成；产物正文自动回收本地。",
   "field_OPENMAIC_AUTO_ARCHIVE": "自动回收课堂正文",
   "field_OPENMAIC_AUTO_ARCHIVE_desc": "生成成功后自动把课堂大纲与场景内容（JSON）存到本地，供留档与后续离线渲染",

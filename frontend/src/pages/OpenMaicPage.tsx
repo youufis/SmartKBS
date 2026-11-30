@@ -173,7 +173,7 @@ export default function OpenMaicPage() {
   const statusPill = () => {
     if (!status) return <Tag>{t('loading', '加载中…')}</Tag>
     if (!status.enabled) return <Tag color="default">{t('off', '未启用')}</Tag>
-    if (!status.configured) return <Tag color="orange">{t('noKey', '未检测到访问码环境变量')}</Tag>
+    if (!status.configured) return <Tag color="orange">{t('noKey', '未配置访问码')}</Tag>
     if (status.reachable === false) return <Tag color="red">{status.probe_error?.message || t('unreachable', '云端不可达')}</Tag>
     return <Tag color="green">{t('ready', '就绪')}</Tag>
   }
@@ -192,8 +192,8 @@ export default function OpenMaicPage() {
           </Tooltip>
         )}
         <Button size="small" icon={<ReloadOutlined />} onClick={refresh}>{t('refresh', '刷新')}</Button>
-        <Tooltip title={t('syncViewsTip', '从云端拉取每节课的累计访问次数（生成后每 15 分钟也会自动对账）')}>
-          <Button size="small" icon={<EyeOutlined />} loading={syncing} onClick={doSync}>{t('syncViews', '同步访问数据')}</Button>
+        <Tooltip title={t('syncViewsTip', '汇总学生访问次数（本地入口日志为主，云端参考值一并更新）')}>
+          <Button size="small" icon={<EyeOutlined />} loading={syncing} onClick={doSync}>{t('syncViews', '刷新访问统计')}</Button>
         </Tooltip>
       </Space>
 
@@ -219,7 +219,7 @@ export default function OpenMaicPage() {
               <Input.TextArea rows={6} value={req} maxLength={2000} showCount
                 onChange={e => setReq(e.target.value)}
                 placeholder={t('reqPh', '例：为高一学生制作一节《牛顿运动定律》单元导学互动课，3~5 个场景，含随堂小测与一个生活情境仿真')} />
-              <Alert type="warning" showIcon message={t('egressNote', '提交后，需求描述将发送至 open.maic.chat 云端生成（每节课约 5~15 分钟）')} />
+              <Alert type="warning" showIcon message={t('egressNote', '提交后，需求描述将发送至 open.maic.chat 云端生成（通常 2~15 分钟，场景越多越久）')} />
               <Button type="primary" icon={<ThunderboltOutlined />} loading={submitting}
                 disabled={!status?.enabled || !status?.configured} onClick={submit} block>
                 {t('submitBtn', '生成互动课堂')}
@@ -260,8 +260,7 @@ export default function OpenMaicPage() {
                   extra={
                     <Space size={8}>
                       {(r.view_count ?? 0) > 0 && (
-                        <Tooltip title={t('viewsTip2', '学生打开入口页的访问统计（{{n}} 次 / {{u}} 人；云端 viewCount {{c}}）',
-                          { n: r.view_count, u: r.viewer_count ?? 0, c: r.cloud_view_count ?? 0 })}>
+                        <Tooltip title={t('viewsTip2', '学生访问统计（{{n}} 次/{{u}} 人，15 分钟自动对账）', { n: r.view_count, u: r.viewer_count ?? 0 })}>
                           <Text type="secondary" style={{ fontSize: 12 }}><EyeOutlined /> {r.view_count} 次 · {r.viewer_count ?? 0} 人</Text>
                         </Tooltip>
                       )}
@@ -301,10 +300,10 @@ export default function OpenMaicPage() {
                         {r.published ? (
                           <Button size="small" onClick={() => doUnpublish(r)}>{t('unpubBtn', '取消发布')}</Button>
                         ) : (
-                          <Button size="small" type="primary" ghost onClick={() => openPublish(r)}>{t('publishBtn', '发布到班级')}</Button>
+                          <Button size="small" type="primary" ghost onClick={() => openPublish(r)}>{t('publishBtn', '发布给学生')}</Button>
                         )}
                         <Button size="small" onClick={() => showArchive(r)}>
-                          {r.archive_state === 'doc_archived' ? t('viewArchive', '查看归档正文') : t('fetchArchive', '回收正文')}
+                          {r.archive_state === 'doc_archived' ? t('viewArchive', '查看内容存档') : t('fetchArchive', '存档课堂内容')}
                         </Button>
                         <Button size="small" danger icon={<DeleteOutlined />} onClick={() =>
                           modalApi.confirm({
@@ -355,9 +354,9 @@ export default function OpenMaicPage() {
         <ActivityScopeSelector value={scopeVal} onChange={setScopeVal} showAllOption={amAdmin} />
       </Modal>
 
-      <Drawer title={t('archiveTitle', '课堂正文归档')} width={720} open={!!archiveOpen}
+      <Drawer title={t('archiveTitle', '课堂内容存档')} width={720} open={!!archiveOpen}
         onClose={() => setArchiveOpen(null)}>
-        <Paragraph type="secondary" style={{ fontSize: 12 }}>{t('archiveNote', 'OpenMAIC 课堂正文（场景 DSL JSON），SmartKBS 侧留档，可用于离线迁移与后续渲染。')}</Paragraph>
+        <Paragraph type="secondary" style={{ fontSize: 12 }}>{t('archiveNote', '课堂大纲与场景内容存档，可用于备份与离线迁移。')}</Paragraph>
         <pre style={{ maxHeight: '70vh', overflow: 'auto', background: 'rgba(0,0,0,.04)', padding: 12, borderRadius: 8 }}>{archiveJson}</pre>
       </Drawer>
     </div>
