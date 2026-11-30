@@ -77,7 +77,7 @@ export default function OpenMaicPage() {
       const detail = e?.response?.data?.detail
       if (detail && String(detail).includes('权限')) message.warning(String(detail))
     }
-  }, [])
+  }, [listPage, listStatus])
 
   useEffect(() => {
     refresh()
