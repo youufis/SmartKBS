@@ -78,8 +78,10 @@ def _share_state(row: dict) -> dict:
             return {"share_state": "registered", "share_desc": ""}
         if scope == "teacher":
             return {"share_state": "shared", "share_desc": f"指定用户 {len(others)} 人"}
+        if scope == "staff":
+            return {"share_state": "shared", "share_desc": "仅教员"}
         from backend.plugins._scope import describe
-        mapped = {"all": "all", "staff": "all", "class": "class", "grade": "grade"}.get(scope, "class")
+        mapped = {"all": "all", "class": "class", "grade": "grade"}.get(scope, "class")
         return {"share_state": "shared", "share_desc": describe(mapped, grades, classes, users)}
     except Exception:
         return {"share_state": "registered", "share_desc": ""}
