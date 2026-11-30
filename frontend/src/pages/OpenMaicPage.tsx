@@ -174,14 +174,17 @@ export default function OpenMaicPage() {
 
   const doUnpublish = async (row: OpenmaicClassroom) => {
     modalApi.confirm({
-      title: t('unpubTitle', '取消发布？'),
-      content: t('unpubBody', '学生端资源中心将立即不可见；云端课程库保留，可随时重新发布。'),
-      okText: t('unpubOk', '取消发布'), okButtonProps: { danger: true },
+      title: t('unpubTitle', '移除登记？'),
+      content: t('unpubBody', '将从资源中心移除该课程入口；云端课程库保留，可随时重新登记。'),
+      okText: t('unpubOk', '移除'), okButtonProps: { danger: true },
       onOk: async () => {
         try {
-          await openmaicApi.unpublish(row.id)
-          setRows(prev => prev.map(x => (x.id === row.id ? { ...x, published: 0, share_desc: '' } : x)))
-          message.success(t('unpubDone', '已取消发布'))
+          const r = await openmaicApi.unpublish(row.id)
+          setRows(prev => prev.map(x => (x.id === row.id
+            ? { ...x, ...(r.classroom || {}), published: 0, share_desc: '', share_state: 'none' }
+            : x)))
+          message.success(t('unpubDone', '已移除登记'))
+          refresh()
         } catch (e: any) { message.error(e?.response?.data?.detail || t('opFail', '操作失败')) }
       },
     })
@@ -401,10 +404,11 @@ export default function OpenMaicPage() {
               )
             })}
           </Space>
-          {total > 10 && (
+          {total > 0 && (
             <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 10 }}>
               <Pagination size="small" current={listPage} pageSize={10} total={total}
-                showSizeChanger={false}
+                showSizeChanger={false} hideOnSinglePage={false}
+                showTotal={(n) => t('totalN', '共 {{n}} 条', { n })}
                 onChange={p => setListPage(p)} />
             </div>
           )}

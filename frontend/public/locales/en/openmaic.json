@@ -130,5 +130,6 @@
   "sharedTag": "Shared",
   "sharedTip": "Students can access via Resource Center / course binding",
   "goShare": "Share / bind",
-  "flowHint": "Flow: describe → generate → save to My Resources → share to students or bind to a knowledge point"
+  "flowHint": "Flow: describe → generate → save to My Resources → share to students or bind to a knowledge point",
+  "totalN": "{{n}} items"
 }
