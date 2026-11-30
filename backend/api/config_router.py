@@ -50,7 +50,7 @@ def _backup_file() -> Path:
     return CONFIG_FILE.with_name(CONFIG_FILE.name + ".bak")
 
 
-_SECRET_KEYS = ("dashscope_api_key",)                          # C3: 不回显明文
+_SECRET_KEYS = ("dashscope_api_key", "OPENMAIC_API_KEY")  # C3: 不回显明文                          # C3: 不回显明文
 _MASK_PREFIX = "****"
 
 # ── 默认配置（与 config.py 保持一致） ──
@@ -62,6 +62,16 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "ORG_NAME": "",
     # API 密钥（全局兜底）
     "dashscope_api_key": "",
+    # ── 外部教学引擎插件 · OpenMAIC 云（互动课堂；默认关闭=未安装）──
+    # 访问码在 open.maic.chat「访问码设置」生成（sk- 开头）；填码+开启才产生出网请求。
+    "OPENMAIC_ENABLED": False,
+    # 访问码双通道：本页填写优先；留空回落系统环境变量 OPENMAIC_API_KEY（进程/Machine/User 级）
+    "OPENMAIC_API_KEY": "",
+    "OPENMAIC_BASE_URL": "https://open.maic.chat",
+    "OPENMAIC_DAILY_LIMIT": 10,
+    "OPENMAIC_MAX_CONCURRENT": 2,
+    "OPENMAIC_AUTO_ARCHIVE": True,
+    "OPENMAIC_POLL_SECONDS": 45,
     # 模型与应用配置
     "QWEN_OPENAI_API_BASE": "https://dashscope.aliyuncs.com/compatible-mode/v1",
     # ── 本地引擎（Ollama，OpenAI 兼容端点）──
@@ -691,6 +701,10 @@ def _mask_config(config: dict[str, Any]) -> dict[str, Any]:
 # ── C2/C5: 配置写入校验 ──
 
 _NUM_RANGES: dict[str, tuple[float, float]] = {
+    # 外部引擎插件 · OpenMAIC（额度对齐上游：10/天、并发 2）
+    "OPENMAIC_DAILY_LIMIT": (0, 10),
+    "OPENMAIC_MAX_CONCURRENT": (1, 2),
+    "OPENMAIC_POLL_SECONDS": (15, 300),
     # 探索画布（配额与素材清理，见 personal_canvas_router / explore_asset_sweeper）
     "EXPLORE_CHAT_QUOTA": (0, 999), "EXPLORE_IMAGE_QUOTA": (0, 999), "EXPLORE_TTS_QUOTA": (0, 999),
     "EXPLORE_CANVAS_MAX": (0, 500),
@@ -811,6 +825,7 @@ _FLOAT_RANGES: dict[str, tuple[float, float]] = {
     "TTS_SPEECH_RATE": (0.5, 2.00),
 }
 _BOOL_KEYS = {
+    "OPENMAIC_ENABLED", "OPENMAIC_AUTO_ARCHIVE",
     "EXPLORE_CANVAS_ENABLED", "EXPLORE_ASR_ENABLED", "EXPLORE_SWEEP_DRY",
     "EXPLORE_LOG_RAW_PROMPT",
     "ENABLE_REQUEST_LIMIT", "IMAGE_GEN_ENABLED",
@@ -835,6 +850,7 @@ _BOOL_KEYS = {
     "USER_IMPORT_PWD_DEDUP",
 }
 _STR_LIMITS: dict[str, int] = {
+    "OPENMAIC_API_KEY": 200, "OPENMAIC_BASE_URL": 300,
     "EXPLORE_ASR_MODEL": 60,
     "AGENT_EDITION": 64, "ORG_NAME": 100, "QWEN_OPENAI_API_BASE": 300,
     "MODEL_LONG_NAME": 80, "MODEL_VL_NAME": 80, "MODEL_NAME": 80,
@@ -1702,6 +1718,13 @@ async def update_config(req: ConfigUpdate, request: Request):
             known.pop(k)
     # C2: 类型/范围校验, 不合法整批拒绝(不做部分写入)
     known = _validate_config_updates(known)
+    # OpenMAIC 访问码：保存前清洗（掩码尾巴剔除/非 ASCII 拒绝）；留空=改用环境变量
+    if isinstance(known.get("OPENMAIC_API_KEY"), str) and known["OPENMAIC_API_KEY"]:
+        try:
+            from backend.plugins.openmaic.config import sanitize_key
+            known["OPENMAIC_API_KEY"], _ = sanitize_key(known["OPENMAIC_API_KEY"])
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
     if not known:
         # 没有实际变更(例如只提交了掩码密钥)时不写盘, 避免无意义的文件重写
         return {"status": "ok", "config": _mask_config(current), "updated": []}
@@ -1725,6 +1748,18 @@ async def update_config(req: ConfigUpdate, request: Request):
                     logger.info(f"[新闻] 主源清单已删除自动转正源，同步降级: {removed}")
         except Exception as e:
             logger.warning(f"[新闻] 转正源同步降级失败: {e}")
+
+    # OpenMAIC：相关键变更即作废探针缓存；开关+密钥就绪时热启动轮询（关闭态由循环自行退出）
+    if any(k.startswith("OPENMAIC_") for k in known):
+        try:
+            from backend.plugins.openmaic import router as _om_router
+            from backend.plugins.openmaic import service as _om_svc
+            from backend.plugins.openmaic.config import enabled as _om_enabled, configured as _om_configured
+            _om_router._probe_cache.update(ts=0.0, data=None, error=None)
+            if _om_enabled() and _om_configured():
+                _om_svc.ensure_poller()
+        except Exception as e:
+            logger.warning(f"[配置] OpenMAIC 插件热应用失败（不影响本次保存）: {e}")
 
     # 更新 API Key 后清除聊天模块的缓存，使新 key 即时生效
     if any(k in ('dashscope_api_key', 'deepseek_api_key') for k in req.config):
