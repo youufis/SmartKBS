@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  Alert, Button, Card, Drawer, Empty, Input, Modal, Progress, Radio, Select, Space, Tag, Tooltip, Typography,
+  Alert, Button, Card, Drawer, Empty, Input, Modal, Pagination, Progress, Radio, Segmented, Select, Space, Tag, Tooltip, Typography,
 } from 'antd'
 import { message, modalApi } from '../utils/feedback'
 import {
@@ -41,6 +41,11 @@ export default function StudyPartnerPage() {
   const [runs, setRuns] = useState<DtRun[]>([])
   const [assigns, setAssigns] = useState<DtAssignment[]>([])
   const [stuAssigns, setStuAssigns] = useState<DtAssignment[]>([])
+  const [runsTotal, setRunsTotal] = useState(0)
+  const [runsPage, setRunsPage] = useState(1)
+  const [runsStatus, setRunsStatus] = useState('')
+  const [assignTotal, setAssignTotal] = useState(0)
+  const [assignPage, setAssignPage] = useState(1)
   const [topic, setTopic] = useState('')
   const [depth, setDepth] = useState('standard')
   const [kind, setKind] = useState<'research' | 'visualize'>('research')
@@ -69,9 +74,12 @@ export default function StudyPartnerPage() {
         const r = await dtApi.studentAssignments()
         setStuAssigns(r.assignments || [])
       } else {
-        const [l, a] = await Promise.all([dtApi.listRuns(), dtApi.listAssignments()])
-        setRuns(l.runs || [])
-        setAssigns(a || [])
+        const [l, a] = await Promise.all([
+          dtApi.listRuns(runsPage, 10, runsStatus),
+          dtApi.listAssignments(assignPage, 10),
+        ])
+        setRuns(l.runs || []); setRunsTotal(l.total || 0)
+        setAssigns(a.assignments || []); setAssignTotal(a.total || 0)
       }
     } catch (e: any) {
       const d = e?.response?.data?.detail
@@ -85,7 +93,7 @@ export default function StudyPartnerPage() {
       || stuAssigns.some(a => a.my_run && (a.my_run.status === 'queued' || a.my_run.status === 'running'))
     const tm = setInterval(refresh, active ? 5000 : 15000)
     return () => clearInterval(tm)
-  }, [refresh, runs.length, stuAssigns.length])
+  }, [refresh, runsPage, runsStatus, assignPage, stuAssigns.length])
 
   const openPub = async () => {
     setPubOpen(true)
@@ -287,15 +295,35 @@ export default function StudyPartnerPage() {
                   </Card>
                 ))}
               </Space>
+              {assignTotal > 10 && (
+                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
+                  <Pagination size="small" current={assignPage} pageSize={10} total={assignTotal}
+                    showSizeChanger={false} onChange={setAssignPage} />
+                </div>
+              )}
             </Card>
           </div>
           <div style={{ flex: '2 1 420px', minWidth: 320 }}>
             <Text strong style={{ fontSize: 14 }}>{t('myRuns', '我的生成任务')}</Text>
             <div style={{ marginTop: 8 }}>
+              <Segmented style={{ marginBottom: 10 }} value={runsStatus}
+                onChange={v => { setRunsStatus(String(v)); setRunsPage(1) }}
+                options={[
+                  { value: '', label: t('fAll', '全部') },
+                  { value: 'active', label: t('fActive', '进行中') },
+                  { value: 'done', label: t('fDone', '已完成') },
+                  { value: 'failed', label: t('fFailed', '失败') },
+                ]} />
               {runs.length === 0 && <Card size="small"><Empty description={t('noRun', '还没有任务')} /></Card>}
               <Space direction="vertical" style={{ width: '100%' }}>
                 {runs.map(r => runCard(r, true))}
               </Space>
+              {runsTotal > 10 && (
+                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 10 }}>
+                  <Pagination size="small" current={runsPage} pageSize={10} total={runsTotal}
+                    showSizeChanger={false} onChange={setRunsPage} />
+                </div>
+              )}
             </div>
           </div>
         </div>

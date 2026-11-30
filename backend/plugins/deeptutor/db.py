@@ -93,19 +93,30 @@ def get_assignment(aid: str) -> dict | None:
         return dict(r) if r else None
 
 
-def list_assignments(owner_user: str | None = None, active_only: bool = True) -> list[dict]:
-    sql = "SELECT * FROM dt_assignments"
+def _assign_where(owner_user, active_only) -> tuple[str, list]:
     conds, args = [], []
     if owner_user is not None:
         conds.append("owner_user=?"); args.append(owner_user)
     if active_only:
         conds.append("status='active'")
-    if conds:
-        sql += " WHERE " + " AND ".join(conds)
-    sql += " ORDER BY created_at DESC LIMIT 200"
+    return (" WHERE " + " AND ".join(conds)) if conds else "", args
+
+
+def list_assignments(owner_user: str | None = None, active_only: bool = True,
+                     limit: int = 200, offset: int = 0) -> list[dict]:
+    w, args = _assign_where(owner_user, active_only)
     with get_connection() as conn:
         conn.row_factory = _rf
-        return [dict(r) for r in conn.execute(sql, args).fetchall()]
+        return [dict(r) for r in conn.execute(
+            "SELECT * FROM dt_assignments" + w + " ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            args + [limit, offset]).fetchall()]
+
+
+def count_assignments(owner_user: str | None = None, active_only: bool = True) -> int:
+    w, args = _assign_where(owner_user, active_only)
+    with get_connection() as conn:
+        r = conn.execute("SELECT COUNT(*) FROM dt_assignments" + w, args).fetchone()
+        return int(r[0]) if r else 0
 
 
 def delete_assignment(aid: str) -> None:
@@ -146,21 +157,35 @@ def get_run(rid: str) -> dict | None:
         return dict(r) if r else None
 
 
-def list_runs(owner_user: str | None = None, assignment_id: str | None = None,
-              limit: int = 200) -> list[dict]:
-    sql = "SELECT * FROM dt_runs"
+def _runs_where(owner_user, assignment_id, status) -> tuple[str, list]:
     conds, args = [], []
     if owner_user is not None:
         conds.append("owner_user=?"); args.append(owner_user)
     if assignment_id is not None:
         conds.append("assignment_id=?"); args.append(assignment_id)
-    if conds:
-        sql += " WHERE " + " AND ".join(conds)
-    sql += " ORDER BY created_at DESC LIMIT ?"
-    args.append(limit)
+    if status == "active":
+        conds.append("status IN ('queued','running')")
+    elif status in ("queued", "running", "done", "failed", "cancelled"):
+        conds.append("status=?"); args.append(status)
+    return (" WHERE " + " AND ".join(conds)) if conds else "", args
+
+
+def list_runs(owner_user: str | None = None, assignment_id: str | None = None,
+              limit: int = 200, offset: int = 0, status: str | None = None) -> list[dict]:
+    w, args = _runs_where(owner_user, assignment_id, status)
     with get_connection() as conn:
         conn.row_factory = _rf
-        return [dict(r) for r in conn.execute(sql, args).fetchall()]
+        return [dict(r) for r in conn.execute(
+            "SELECT * FROM dt_runs" + w + " ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            args + [limit, offset]).fetchall()]
+
+
+def count_runs(owner_user: str | None = None, assignment_id: str | None = None,
+               status: str | None = None) -> int:
+    w, args = _runs_where(owner_user, assignment_id, status)
+    with get_connection() as conn:
+        r = conn.execute("SELECT COUNT(*) FROM dt_runs" + w, args).fetchone()
+        return int(r[0]) if r else 0
 
 
 def fetch_status_in(statuses: tuple[str, ...]) -> list[dict]:
