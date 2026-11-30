@@ -1,0 +1,144 @@
+"""OpenMAIC 插件 · 数据层（表在 smartkb.db，插件自管建表，幂等）"""
+from __future__ import annotations
+
+import time
+import uuid
+from typing import Any
+
+from backend.database import get_connection
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS openmaic_classrooms (
+    id             TEXT PRIMARY KEY,
+    job_id         TEXT DEFAULT '',
+    run_id         TEXT DEFAULT '',
+    stage_id       TEXT DEFAULT '',
+    requirement    TEXT NOT NULL,
+    material_refs  TEXT DEFAULT '',
+    status         TEXT NOT NULL DEFAULT 'queued',  -- queued|running|succeeded|failed|deleted
+    step           TEXT DEFAULT '',
+    scenes_done    INTEGER DEFAULT 0,
+    scenes_total   INTEGER DEFAULT 0,
+    result_url     TEXT DEFAULT '',
+    warning        TEXT DEFAULT '',
+    error          TEXT DEFAULT '',
+    retryable      INTEGER DEFAULT 0,
+    archive_state  TEXT DEFAULT 'none',             -- none|doc_archived|failed
+    archive_path   TEXT DEFAULT '',
+    owner_user     TEXT DEFAULT '',
+    owner_name     TEXT DEFAULT '',
+    course_node_id INTEGER,
+    last_error     TEXT DEFAULT '',                 -- 排队期间最近一次提交失败原因
+    created_at     INTEGER,
+    updated_at     INTEGER,
+    finished_at    INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_openmaic_status  ON openmaic_classrooms(status);
+CREATE INDEX IF NOT EXISTS idx_openmaic_owner   ON openmaic_classrooms(owner_user);
+CREATE INDEX IF NOT EXISTS idx_openmaic_created ON openmaic_classrooms(created_at);
+CREATE TABLE IF NOT EXISTS openmaic_quota (
+    day  TEXT PRIMARY KEY,   -- YYYY-MM-DD（服务器本地日期）
+    used INTEGER DEFAULT 0
+);
+"""
+
+
+def ensure_tables() -> None:
+    with get_connection() as conn:
+        conn.executescript(_SCHEMA)
+
+
+def now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def new_id() -> str:
+    return "omc_" + uuid.uuid4().hex[:16]
+
+
+def insert_row(requirement: str, owner_user: str, owner_name: str,
+               course_node_id: int | None = None, material_refs: str = "") -> str:
+    rid = new_id()
+    ts = now_ms()
+    with get_connection() as conn:
+        conn.execute(
+            "INSERT INTO openmaic_classrooms (id, requirement, material_refs, owner_user,"
+            " owner_name, course_node_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+            (rid, requirement, material_refs, owner_user, owner_name, course_node_id, ts, ts),
+        )
+        conn.commit()
+    return rid
+
+
+_UPDATABLE = {"job_id", "run_id", "stage_id", "status", "step", "scenes_done", "scenes_total",
+              "result_url", "warning", "error", "retryable", "archive_state", "archive_path",
+              "last_error", "finished_at"}
+
+
+def update_row(rid: str, **fields: Any) -> None:
+    fields = {k: v for k, v in fields.items() if k in _UPDATABLE}
+    if not fields:
+        return
+    fields["updated_at"] = now_ms()
+    sets = ", ".join(f"{k}=?" for k in fields)
+    with get_connection() as conn:
+        conn.execute(f"UPDATE openmaic_classrooms SET {sets} WHERE id=?", (*fields.values(), rid))
+        conn.commit()
+
+
+def get_row(rid: str) -> dict | None:
+    with get_connection() as conn:
+        conn.row_factory = _row_factory
+        r = conn.execute("SELECT * FROM openmaic_classrooms WHERE id=?", (rid,)).fetchone()
+        return dict(r) if r else None
+
+
+def list_rows(owner_user: str | None = None, limit: int = 100) -> list[dict]:
+    sql = "SELECT * FROM openmaic_classrooms"
+    args: list = []
+    if owner_user is not None:
+        sql += " WHERE owner_user=?"
+        args.append(owner_user)
+    sql += " ORDER BY created_at DESC LIMIT ?"
+    args.append(limit)
+    with get_connection() as conn:
+        conn.row_factory = _row_factory
+        return [dict(r) for r in conn.execute(sql, args).fetchall()]
+
+
+def fetch_status_in(statuses: tuple[str, ...]) -> list[dict]:
+    marks = ",".join("?" for _ in statuses)
+    with get_connection() as conn:
+        conn.row_factory = _row_factory
+        rows = conn.execute(
+            f"SELECT * FROM openmaic_classrooms WHERE status IN ({marks}) ORDER BY created_at ASC",
+            statuses).fetchall()
+        return [dict(r) for r in rows]
+
+
+def delete_row(rid: str) -> None:
+    with get_connection() as conn:
+        conn.execute("DELETE FROM openmaic_classrooms WHERE id=?", (rid,))
+        conn.commit()
+
+
+def _row_factory(cursor, row):
+    return {col[0]: row[i] for i, col in enumerate(cursor.description)}
+
+
+# ── 配额台账 ──
+
+def quota_today(day: str) -> int:
+    with get_connection() as conn:
+        r = conn.execute("SELECT used FROM openmaic_quota WHERE day=?", (day,)).fetchone()
+        return int(r[0]) if r else 0
+
+
+def quota_incr(day: str) -> int:
+    with get_connection() as conn:
+        conn.execute(
+            "INSERT INTO openmaic_quota(day, used) VALUES(?, 1)"
+            " ON CONFLICT(day) DO UPDATE SET used = used + 1", (day,))
+        conn.commit()
+        r = conn.execute("SELECT used FROM openmaic_quota WHERE day=?", (day,)).fetchone()
+        return int(r[0])
