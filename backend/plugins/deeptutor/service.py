@@ -153,17 +153,38 @@ def cancel(rid: str) -> bool:
 
 # ── 研学任务（教师布置 → 学生执行）──
 
+def _student_grade_class(username: str) -> tuple[str, set[str]]:
+    """JWT 载荷不含年级/班级——必须回查 users 表（与 check_share_visibility 同口径）。
+    返回 (年级, 班级候选串集合)：class 列可能是整数 1，任务侧写的是 '1班'/'高一1班'。"""
+    import re as _re
+    from backend.database import execute_query
+    rows = execute_query("SELECT grade, class FROM users WHERE username=?", (username,))
+    if not rows:
+        return "", set()
+    grade = str(rows[0][0] or "")
+    raw = str(rows[0][1] or "")
+    variants = set()
+    if raw:
+        variants.add(raw)
+        m = _re.search(r"\d+", raw)
+        digits = m.group(0) if m else ""
+        if digits:
+            variants |= {digits, f"{digits}班", f"{grade}{digits}班", f"{grade}{digits}"}
+    return grade, variants
+
+
 def assignments_for_student(user: dict) -> list[dict]:
     """按年级/班级匹配可见的 active 任务（年级必填匹配；班级为空=全年级）。"""
-    grade = str(user.get("grade") or "")
-    cls = str(user.get("class") or "")
+    grade, cls_variants = _student_grade_class(str(user.get("username") or ""))
     out = []
     for a in db.list_assignments(active_only=True):
         grades = [g.strip() for g in str(a.get("target_grades") or "").split(",") if g.strip()]
         classes = [c.strip() for c in str(a.get("target_classes") or "").split(",") if c.strip()]
         if grades and grade not in grades:
             continue
-        if classes and not any(c in cls or cls.endswith(c) for c in classes):
+        if classes and not any(
+            c in cls_variants or any(c in v or v in c for v in cls_variants) for c in classes
+        ):
             continue
         mine = [r for r in db.list_runs(owner_user=user.get("username"),
                                         assignment_id=a["id"], limit=20)]

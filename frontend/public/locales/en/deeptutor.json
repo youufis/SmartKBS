@@ -86,5 +86,14 @@
   "notProbed": "Not probed",
   "runDoctor": "Run checks",
   "testFail": "Check failed",
-  "stRetry": "Retrying write"
+  "stRetry": "Retrying write",
+  "stGenerating": "Generating",
+  "stRetryOutline": "Retrying outline",
+  "stPlanning": "Planning",
+  "stRendering": "Rendering",
+  "phIdea": "One-line idea for AI (e.g. refraction of light)",
+  "assistBtn": "AI Draft",
+  "needIdea": "Write a short idea first",
+  "assistOk": "Draft ready — edit as needed",
+  "assistFail": "AI draft failed"
 }

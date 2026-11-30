@@ -8,6 +8,7 @@ import {
 import { message, modalApi } from '../utils/feedback'
 import {
   BulbOutlined, DeleteOutlined, EyeOutlined, ReloadOutlined, RocketOutlined, StopOutlined,
+  ThunderboltOutlined,
 } from '@ant-design/icons'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -22,7 +23,9 @@ const fmtTime = (ms?: number) => (ms ? new Date(ms).toLocaleString('zh-CN', { ho
 
 const STAGE_KEYS: Record<string, string> = {
   starting: 'stStarting', decomposing: 'stDecomposing', rephrasing: 'stRephrasing',
-  researching: 'stResearching', writing: 'stWriting', retry_writing: 'stRetry', reporting: 'stReporting', finished: 'stFinished',
+  researching: 'stResearching', writing: 'stWriting', retry_writing: 'stRetry', reporting: 'stReporting',
+  finished: 'stFinished', generating: 'stGenerating', retry_outline: 'stRetryOutline', planning: 'stPlanning',
+  rendering: 'stRendering',
 }
 
 export default function StudyPartnerPage() {
@@ -54,6 +57,8 @@ export default function StudyPartnerPage() {
   const [gradeOpts, setGradeOpts] = useState<string[]>([])
   const [classOpts, setClassOpts] = useState<string[]>([])
   const [detailAssign, setDetailAssign] = useState<DtAssignment | null>(null)
+  const [idea, setIdea] = useState('')
+  const [assisting, setAssisting] = useState(false)
   const [detailRuns, setDetailRuns] = useState<DtRun[]>([])
 
   const refresh = useCallback(async () => {
@@ -107,6 +112,18 @@ export default function StudyPartnerPage() {
     finally { setBusy(false) }
   }
 
+  const doAssist = async () => {
+    const text = idea.trim()
+    if (text.length < 2) { message.warning(t('needIdea', '先写一句知识点或想法')); return }
+    setAssisting(true)
+    try {
+      const r = await dtApi.assistDraft(text)
+      setPTopic(r.topic); setPBrief(r.brief)
+      message.success(t('assistOk', '草稿已生成，可直接修改'))
+    } catch (e: any) { message.error(e?.response?.data?.detail || t('assistFail', 'AI 辅助生成失败')) }
+    finally { setAssisting(false) }
+  }
+
   const submitPub = async () => {
     if (pTopic.trim().length < 4) { message.warning(t('needTopic', '请填写至少 4 个字的研究主题')); return }
     if (pGrades.length === 0) { message.warning(t('needGrade', '请至少选择一个年级')); return }
@@ -147,7 +164,7 @@ export default function StudyPartnerPage() {
   }
 
   const runCard = (r: DtRun, mine: boolean) => {
-    const pct = r.status === 'done' ? 100 : r.status === 'running' ? (r.stage === 'researching' ? 55 : r.stage === 'reporting' || r.stage === 'writing' ? 80 : 25) : r.status === 'queued' ? 5 : 100
+    const pct = r.status === 'done' ? 100 : r.status === 'running' ? (r.stage === 'generating' || r.stage === 'researching' ? 55 : r.stage === 'reporting' || r.stage === 'writing' || r.stage === 'rendering' ? 80 : 25) : r.status === 'queued' ? 5 : 100
     return (
       <Card key={r.id} size="small" style={{ width: '100%' }}
         title={<Space><Tag color={r.status === 'done' ? 'green' : r.status === 'failed' ? 'red' : r.status === 'queued' ? 'orange' : 'blue'}>
@@ -331,6 +348,11 @@ export default function StudyPartnerPage() {
       <Modal open={pubOpen} title={t('pubTitle', '布置研学任务')} onCancel={() => setPubOpen(false)}
         onOk={submitPub} okText={t('pub', '发布')} confirmLoading={busy} width={560}>
         <Space direction="vertical" style={{ width: '100%' }} size={10}>
+          <Space.Compact style={{ width: '100%' }}>
+            <Input placeholder={t('phIdea', '给 AI 一句话知识点或想法（如：光的折射、社区垃圾分类）')}
+              value={idea} onChange={e => setIdea(e.target.value)} maxLength={200} />
+            <Button icon={<ThunderboltOutlined />} loading={assisting} onClick={doAssist}>{t('assistBtn', 'AI 辅助')}</Button>
+          </Space.Compact>
           <Input placeholder={t('phPubTopic', '研究任务主题（学生看到的标题，如：我身边的光合作用）')}
             value={pTopic} onChange={e => setPTopic(e.target.value)} maxLength={200} />
           <Input.TextArea rows={3} placeholder={t('phPubBrief', '任务说明（可选）：研究目标、交付要求、评价口径')}

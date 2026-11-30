@@ -188,6 +188,47 @@ async def delete_run(rid: str, request: Request):
     return {"status": "ok"}
 
 
+# ── AI 辅助：把知识点/粗想法扩写成研学任务草稿（走 SmartKBS 统一 AI 链路，秒级）──
+
+@router.post("/assist-draft")
+async def assist_draft(request: Request):
+    user = _user(request)
+    _need_teacher(user)
+    body = await request.json()
+    idea = str((body or {}).get("idea") or "").strip()
+    grade = str((body or {}).get("grade") or "").strip()
+    if len(idea) < 2:
+        raise HTTPException(status_code=400, detail="先写一句知识点或想法，AI 才能帮你扩写")
+    prompt = (
+        "你是高中教学任务设计助手。根据老师给出的知识点或粗想法，设计一个「研学任务」——"
+        "学生将在研学伙伴（AI 深度研究引擎）里围绕它开展自主研究并得到一份研究报告。\n"
+        f"知识点或想法：{idea}\n" + (f"适用年级：{grade}\n" if grade else "") +
+        "要求：主题要有吸引力、明确研究对象，15 字以内；说明 150-250 字，按四行组织："
+        "「研究目标：…」「研究建议：…（2-3 个要点，分号隔开）」「交付要求：完成一份研究报告，"
+        "结合身边实例」「评价口径：…（2 条，如问题意识、证据意识）」。\n"
+        "只输出 JSON：{\"topic\": \"…\", \"brief\": \"…\"}"
+    )
+    try:
+        from backend.api.chat_router import get_api_keys
+        from backend.api.ai_service import call_ai_sync
+        api_key, _ = get_api_keys("")
+        if not api_key:
+            raise HTTPException(status_code=400, detail="AI 功能不可用：请先在系统配置配置 DashScope API Key")
+        raw = await asyncio.to_thread(call_ai_sync, prompt, api_key, None, 800, True, False)
+        import json as _j
+        data = _j.loads(raw)
+        topic = str(data.get("topic") or "").strip()[:60]
+        brief = str(data.get("brief") or "").strip()[:500]
+        if not topic:
+            raise ValueError("模型未返回主题")
+        return {"status": "ok", "topic": topic, "brief": brief}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.warning(f"[deeptutor] AI 辅助草稿失败: {e}")
+        raise HTTPException(status_code=502, detail=f"AI 辅助生成失败：{str(e)[:120]}")
+
+
 # ── 教师端：研学任务布置 ──
 
 @router.post("/assignments")

@@ -68,6 +68,9 @@ export const dtApi = {
     apiClient.get<DtRun & { result?: string }>(`/api/deeptutor/runs/${id}`).then(r => r.data),
   cancelRun: (id: string) => apiClient.post(`/api/deeptutor/runs/${id}/cancel`),
   deleteRun: (id: string) => apiClient.delete(`/api/deeptutor/runs/${id}`),
+  assistDraft: (idea: string, grade?: string) =>
+    apiClient.post<{ status: string; topic: string; brief: string }>('/api/deeptutor/assist-draft', { idea, grade }).then(r => r.data),
+
   createAssignment: (body: { topic: string; brief?: string; depth: string; target_grades: string[]; target_classes: string[] }) =>
     apiClient.post<{ assignment: DtAssignment }>('/api/deeptutor/assignments', body).then(r => r.data.assignment),
   listAssignments: () =>
