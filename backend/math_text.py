@@ -888,6 +888,89 @@ def wrap_bare_math(text: str) -> str:
     return "".join(out)
 
 
+# ════════════════ 七、Word 导出专用：化学式与多行环境转成 OMML 能吃的写法 ════════════════
+
+"""latex2mathml/mathml2omml 不认 mhchem 的 \\ce{}、也不认 aligned 环境（实测报
+not well-formed）。但把化学式换成等价 LaTeX、把 aligned 换成 matrix 之后，
+两者都能生成原生 OMML —— 所以导出前做一层"翻译"，不动网页侧（KaTeX 原生支持 \\ce）。
+
+只影响 Word 导出；幂等；认不出的写法原样保留，交给下游的未知命令清洗兜底。
+"""
+
+_CE_LIMITS = {"(aq)": r"\text{(aq)}", "(s)": r"\text{(s)}", "(l)": r"\text{(l)}", "(g)": r"\text{(g)}"}
+
+
+def _ce_body_to_latex(body: str) -> str:
+    """\\ce{} 里的一小段化学式 → 等价 LaTeX（覆盖教材常见写法）"""
+    s = (body or "").strip()
+    # 箭头 / 沉淀气体 / 水合物点（点后面留空格，避免把随后的系数当成下标）
+    s = (s.replace("<=>", r"\rightleftharpoons").replace("-->", r"\longrightarrow")
+         .replace("->", r"\rightarrow").replace("<-", r"\leftarrow")
+         .replace("↑", r"\uparrow").replace("↓", r"\downarrow")
+         .replace("·", r"\cdot "))
+    # 状态标记（(aq)/(s)/(l)/(g)）走正体
+    for k, v in _CE_LIMITS.items():
+        s = s.replace(k, v)
+    # mhchem 的沉淀/气体简写：独立的 v / ^
+    s = re.sub(r"(?<=\s)v(?=\s|$)", r"\\downarrow", s)
+    s = re.sub(r"(?<=\s)\^(?=\s|$)", r"\\uparrow", s)
+    # 元素/右括号后的数字 → 下标（系数 2H2O 的 2 前面不是字母，不受影响）
+    s = re.sub(r"(?<=[A-Za-z\)\}])(\d+)", lambda m: "_{%s}" % m.group(1), s)
+    # 电荷：先 ^2+ 形式，再紧跟物种的裸 + /（Fe3+、H+、COO-）
+    s = re.sub(r"\^(\d*[+-])", lambda m: "^{%s}" % m.group(1), s)
+    s = re.sub(r"(?<=[A-Za-z])(\d{0,2})([+-])(?![>=])",
+               lambda m: "^{%s%s}" % (m.group(1), m.group(2)), s)
+    return s
+
+
+def ce_to_latex(text: str) -> str:
+    """把文本里所有 \\ce{...}（含嵌套花括号）翻成等价 LaTeX；其余内容原样保留"""
+    if not isinstance(text, str) or "\\ce" not in text:
+        return text
+    out: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        j = text.find("\\ce", i)
+        if j < 0 or j + 3 >= n or text[j + 3] not in "{[":
+            out.append(text[i:])
+            break
+        out.append(text[i:j])
+        open_ch = text[j + 3]
+        close_ch = "}" if open_ch == "{" else "]"
+        depth, k = 0, j + 3
+        while k < n:
+            if text[k] == open_ch:
+                depth += 1
+            elif text[k] == close_ch:
+                depth -= 1
+                if depth == 0:
+                    break
+            k += 1
+        if k >= n:                       # 没闭合：原样保留，交给下游兜底
+            out.append(text[j:])
+            break
+        out.append(_ce_body_to_latex(text[j + 4:k]))
+        i = k + 1
+    return "".join(out)
+
+
+def to_word_latex(text: str) -> str:
+    """Word 导出前的最终写法：语法归一 → 化学式翻译 → aligned/gathered 换成 matrix
+
+    为什么 aligned 要换：mathml2omml 对 <maligngroup> 直接报 not well-formed；
+    matrix/array 它能正常转，`&` 对齐与 `\\\\` 换行都保留。
+    """
+    if not isinstance(text, str) or not text:
+        return text
+    t = ce_to_latex(normalize_math_syntax(text))
+    t = re.sub(r"\\begin\{alignedat\}\s*\{[^{}]*\}", r"\\begin{matrix}", t)
+    for env in ("aligned", "gathered"):
+        t = t.replace("\\begin{%s}" % env, "\\begin{matrix}")
+        t = t.replace("\\end{%s}" % env, "\\end{matrix}")
+    t = t.replace("\\end{alignedat}", "\\end{matrix}")
+    return t
+
+
 def needs_math_repair(text: str) -> bool:
     """这段文本有没有可能被上述两种损坏影响（用来避免对每条正常文本空跑一遍）"""
     if not text:
@@ -975,6 +1058,9 @@ def _unit_to_text(unit: str) -> str:
 _SI_TWO = re.compile(r"\\(?:SI|qty)\s*\{([^{}]*)\}\s*\{([^{}]*)\}")
 _SI_RANGE = re.compile(r"\\SIrange\s*\{([^{}]*)\}\s*\{([^{}]*)\}\s*\{([^{}]*)\}")
 _UNIT = re.compile(r"\\unit\s*\{([^{}]*)\}")
+#: mhchem 的 \pu{10 N}：数值 + 单位写在一个参数里，拆成 10\,\text{N}
+_PU = re.compile(r"\\pu\s*\{([^{}]*)\}")
+_PU_NUM = re.compile(r"^\s*([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*(.*)$")
 _LABEL = re.compile(r"\\(?:label|nonumber|notag)\b\s*(?:\{[^{}]*\})?")
 _INTERTEXT = re.compile(r"\\intertext\s*\{([^{}]*)\}")
 _ENV_MAP = {
@@ -988,6 +1074,15 @@ _ENV_MAP = {
 }
 
 
+def _pu_to_text(arg: str) -> str:
+    """\\pu{10 N} / \\pu{5 m/s} → 10\\,\\text{N}（数值留在数学模式，单位走正体）"""
+    m = _PU_NUM.match(arg or "")
+    if not m:
+        return "\\text{%s}" % _unit_to_text(arg) if arg.strip() else ""
+    num, unit = m.group(1), m.group(2).strip()
+    return ("%s\\,\\text{%s}" % (num, _unit_to_text(unit))) if unit else num
+
+
 def normalize_math_syntax(text: str) -> str:
     """把 KaTeX 不认但语义明确的写法换成等价写法（幂等，普通文字不动）"""
     if not isinstance(text, str) or "\\" not in text:
@@ -998,6 +1093,7 @@ def normalize_math_syntax(text: str) -> str:
         m.group(1), m.group(2), _unit_to_text(m.group(3))), out)
     out = _SI_TWO.sub(lambda m: "%s\\,\\text{%s}" % (m.group(1), _unit_to_text(m.group(2))), out)
     out = _UNIT.sub(lambda m: "\\text{%s}" % _unit_to_text(m.group(1)), out)
+    out = _PU.sub(lambda m: _pu_to_text(m.group(1)), out)
     # amsmath 环境 → KaTeX 环境（行内也合法）
     for old, new in _ENV_MAP.items():
         out = out.replace("\\begin{%s}" % old, "\\begin{%s}" % new)

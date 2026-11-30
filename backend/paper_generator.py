@@ -399,9 +399,20 @@ def _strip_unknown_commands(text: str) -> str:
 
 
 def _latex_to_omml_xml(latex_str: str) -> str | None:
-    """LaTeX → OMML XML 字符串；任何一步失败返回 None（调用方走降级链）"""
+    r"""LaTeX → OMML XML 字符串；任何一步失败返回 None（调用方走降级链）
+
+    进转换器之前先做一次"Word 写法"归一（backend/math_text.to_word_latex）：
+    - \ce{...} → 等价 LaTeX（mhchem 宏 latex2mathml 不认，会在正文里留下 \ce）
+    - \SI/\pu/\unit → 数值\,\text{单位}；\label/\nonumber 去掉
+    - aligned/gathered → matrix（mathml2omml 对 <maligngroup> 直接报 not well-formed）
+    """
     if not _HAS_OMML:
         return None
+    try:
+        from backend.math_text import to_word_latex
+        latex_str = to_word_latex(latex_str)
+    except Exception:                     # 归一失败不影响导出，按原样继续
+        pass
     # \underline 转换产物是细线空框，学生没法填：留给 Unicode 链（专门转成 ______）
     if "\\underline" in latex_str:
         return None

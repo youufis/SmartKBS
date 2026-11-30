@@ -238,6 +238,12 @@ export function normalizeMathSyntax(src: string): string {
   t = t.replace(/\\(?:SI|qty)\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g,
     (_m, a: string, u: string) => `${a}\\,\\text{${unitToText(u)}}`)
   t = t.replace(/\\unit\s*\{([^{}]*)\}/g, (_m, u: string) => `\\text{${unitToText(u)}}`)
+  // mhchem 的 \pu{10 N}：数值 + 单位写在一个参数里，拆成 10\,\text{N}
+  t = t.replace(/\\pu\s*\{([^{}]*)\}/g, (_m, arg: string) => {
+    const m = /^\s*([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*(.*)$/.exec(arg || '')
+    if (!m) return arg.trim() ? `\\text{${unitToText(arg)}}` : ''
+    return m[2].trim() ? `${m[1]}\\,\\text{${unitToText(m[2])}}` : m[1]
+  })
   for (const [oldEnv, newEnv] of Object.entries(ENV_MAP)) {
     t = t.split(`\\begin{${oldEnv}}`).join(`\\begin{${newEnv}}`)
     t = t.split(`\\end{${oldEnv}}`).join(`\\end{${newEnv}}`)
