@@ -57,6 +57,33 @@ def _require_row(row_id: str, user: dict) -> dict:
     return row
 
 
+
+
+def _share_state(row: dict) -> dict:
+    """注册模型共享态：none=未登记；registered=已登记未共享；shared=已通过平台共享出去"""
+    rid = int(row.get("resource_id") or 0)
+    if not rid:
+        return {"share_state": "none", "share_desc": ""}
+    try:
+        from backend.database import execute_query
+        r = execute_query(
+            "SELECT share_scope, target_users, target_grade, target_class FROM shared_resources WHERE id=?",
+            (rid,))
+        if not r:
+            return {"share_state": "none", "share_desc": ""}
+        scope, users, grades, classes = (str(x or "") for x in r[0])
+        owner = str(row.get("owner_user") or "")
+        others = [x.strip() for x in users.split(",") if x.strip() and x.strip() != owner]
+        if scope == "teacher" and not others and not grades.strip() and not classes.strip():
+            return {"share_state": "registered", "share_desc": ""}
+        if scope == "teacher":
+            return {"share_state": "shared", "share_desc": f"指定用户 {len(others)} 人"}
+        from backend.plugins._scope import describe
+        mapped = {"all": "all", "staff": "all", "class": "class", "grade": "grade"}.get(scope, "class")
+        return {"share_state": "shared", "share_desc": describe(mapped, grades, classes, users)}
+    except Exception:
+        return {"share_state": "registered", "share_desc": ""}
+
 # ── 状态与探活 ──
 
 @router.get("/status")
@@ -149,7 +176,12 @@ async def list_classrooms(request: Request, page: int = 1, page_size: int = 10,
     rows = db.list_rows(owner, limit=page_size, offset=(page - 1) * page_size,
                         status=status or None)
     queued_ids = {r["id"]: i + 1 for i, r in enumerate(db.fetch_status_in(("queued",)))}
-    return {"classrooms": [service.public_row(r, queued_ids.get(r["id"])) for r in rows],
+    out = []
+    for r in rows:
+        pr = service.public_row(r, queued_ids.get(r["id"]))
+        pr.update(_share_state(r))
+        out.append(pr)
+    return {"classrooms": out,
             "total": total, "page": page, "page_size": page_size,
             "summary": service.summary()}
 
@@ -177,7 +209,9 @@ async def get_classroom(row_id: str, request: Request):
     user = _user(request)
     _need_editor(user)
     row = _require_row(row_id, user)
-    return {"classroom": service.public_row(row, service.queue_position(row_id))}
+    pr = service.public_row(row, service.queue_position(row_id))
+    pr.update(_share_state(row))
+    return {"classroom": pr}
 
 
 @router.get("/classrooms/{row_id}/events")
@@ -304,22 +338,9 @@ async def publish_classroom(row_id: str, request: Request):
     _need_editor(user)
     _guard_enabled()
     row = _require_row(row_id, user)
-    body = await request.json()
-    from backend.plugins._scope import VALID_SCOPES
-    scope = str((body or {}).get("target_scope") or "teacher_classes")
-    if scope not in VALID_SCOPES:
-        raise HTTPException(status_code=400, detail="目标范围无效")
-    grades_csv = str((body or {}).get("target_grade") or "")
-    classes_csv = str((body or {}).get("target_class") or "")
-    users_csv = str((body or {}).get("target_users") or "")
-    if scope in ("grade", "class") and not grades_csv.strip():
-        raise HTTPException(status_code=400, detail="按年级/班级发布需至少选择一个年级")
-    if scope == "individual" and not users_csv.strip():
-        raise HTTPException(status_code=400, detail="指定学生需至少选择一人")
     try:
         info = await asyncio.to_thread(
-            service.publish, row_id, user.get("username", ""), scope,
-            grades_csv, classes_csv, users_csv)
+            service.publish, row_id, user.get("username", ""), "teacher_classes")
     except RuntimeError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:

@@ -25,6 +25,7 @@ export interface OpenmaicClassroom {
   title?: string;
   published?: number;
   share_desc?: string;
+  share_state?: 'none' | 'registered' | 'shared';
   last_error?: string;
   queue_position?: number;
   created_at?: number;
@@ -72,9 +73,9 @@ export const openmaicApi = {
     apiClient.post<{ status: string; classroom: OpenmaicClassroom }>(
       `/api/openmaic/classrooms/${id}/retry`).then(r => r.data.classroom),
 
-  publish: (id: string, body: { target_scope: string; target_grade: string; target_class: string; target_users: string }) =>
+  publish: (id: string) =>
     apiClient.post<{ status: string; publish: { resource_id: number; share_desc: string; file_path: string }; classroom: OpenmaicClassroom }>(
-      `/api/openmaic/classrooms/${id}/publish`, body).then(r => r.data),
+      `/api/openmaic/classrooms/${id}/publish`, {}).then(r => r.data),
 
   unpublish: (id: string) =>
     apiClient.delete<{ status: string }>(`/api/openmaic/classrooms/${id}/publish`),

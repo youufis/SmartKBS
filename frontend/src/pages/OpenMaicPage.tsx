@@ -3,6 +3,7 @@
  *  本页只做：状态展示（只读）+ 生成向导 + 任务/产物管理。 */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useNavigate } from 'react-router-dom'
 import {
   Alert, Button, Card, Checkbox, Collapse, Drawer, Empty, Input, Modal, Pagination, Progress, Segmented, Space, Tag, Tooltip, Typography,
 } from 'antd'
@@ -12,8 +13,6 @@ import {
   SyncOutlined, ThunderboltOutlined,
 } from '@ant-design/icons'
 import { openmaicApi } from '../api/openmaic'
-import ActivityScopeSelector from '../components/ActivityScopeSelector'
-import type { ActivityScopeValue } from '../components/ActivityScopeSelector'
 import type { OpenmaicClassroom, OpenmaicStatus } from '../api/openmaic'
 
 const { Paragraph, Text } = Typography
@@ -42,6 +41,7 @@ const STEP_KEYS: Record<string, string> = {
 
 export default function OpenMaicPage() {
   const { t } = useTranslation('openmaic')
+  const navigate = useNavigate()
   const [user] = useState(() => {
     try { return JSON.parse(localStorage.getItem('smartkb_user') || '{}') } catch { return {} }
   })
@@ -59,9 +59,6 @@ export default function OpenMaicPage() {
   const taRef = useRef<any>(null)
   const subsRef = useRef<Record<string, () => void>>({})
   // 发布弹窗
-  const [pubRow, setPubRow] = useState<OpenmaicClassroom | null>(null)
-  const [scopeVal, setScopeVal] = useState<ActivityScopeValue>({ target_scope: 'teacher_classes', target_grade: '', target_class: '', target_users: '' })
-  const [pubBusy, setPubBusy] = useState(false)
   const [syncing, setSyncing] = useState(false)
 
   const refresh = useCallback(async () => {
@@ -156,28 +153,23 @@ export default function OpenMaicPage() {
     } finally { setSyncing(false) }
   }
 
-  const openPublish = (row: OpenmaicClassroom) => {
-    setPubRow(row)
-    setScopeVal({ target_scope: 'teacher_classes', target_grade: '', target_class: '', target_users: '' })
-  }
-
-  const doPublish = async () => {
-    if (!pubRow) return
-    if ((scopeVal.target_scope === 'grade' || scopeVal.target_scope === 'class') && !scopeVal.target_grade) {
-      message.warning(t('needGrade', '请至少选择一个年级')); return
-    }
-    if (scopeVal.target_scope === 'individual' && !scopeVal.target_users) {
-      message.warning(t('needUsers', '请至少选择一名学生')); return
-    }
-    setPubBusy(true)
-    try {
-      const r = await openmaicApi.publish(pubRow.id, scopeVal)
-      setRows(prev => prev.map(x => (x.id === r.classroom.id ? { ...x, ...r.classroom } : x)))
-      message.success(t('pubOk', '已发布，学生可在资源中心看到本课'))
-      setPubRow(null)
-    } catch (e: any) {
-      message.error(e?.response?.data?.detail || t('pubFail', '发布失败'))
-    } finally { setPubBusy(false) }
+  const registerLesson = (row: OpenmaicClassroom) => {
+    modalApi.confirm({
+      title: t('regTitle', '登记到我的资源？'),
+      content: (
+        <div>
+          <div style={{ marginBottom: 6 }}>{t('regBody', '将生成课程入口页并登记进「我的资源」。')}</div>
+          <Text type="secondary" style={{ fontSize: 12 }}>{t('regBody2', '要让学生看到，请在资源中心点「共享」，或在课程知识点中绑定该资源。')}</Text>
+        </div>
+      ),
+      okText: t('regOk', '登记'), onOk: async () => {
+        try {
+          const r = await openmaicApi.publish(row.id)
+          setRows(prev => prev.map(x => (x.id === r.classroom.id ? { ...x, ...r.classroom, share_state: 'registered' } : x)))
+          message.success(t('regDone', '已登记到我的资源，可在资源中心共享或绑定知识点'))
+        } catch (e: any) { message.error(e?.response?.data?.detail || t('pubFail', '操作失败')) }
+      },
+    })
   }
 
   const doUnpublish = async (row: OpenmaicClassroom) => {
@@ -284,7 +276,14 @@ export default function OpenMaicPage() {
               { value: 'failed', label: t('fFailed', '失败') },
             ]}
           />
-          {total === 0 && <Card size="small"><Empty description={t('empty', '还没有课堂任务')} /></Card>}
+          {total === 0 && (
+            <Card size="small">
+              <Empty description={t('empty', '还没有课堂任务')} />
+              <Paragraph type="secondary" style={{ textAlign: 'center', fontSize: 12, marginBottom: 0 }}>
+                {t('flowHint', '流程：写需求 → 云端生成 → 登记到我的资源 → 在资源中心共享给学生或绑定课程知识点')}
+              </Paragraph>
+            </Card>
+          )}
           <Space direction="vertical" style={{ width: '100%' }}>
             {rows.map(r => {
               const pct = r.status === 'succeeded' ? 100
@@ -337,17 +336,26 @@ export default function OpenMaicPage() {
                             message.success(t('copied', '已复制'))
                           }}>{t('copy', '复制')}</Button>
                         </Tooltip>
-                        {r.published ? (
-                          <Tooltip title={r.share_desc || ''}>
+                        {r.share_state === 'shared' ? (
+                          <Tooltip title={t('sharedTip', '学生已可通过资源中心/课程绑定访问')}>
                             <Tag color="green" style={{ lineHeight: '30px', marginInlineEnd: 0 }}>
-                              {t('publishedTag', '已发布')} · {r.share_desc}
+                              {t('sharedTag', '已共享')} · {r.share_desc}
                             </Tag>
                           </Tooltip>
+                        ) : r.share_state === 'registered' ? (
+                          <Tooltip title={t('regOnlyTip', '仅你自己可见。到资源中心共享或绑定知识点后学生才可见')}>
+                            <Tag style={{ lineHeight: '30px', marginInlineEnd: 0 }}>{t('registeredTag', '已登记 · 未共享')}</Tag>
+                          </Tooltip>
                         ) : null}
-                        {r.published ? (
-                          <Button size="small" onClick={() => doUnpublish(r)}>{t('unpubBtn', '取消发布')}</Button>
+                        {r.share_state === 'shared' || r.share_state === 'registered' ? (
+                          <>
+                            {r.share_state === 'registered' && (
+                              <Button size="small" type="link" onClick={() => navigate('/shared-center')}>{t('goShare', '去共享/绑定')}</Button>
+                            )}
+                            <Button size="small" onClick={() => doUnpublish(r)}>{t('unpubBtn', '移除登记')}</Button>
+                          </>
                         ) : (
-                          <Button size="small" type="primary" ghost onClick={() => openPublish(r)}>{t('publishBtn', '发布给学生')}</Button>
+                          <Button size="small" type="primary" ghost onClick={() => registerLesson(r)}>{t('publishBtn', '登记到我的资源')}</Button>
                         )}
                         <Button size="small" onClick={() => showArchive(r)}>
                           {r.archive_state === 'doc_archived' ? t('viewArchive', '查看内容存档') : t('fetchArchive', '存档课堂内容')}
@@ -404,12 +412,6 @@ export default function OpenMaicPage() {
         </div>
       </div>
 
-      <Modal open={!!pubRow} title={t('pubTitle', '发布互动课堂到学生端')} onCancel={() => setPubRow(null)}
-        onOk={doPublish} okText={t('pubOk2', '发布')} cancelText={t('cancel', '取消')} confirmLoading={pubBusy}
-        width={520}>
-        <Paragraph type="secondary" style={{ fontSize: 12 }}>{t('pubNote', '发布后生成一个课程入口页登记进资源中心；学生按共享规则可见，点击入口在新窗口打开云端课堂。')}</Paragraph>
-        <ActivityScopeSelector value={scopeVal} onChange={setScopeVal} showAllOption={amAdmin} />
-      </Modal>
 
       <Drawer title={t('archiveTitle', '课堂内容存档')} width={720} open={!!archiveOpen}
         onClose={() => setArchiveOpen(null)}>
