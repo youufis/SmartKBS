@@ -1,0 +1,192 @@
+"""研学伙伴 · 任务编排（队列 worker / 产物落盘 / 研学任务可见性）"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import threading
+from pathlib import Path
+from typing import Any
+
+from backend.plugins.deeptutor import config as cfg, db, runner
+
+logger = logging.getLogger("smartkbs.plugins.deeptutor")
+
+_worker_task: asyncio.Task | None = None
+_worker_lock = threading.Lock()
+
+_TERMINAL = ("done", "failed", "cancelled")
+
+
+def public_run(r: dict) -> dict:
+    return {k: r.get(k) for k in (
+        "id", "assignment_id", "kind", "topic", "depth", "status", "stage",
+        "outline_count", "result_len", "error", "owner_user", "owner_name",
+        "created_at", "started_at", "finished_at")} | {"engine": "deeptutor"}
+
+
+def public_assignment(a: dict, extra: dict | None = None) -> dict:
+    out = {k: a.get(k) for k in (
+        "id", "topic", "brief", "depth", "target_grades", "target_classes",
+        "deadline_at", "status", "owner_user", "owner_name", "created_at")}
+    if extra:
+        out.update(extra)
+    return out
+
+
+# ── 队列 ──
+
+def enqueue(kind: str, topic: str, depth: str, owner_user: str, owner_name: str,
+            owner_role: int, assignment_id: str = "") -> str:
+    rid = db.create_run(kind, topic, depth, owner_user, owner_name, owner_role, assignment_id)
+    ensure_worker()
+    logger.info(f"[deeptutor] 任务入队 {rid} kind={kind} by={owner_name}")
+    return rid
+
+
+def ensure_worker() -> None:
+    global _worker_task
+    if not cfg.ready():
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    with _worker_lock:
+        if _worker_task is not None and not _worker_task.done():
+            return
+        _worker_task = loop.create_task(_worker_loop(), name="deeptutor-worker")
+        logger.info("[deeptutor] worker 已启动")
+
+
+def stop_worker() -> None:
+    global _worker_task
+    if _worker_task is not None:
+        _worker_task.cancel()
+        _worker_task = None
+
+
+async def _worker_loop() -> None:
+    while True:
+        if not cfg.ready():
+            global _worker_task
+            _worker_task = None
+            logger.info("[deeptutor] 开关关闭/引擎缺失，worker 退出（零足迹）")
+            return
+        try:
+            await _drain()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.error(f"[deeptutor] worker 异常: {e}", exc_info=True)
+        await asyncio.sleep(6)
+
+
+async def _drain() -> None:
+    running = db.fetch_status_in(("running",))
+    slots = cfg.concurrent() - len(running)
+    if slots <= 0:
+        return
+    for row in db.fetch_status_in(("queued",))[:slots]:
+        rid = row["id"]
+        db.update_run(rid, status="running", started_at=db.now_ms(), stage="starting", error="")
+        asyncio.create_task(_execute(row), name=f"dt-exec-{rid}")
+
+
+async def _execute(row: dict) -> None:
+    rid = row["id"]
+
+    def on_stage(stage: str) -> None:
+        try:
+            db.update_run(rid, stage=stage)
+        except Exception:
+            pass
+
+    try:
+        if row["kind"] == "research":
+            res = await asyncio.to_thread(runner.deep_research, row["topic"],
+                                          row.get("depth") or "quick", rid, on_stage)
+            payload, meta = res["report"], {"outline_count": res.get("outline_count", 0)}
+        elif row["kind"] == "visualize":
+            res = await asyncio.to_thread(runner.visualize, row["topic"], rid, on_stage)
+            payload = res["content"]
+            meta = {}
+        else:
+            raise runner.DtError("failed", f"未知任务类型 {row['kind']}")
+        path = _save_artifact(rid, payload, row["kind"])
+        db.update_run(rid, status="done", stage="finished", result_path=path,
+                      result_len=len(payload), finished_at=db.now_ms(), **meta)
+        logger.info(f"[deeptutor] 完成 {rid} len={len(payload)}")
+    except runner.DtError as e:
+        status = "cancelled" if e.kind == "cancelled" else "failed"
+        db.update_run(rid, status=status, error=f"[{e.kind}] {e.message}",
+                      finished_at=db.now_ms())
+        logger.warning(f"[deeptutor] 失败/取消 {rid}: {e.kind} {e.message}")
+    except Exception as e:
+        db.update_run(rid, status="failed", error=str(e)[:300], finished_at=db.now_ms())
+        logger.error(f"[deeptutor] 执行异常 {rid}: {e}", exc_info=True)
+
+
+def _save_artifact(rid: str, payload: str, kind: str) -> str:
+    from backend.config import STORAGE_DIR
+    d = Path(STORAGE_DIR) / "dt_assets" / rid
+    d.mkdir(parents=True, exist_ok=True)
+    looks_html = payload.lstrip()[:15].lower().startswith(("<!doctype", "<html", "<svg"))
+    fn = "output.html" if looks_html else ("report.md" if kind == "research" else "output.md")
+    (d / fn).write_text(payload, encoding="utf-8")
+    return f"dt_assets/{rid}/{fn}"
+
+
+def read_result(rid: str) -> str:
+    row = db.get_run(rid)
+    if not row or not row.get("result_path"):
+        return ""
+    from backend.config import STORAGE_DIR
+    p = Path(STORAGE_DIR) / str(row["result_path"])
+    return p.read_text(encoding="utf-8") if p.exists() else ""
+
+
+def cancel(rid: str) -> bool:
+    killed = runner.cancel(rid)
+    db.update_run(rid, status="cancelled", finished_at=db.now_ms())
+    return killed
+
+
+# ── 研学任务（教师布置 → 学生执行）──
+
+def assignments_for_student(user: dict) -> list[dict]:
+    """按年级/班级匹配可见的 active 任务（年级必填匹配；班级为空=全年级）。"""
+    grade = str(user.get("grade") or "")
+    cls = str(user.get("class") or "")
+    out = []
+    for a in db.list_assignments(active_only=True):
+        grades = [g.strip() for g in str(a.get("target_grades") or "").split(",") if g.strip()]
+        classes = [c.strip() for c in str(a.get("target_classes") or "").split(",") if c.strip()]
+        if grades and grade not in grades:
+            continue
+        if classes and not any(c in cls or cls.endswith(c) for c in classes):
+            continue
+        mine = [r for r in db.list_runs(owner_user=user.get("username"),
+                                        assignment_id=a["id"], limit=20)]
+        latest = mine[0] if mine else None
+        out.append(public_assignment(a, {
+            "my_run": public_run(latest) if latest else None,
+            "done": bool(latest and latest.get("status") == "done"),
+        }))
+    return out
+
+
+def summary() -> dict:
+    rows = db.fetch_status_in(("queued", "running"))
+    return {
+        "enabled": cfg.enabled(),
+        "for_teacher": cfg.for_teacher(),
+        "for_student": cfg.for_student(),
+        "ready": cfg.ready(),
+        "binary": cfg.binary(),
+        "home": cfg.home(),
+        "queued": sum(1 for r in rows if r["status"] == "queued"),
+        "running": sum(1 for r in rows if r["status"] == "running"),
+        "concurrent": cfg.concurrent(),
+        "timeout_min": cfg.timeout_min(),
+        "worker": _worker_task is not None and not _worker_task.done(),
+    }

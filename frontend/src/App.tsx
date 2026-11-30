@@ -48,6 +48,7 @@ const HtmlFilesPage = lazy(() => import('./pages/HtmlFilesPage'))
 const ResourceMgmtPage = lazy(() => import('./pages/ResourceMgmtPage'))
 const KnowledgeBasePage = lazy(() => import('./pages/KnowledgeBasePage'))
 const OpenMaicPage = lazy(() => import('./pages/OpenMaicPage'))
+const StudyPartnerPage = lazy(() => import('./pages/StudyPartnerPage'))
 const DownloadsPage = lazy(() => import('./pages/DownloadsPage'))
 const UserMgmtPage = lazy(() => import('./pages/UserMgmtPage'))
 const TaskPage = lazy(() => import('./pages/TaskPage'))
@@ -177,6 +178,7 @@ function App() {
             <Route path="shared-center" element={<SharedCenterPage />} />
             <Route path="knowledge-base" element={(user?.role === 'admin' || user?.role === 'teacher') ? <KnowledgeBasePage /> : <Navigate to="/chat" />} />
             <Route path="openmaic" element={(user?.role === 'admin' || user?.role === 'teacher') ? <OpenMaicPage /> : <Navigate to="/chat" />} />
+            <Route path="study-partner" element={<StudyPartnerPage />} />
             <Route path="resource-mgmt" element={user?.role === 'admin' || user?.role === 'teacher' ? <ResourceMgmtPage /> : <Navigate to="/chat" />} />
             <Route path="downloads" element={<DownloadsPage />} />
             <Route path="user-mgmt" element={<UserMgmtPage />} />

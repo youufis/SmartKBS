@@ -1,0 +1,290 @@
+"""研学伙伴 · API 路由（/api/deeptutor）
+
+角色闸：管理员(0)不受开放开关限制（需自测配置）；教师(1)看 FOR_TEACHER；学生(2)看 FOR_STUDENT。
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+
+from fastapi import APIRouter, HTTPException, Request
+
+from backend.api.dependencies import get_current_user
+from backend.plugins.deeptutor import config as cfg, db, runner, service
+
+logger = logging.getLogger("smartkbs.plugins.deeptutor")
+router = APIRouter()
+
+_probe_cache: dict = {"ts": 0.0, "data": None, "error": None}
+
+
+def _user(request: Request) -> dict:
+    return get_current_user(request)
+
+
+def _role(user: dict) -> int:
+    try:
+        return int(user.get("role", 2))
+    except (TypeError, ValueError):
+        return 2
+
+
+def _guard_enabled() -> None:
+    if not cfg.enabled():
+        raise HTTPException(status_code=400, detail="研学伙伴未启用（系统配置 → 插件），请联系管理员")
+
+
+def _need_teacher(user: dict) -> None:
+    r = _role(user)
+    if r not in (0, 1):
+        raise HTTPException(status_code=403, detail="仅管理员和教师可用")
+    if r == 1 and not cfg.for_teacher():
+        raise HTTPException(status_code=403, detail="研学伙伴教师端未开放，请联系管理员")
+
+
+def _need_student(user: dict) -> None:
+    if _role(user) not in (0, 1, 2):
+        raise HTTPException(status_code=403, detail="无权访问")
+    if _role(user) == 2 and not cfg.for_student():
+        raise HTTPException(status_code=403, detail="研学伙伴学生端未开放，请联系管理员")
+
+
+def _own_or_admin(row: dict, user: dict) -> dict:
+    if not row:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    if _role(user) != 0 and row.get("owner_user") != user.get("username"):
+        raise HTTPException(status_code=403, detail="只能访问自己发起的任务")
+    return row
+
+
+# ── 状态 / 自检 ──
+
+@router.get("/status")
+async def get_status(request: Request, refresh: bool = False):
+    user = _user(request)
+    _need_student(user)
+    out = service.summary()
+    if not cfg.ready():
+        out.update(reachable=None, version="", doctor=None)
+        return out
+    import time as _t
+    if refresh or _probe_cache["data"] is None or (_t.time() - _probe_cache["ts"]) > 120:
+        err = None
+        data = None
+        try:
+            ver, doc = await asyncio.gather(
+                asyncio.to_thread(runner.version), asyncio.to_thread(runner.doctor))
+            checks = doc.get("checks") or doc.get("items") or []
+            bad = [c for c in checks if isinstance(c, dict) and c.get("status") not in ("pass", "skip")]
+            data = {"version": ver, "checks": len(checks), "problems": [
+                {"key": c.get("key"), "detail": str(c.get("detail") or "")[:120]} for c in bad]}
+            if bad:
+                err = {"kind": "doctor", "message": "；".join(f"{c.get('key')}: {c.get('detail')}"[:80] for c in bad[:3])}
+        except runner.DtError as e:
+            data, err = None, {"kind": e.kind, "message": e.message}
+        except Exception as e:
+            data, err = None, {"kind": "unknown", "message": str(e)[:120]}
+        _probe_cache.update(ts=_t.time(), data=data, error=err)
+    out.update(_probe_cache["data"] or {})
+    out["probe_error"] = _probe_cache["error"]
+    out["reachable"] = _probe_cache["data"] is not None
+    return out
+
+
+@router.post("/test")
+async def test_engine(request: Request):
+    """管理员连通/就绪自检：跑 doctor（含一次真实小请求用 --online 可选）。"""
+    user = _user(request)
+    if _role(user) != 0:
+        raise HTTPException(status_code=403, detail="仅管理员可执行引擎自检")
+    try:
+        doc = await asyncio.to_thread(runner.doctor, 40.0)
+    except runner.DtError as e:
+        return {"ok": False, "kind": e.kind, "message": e.message}
+    checks = doc.get("checks") or doc.get("items") or []
+    bad = [c for c in checks if isinstance(c, dict) and c.get("status") not in ("pass", "skip")]
+    if bad:
+        msg = "；".join(str(c.get("detail") or c.get("key"))[:80] for c in bad[:3])
+        return {"ok": False, "kind": "doctor", "message": f"自检未通过：{msg}"}
+    _probe_cache.update(ts=0.0, data=None, error=None)
+    return {"ok": True, "kind": "ok", "message": f"引擎就绪（{len(checks)} 项自检通过）"}
+
+
+# ── 教师端：个人生成 ──
+
+@router.post("/runs")
+async def create_run(request: Request):
+    user = _user(request)
+    _need_teacher(user)
+    _guard_enabled()
+    body = await request.json()
+    kind = str((body or {}).get("kind") or "research")
+    topic = str((body or {}).get("topic") or "").strip()
+    depth = str((body or {}).get("depth") or "quick")
+    if kind not in ("research", "visualize"):
+        raise HTTPException(status_code=400, detail="kind 仅支持 research / visualize")
+    if len(topic) < 4:
+        raise HTTPException(status_code=400, detail="请填写至少 4 个字的研究主题/可视化需求")
+    if len(topic) > 500:
+        raise HTTPException(status_code=400, detail="主题过长（上限 500 字）")
+    if depth not in ("quick", "standard"):
+        depth = "quick"
+    rid = service.enqueue(kind, topic, depth, user.get("username", ""),
+                          user.get("name") or user.get("username", ""), _role(user))
+    return {"status": "ok", "run": service.public_run(db.get_run(rid))}
+
+
+@router.get("/runs")
+async def list_runs(request: Request):
+    user = _user(request)
+    _need_teacher(user)
+    mine_only = _role(user) != 0
+    rows = db.list_runs(owner_user=user.get("username") if mine_only else None)
+    return {"runs": [service.public_run(r) for r in rows], "summary": service.summary()}
+
+
+@router.get("/runs/{rid}")
+async def get_run(rid: str, request: Request):
+    user = _user(request)
+    _need_student(user)
+    row = _own_or_admin(db.get_run(rid), user)
+    out = service.public_run(row)
+    if row.get("status") == "done":
+        out["result"] = await asyncio.to_thread(service.read_result, rid)
+    return out
+
+
+@router.post("/runs/{rid}/cancel")
+async def cancel_run(rid: str, request: Request):
+    user = _user(request)
+    _need_teacher(user)
+    row = _own_or_admin(db.get_run(rid), user)
+    if row.get("status") not in ("queued", "running"):
+        raise HTTPException(status_code=400, detail="任务已结束，无法取消")
+    await asyncio.to_thread(service.cancel, rid)
+    return {"status": "ok", "run": service.public_run(db.get_run(rid))}
+
+
+@router.delete("/runs/{rid}")
+async def delete_run(rid: str, request: Request):
+    import shutil
+    from pathlib import Path
+    from backend.config import STORAGE_DIR
+    user = _user(request)
+    _need_teacher(user)
+    row = _own_or_admin(db.get_run(rid), user)
+    if row.get("status") in ("queued", "running"):
+        await asyncio.to_thread(service.cancel, rid)
+    from backend.database import get_connection
+    with get_connection() as conn:
+        conn.execute("DELETE FROM dt_runs WHERE id=?", (rid,))
+        conn.commit()
+    try:
+        d = Path(STORAGE_DIR) / "dt_assets" / rid
+        if d.is_dir():
+            shutil.rmtree(d, ignore_errors=True)
+    except Exception:
+        pass
+    return {"status": "ok"}
+
+
+# ── 教师端：研学任务布置 ──
+
+@router.post("/assignments")
+async def create_assignment(request: Request):
+    user = _user(request)
+    _need_teacher(user)
+    _guard_enabled()
+    body = await request.json()
+    topic = str((body or {}).get("topic") or "").strip()
+    if len(topic) < 4:
+        raise HTTPException(status_code=400, detail="请填写研究任务主题")
+    grades = [str(x).strip() for x in ((body or {}).get("target_grades") or []) if str(x).strip()]
+    classes = [str(x).strip() for x in ((body or {}).get("target_classes") or []) if str(x).strip()]
+    if not grades:
+        raise HTTPException(status_code=400, detail="请至少选择一个年级")
+    depth = str((body or {}).get("depth") or "quick")
+    aid = db.create_assignment(topic, str((body or {}).get("brief") or "")[:1000],
+                               depth, ",".join(grades), ",".join(classes),
+                               (body or {}).get("deadline_at"), user.get("username", ""),
+                               user.get("name") or user.get("username", ""))
+    return {"status": "ok", "assignment": service.public_assignment(db.get_assignment(aid))}
+
+
+@router.get("/assignments")
+async def list_assignments(request: Request):
+    user = _user(request)
+    _need_teacher(user)
+    mine_only = _role(user) != 0
+    rows = db.list_assignments(user.get("username") if mine_only else None, active_only=False)
+    out = []
+    for a in rows:
+        runs = db.list_runs(assignment_id=a["id"], limit=500)
+        out.append(service.public_assignment(a, {
+            "run_total": len(runs),
+            "run_done": sum(1 for r in runs if r.get("status") == "done"),
+            "run_running": sum(1 for r in runs if r.get("status") in ("queued", "running")),
+            "run_failed": sum(1 for r in runs if r.get("status") in ("failed", "cancelled")),
+        }))
+    return {"assignments": out}
+
+
+@router.post("/assignments/{aid}/close")
+async def close_assignment(aid: str, request: Request):
+    user = _user(request)
+    _need_teacher(user)
+    a = db.get_assignment(aid)
+    if not a:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    if _role(user) != 0 and a.get("owner_user") != user.get("username"):
+        raise HTTPException(status_code=403, detail="只能操作自己布置的任务")
+    db.update_assignment(aid, status="closed")
+    return {"status": "ok"}
+
+
+@router.get("/assignments/{aid}/runs")
+async def assignment_runs(aid: str, request: Request):
+    user = _user(request)
+    _need_teacher(user)
+    a = db.get_assignment(aid)
+    if not a:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    if _role(user) != 0 and a.get("owner_user") != user.get("username"):
+        raise HTTPException(status_code=403, detail="只能查看自己布置的任务")
+    rows = db.list_runs(assignment_id=aid, limit=500)
+    return {"runs": [service.public_run(r) for r in rows]}
+
+
+# ── 学生端 ──
+
+@router.get("/student/assignments")
+async def student_assignments(request: Request):
+    user = _user(request)
+    _need_student(user)
+    if not cfg.for_student():
+        return {"assignments": [], "open": False}
+    return {"assignments": await asyncio.to_thread(service.assignments_for_student, user),
+            "open": True}
+
+
+@router.post("/student/runs")
+async def student_start(request: Request):
+    user = _user(request)
+    _need_student(user)
+    _guard_enabled()
+    body = await request.json()
+    aid = str((body or {}).get("assignment_id") or "")
+    a = db.get_assignment(aid)
+    if not a or a.get("status") != "active":
+        raise HTTPException(status_code=404, detail="研学任务不存在或已截止")
+    vis = {x["id"] for x in await asyncio.to_thread(service.assignments_for_student, user)}
+    if aid not in vis:
+        raise HTTPException(status_code=403, detail="该任务未共享给你")
+    mine = [r for r in db.list_runs(owner_user=user.get("username"), assignment_id=aid)
+            if r.get("status") in ("queued", "running", "done")]
+    if mine:
+        return {"status": "ok", "run": service.public_run(mine[0]), "reused": True}
+    rid = service.enqueue("research", a["topic"], a.get("depth") or "quick",
+                          user.get("username", ""), user.get("name") or user.get("username", ""),
+                          _role(user), aid)
+    return {"status": "ok", "run": service.public_run(db.get_run(rid))}

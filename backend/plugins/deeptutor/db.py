@@ -1,0 +1,177 @@
+"""研学伙伴 · 数据层（smartkb.db 内自管表，幂等建表）"""
+from __future__ import annotations
+
+import time
+import uuid
+from typing import Any
+
+from backend.database import get_connection
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS dt_assignments (
+    id TEXT PRIMARY KEY,
+    topic TEXT NOT NULL,
+    brief TEXT DEFAULT '',
+    depth TEXT DEFAULT 'quick',
+    target_grades TEXT DEFAULT '',
+    target_classes TEXT DEFAULT '',
+    deadline_at INTEGER,
+    status TEXT DEFAULT 'active',            -- active|closed
+    owner_user TEXT, owner_name TEXT,
+    created_at INTEGER, updated_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS dt_runs (
+    id TEXT PRIMARY KEY,
+    assignment_id TEXT DEFAULT '',
+    kind TEXT NOT NULL,                      -- research|visualize
+    topic TEXT NOT NULL,
+    depth TEXT DEFAULT 'quick',
+    status TEXT DEFAULT 'queued',            -- queued|running|done|failed|cancelled
+    stage TEXT DEFAULT '',
+    outline_count INTEGER DEFAULT 0,
+    result_path TEXT DEFAULT '',
+    result_len INTEGER DEFAULT 0,
+    error TEXT DEFAULT '',
+    owner_user TEXT, owner_name TEXT, owner_role INTEGER DEFAULT 1,
+    created_at INTEGER, started_at INTEGER, finished_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_dt_runs_status ON dt_runs(status);
+CREATE INDEX IF NOT EXISTS idx_dt_runs_owner ON dt_runs(owner_user);
+CREATE INDEX IF NOT EXISTS idx_dt_runs_assign ON dt_runs(assignment_id);
+"""
+
+_UPD_RUN = {"status", "stage", "outline_count", "result_path", "result_len",
+            "error", "started_at", "finished_at"}
+_UPD_ASSIGN = {"topic", "brief", "depth", "target_grades", "target_classes",
+               "deadline_at", "status"}
+
+
+def ensure_tables() -> None:
+    with get_connection() as conn:
+        conn.executescript(_SCHEMA)
+
+
+def now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def _id(p: str) -> str:
+    return p + "_" + uuid.uuid4().hex[:16]
+
+
+# ── assignments ──
+
+def create_assignment(topic: str, brief: str, depth: str, grades: str, classes: str,
+                      deadline_at: int | None, owner_user: str, owner_name: str) -> str:
+    aid = _id("dta")
+    ts = now_ms()
+    with get_connection() as conn:
+        conn.execute(
+            "INSERT INTO dt_assignments (id, topic, brief, depth, target_grades, target_classes,"
+            " deadline_at, owner_user, owner_name, created_at, updated_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (aid, topic, brief, depth, grades, classes, deadline_at, owner_user, owner_name, ts, ts))
+        conn.commit()
+    return aid
+
+
+def update_assignment(aid: str, **f: Any) -> None:
+    f = {k: v for k, v in f.items() if k in _UPD_ASSIGN}
+    if not f:
+        return
+    f["updated_at"] = now_ms()
+    sets = ", ".join(f"{k}=?" for k in f)
+    with get_connection() as conn:
+        conn.execute(f"UPDATE dt_assignments SET {sets} WHERE id=?", (*f.values(), aid))
+        conn.commit()
+
+
+def get_assignment(aid: str) -> dict | None:
+    with get_connection() as conn:
+        conn.row_factory = _rf
+        r = conn.execute("SELECT * FROM dt_assignments WHERE id=?", (aid,)).fetchone()
+        return dict(r) if r else None
+
+
+def list_assignments(owner_user: str | None = None, active_only: bool = True) -> list[dict]:
+    sql = "SELECT * FROM dt_assignments"
+    conds, args = [], []
+    if owner_user is not None:
+        conds.append("owner_user=?"); args.append(owner_user)
+    if active_only:
+        conds.append("status='active'")
+    if conds:
+        sql += " WHERE " + " AND ".join(conds)
+    sql += " ORDER BY created_at DESC LIMIT 200"
+    with get_connection() as conn:
+        conn.row_factory = _rf
+        return [dict(r) for r in conn.execute(sql, args).fetchall()]
+
+
+def delete_assignment(aid: str) -> None:
+    with get_connection() as conn:
+        conn.execute("DELETE FROM dt_assignments WHERE id=?", (aid,))
+        conn.commit()
+
+
+# ── runs ──
+
+def create_run(kind: str, topic: str, depth: str, owner_user: str, owner_name: str,
+               owner_role: int, assignment_id: str = "") -> str:
+    rid = _id("dtr")
+    ts = now_ms()
+    with get_connection() as conn:
+        conn.execute(
+            "INSERT INTO dt_runs (id, assignment_id, kind, topic, depth, owner_user,"
+            " owner_name, owner_role, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            (rid, assignment_id, kind, topic, depth, owner_user, owner_name, owner_role, ts))
+        conn.commit()
+    return rid
+
+
+def update_run(rid: str, **f: Any) -> None:
+    f = {k: v for k, v in f.items() if k in _UPD_RUN}
+    if not f:
+        return
+    sets = ", ".join(f"{k}=?" for k in f)
+    with get_connection() as conn:
+        conn.execute(f"UPDATE dt_runs SET {sets} WHERE id=?", (*f.values(), rid))
+        conn.commit()
+
+
+def get_run(rid: str) -> dict | None:
+    with get_connection() as conn:
+        conn.row_factory = _rf
+        r = conn.execute("SELECT * FROM dt_runs WHERE id=?", (rid,)).fetchone()
+        return dict(r) if r else None
+
+
+def list_runs(owner_user: str | None = None, assignment_id: str | None = None,
+              limit: int = 200) -> list[dict]:
+    sql = "SELECT * FROM dt_runs"
+    conds, args = [], []
+    if owner_user is not None:
+        conds.append("owner_user=?"); args.append(owner_user)
+    if assignment_id is not None:
+        conds.append("assignment_id=?"); args.append(assignment_id)
+    if conds:
+        sql += " WHERE " + " AND ".join(conds)
+    sql += " ORDER BY created_at DESC LIMIT ?"
+    args.append(limit)
+    with get_connection() as conn:
+        conn.row_factory = _rf
+        return [dict(r) for r in conn.execute(sql, args).fetchall()]
+
+
+def fetch_status_in(statuses: tuple[str, ...]) -> list[dict]:
+    marks = ",".join("?" for _ in statuses)
+    with get_connection() as conn:
+        conn.row_factory = _rf
+        rows = conn.execute(
+            f"SELECT * FROM dt_runs WHERE status IN ({marks}) ORDER BY created_at ASC",
+            statuses).fetchall()
+        return [dict(r) for r in rows]
+
+
+def _rf(cursor, row):
+    return {col[0]: row[i] for i, col in enumerate(cursor.description)}
