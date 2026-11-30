@@ -673,7 +673,7 @@ const GLOBAL_CONFIG_FIELDS: ConfigField[] = [
   // 升级前自动留底（backend/api/upgrade_router.py Step 1d）：默认关，关掉只保留配置守护快照
   { key: 'UPGRADE_AUTO_BACKUP', labelKey: 'field_UPGRADE_AUTO_BACKUP', descKey: 'field_UPGRADE_AUTO_BACKUP_desc', longDescKey: 'field_UPGRADE_AUTO_BACKUP_tip', type: 'boolean', group: 'upgrade', level: 'basic', required: false },
 
-// ══ ⑤ 插件 · 外部引擎 OpenMAIC（互动课堂；访问码走系统环境变量，不在此页存储）══
+// ══ ⑤ 插件 · 外部引擎 OpenMAIC（互动课堂；访问码双通道：本页优先，留空回落环境变量）══
 { key: 'OPENMAIC_API_KEY', labelKey: 'field_OPENMAIC_API_KEY', descKey: 'field_OPENMAIC_API_KEY_desc', longDescKey: 'field_OPENMAIC_API_KEY_tip', type: 'password', group: 'openmaic', level: 'basic', required: false, placeholderKey: 'ph_OPENMAIC_API_KEY' },
 { key: 'OPENMAIC_ENABLED', labelKey: 'field_OPENMAIC_ENABLED', descKey: 'field_OPENMAIC_ENABLED_desc', longDescKey: 'field_OPENMAIC_ENABLED_tip', type: 'boolean', group: 'openmaic', level: 'basic', required: false },
 { key: 'OPENMAIC_AUTO_ARCHIVE', labelKey: 'field_OPENMAIC_AUTO_ARCHIVE', descKey: 'field_OPENMAIC_AUTO_ARCHIVE_desc', type: 'boolean', group: 'openmaic', level: 'basic', required: false },
@@ -3258,15 +3258,15 @@ const SystemConfigPage: React.FC = () => {
                   }
                   extra={descNode(field)}
                 >
-                  // autoComplete=new-password 是唯一各家浏览器都认的“别替我填”信号，lp/1p 标记
-                  // 管密码管理器扩展。缺这层时 Edge 会把登录页存过的账号密码填进 API Key 框，
-                  // 一进页面就挂「1 项未保存」，管理员顺手点保存就把密钥写成登录密码（实测踩过）。
+                  {/* autoComplete=new-password 是各家浏览器都认的“别替我填”信号，lp/1p 标记管密码管理器扩展。
+                       缺这层时 Edge 会把登录页存过的账号密码填进 API Key 框，一进页面就挂「1 项未保存」，
+                       管理员顺手点保存就把密钥写成登录密码（实测踩过）。 */}
                   <Input.Password
                     autoComplete="new-password"
                     data-lpignore="true"
                     data-1p-ignore="true"
                     data-form-type="other"
-                    placeholder={apikeyStatus?.configured ? t('placeholder_notCover') : t('placeholder_enterApiKey')}
+                    placeholder={field.placeholderKey ? t(field.placeholderKey) : (apikeyStatus?.configured ? t('placeholder_notCover') : t('placeholder_enterApiKey'))}
                   />
                 </Form.Item>
               ) : field.type === 'tags' ? (
