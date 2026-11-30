@@ -98,5 +98,14 @@
   "unpubOk": "取消发布",
   "unpubDone": "已取消发布",
   "opFail": "操作失败",
-  "cancel": "取消"
+  "cancel": "取消",
+  "syncViews": "同步访问数据",
+  "syncViewsTip": "从云端拉取每节课的累计访问次数（生成后每 15 分钟也会自动对账）",
+  "syncDone": "已对账 {{checked}} 节，更新 {{updated}} 条",
+  "syncFail": "对账失败",
+  "fAll": "全部",
+  "fActive": "进行中",
+  "fDone": "已完成",
+  "fFailed": "失败",
+  "viewsTip": "云端累计访问（15 分钟自动对账）"
 }

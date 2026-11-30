@@ -136,13 +136,20 @@ async def test_connection(request: Request):
 # ── 课堂任务 CRUD ──
 
 @router.get("/classrooms")
-async def list_classrooms(request: Request):
+async def list_classrooms(request: Request, page: int = 1, page_size: int = 10,
+                          status: str = ""):
     user = _user(request)
     _need_editor(user)
     mine_only = _role(user) != 0
-    rows = db.list_rows(user.get("username") if mine_only else None)
+    page = max(1, int(page or 1))
+    page_size = max(1, min(int(page_size or 10), 50))
+    owner = user.get("username") if mine_only else None
+    total = db.count_rows(owner, status or None)
+    rows = db.list_rows(owner, limit=page_size, offset=(page - 1) * page_size,
+                        status=status or None)
     queued_ids = {r["id"]: i + 1 for i, r in enumerate(db.fetch_status_in(("queued",)))}
     return {"classrooms": [service.public_row(r, queued_ids.get(r["id"])) for r in rows],
+            "total": total, "page": page, "page_size": page_size,
             "summary": service.summary()}
 
 
@@ -252,6 +259,22 @@ async def delete_classroom(row_id: str, request: Request, purge_local: bool = Tr
     db.delete_row(row_id)
     logger.info(f"[openmaic] 删除本地任务 {row_id}（云端课程库保留，可登录 open.maic.chat 管理）")
     return {"status": "ok"}
+
+
+# ── viewCount 手动对账（教师端"同步访问数据"按钮；轮询器另有 15 分钟自动档）──
+
+@router.post("/reconcile")
+async def reconcile(request: Request):
+    user = _user(request)
+    _need_editor(user)
+    _guard_enabled()
+    if not cfg.configured():
+        raise HTTPException(status_code=400, detail="未配置访问码，无法对账")
+    try:
+        out = await asyncio.to_thread(service.reconcile_view_counts, True)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"对账失败：{e}")
+    return {"status": "ok", **out}
 
 
 # ── 发布到班级（复用资源中心 + 共享规则；学生端零新增入口）──

@@ -98,5 +98,14 @@
   "unpubOk": "Unpublish",
   "unpubDone": "Unpublished",
   "opFail": "Operation failed",
-  "cancel": "Cancel"
+  "cancel": "Cancel",
+  "syncViews": "Sync views",
+  "syncViewsTip": "Pull cumulative view counts from cloud (also auto-reconciled every 15 min)",
+  "syncDone": "Reconciled {{checked}} lessons, {{updated}} updated",
+  "syncFail": "Reconcile failed",
+  "fAll": "All",
+  "fActive": "Active",
+  "fDone": "Done",
+  "fFailed": "Failed",
+  "viewsTip": "Cloud total views (auto-reconciled every 15 min)"
 }

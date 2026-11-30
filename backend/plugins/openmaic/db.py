@@ -51,6 +51,10 @@ def ensure_tables() -> None:
             ("published", "INTEGER DEFAULT 0"),
             ("resource_id", "INTEGER DEFAULT 0"),
             ("share_desc", "TEXT DEFAULT ''"),
+            ("view_count", "INTEGER DEFAULT 0"),
+            ("viewer_count", "INTEGER DEFAULT 0"),
+            ("cloud_view_count", "INTEGER DEFAULT 0"),
+            ("reconciled_at", "INTEGER DEFAULT 0"),
         ):
             try:
                 conn.execute(f"ALTER TABLE openmaic_classrooms ADD COLUMN {col} {ddl}")
@@ -82,7 +86,8 @@ def insert_row(requirement: str, owner_user: str, owner_name: str,
 
 _UPDATABLE = {"job_id", "run_id", "stage_id", "status", "step", "scenes_done", "scenes_total",
               "result_url", "warning", "error", "retryable", "archive_state", "archive_path",
-              "last_error", "finished_at", "published", "resource_id", "share_desc"}
+              "last_error", "finished_at", "published", "resource_id", "share_desc",
+              "view_count", "viewer_count", "cloud_view_count", "reconciled_at"}
 
 
 def update_row(rid: str, **fields: Any) -> None:
@@ -103,17 +108,31 @@ def get_row(rid: str) -> dict | None:
         return dict(r) if r else None
 
 
-def list_rows(owner_user: str | None = None, limit: int = 100) -> list[dict]:
-    sql = "SELECT * FROM openmaic_classrooms"
-    args: list = []
+def _where(owner_user: str | None, status: str | None) -> tuple[str, list]:
+    conds, args = [], []
     if owner_user is not None:
-        sql += " WHERE owner_user=?"
-        args.append(owner_user)
-    sql += " ORDER BY created_at DESC LIMIT ?"
-    args.append(limit)
+        conds.append("owner_user=?"); args.append(owner_user)
+    if status == "active":
+        conds.append("status IN ('queued','running')")
+    elif status in ("queued", "running", "succeeded", "failed"):
+        conds.append("status=?"); args.append(status)
+    return (" WHERE " + " AND ".join(conds)) if conds else "", args
+
+
+def list_rows(owner_user: str | None = None, limit: int = 100, offset: int = 0,
+              status: str | None = None) -> list[dict]:
+    w, args = _where(owner_user, status)
+    sql = "SELECT * FROM openmaic_classrooms" + w + " ORDER BY created_at DESC LIMIT ? OFFSET ?"
     with get_connection() as conn:
         conn.row_factory = _row_factory
-        return [dict(r) for r in conn.execute(sql, args).fetchall()]
+        return [dict(r) for r in conn.execute(sql, args + [limit, offset]).fetchall()]
+
+
+def count_rows(owner_user: str | None = None, status: str | None = None) -> int:
+    w, args = _where(owner_user, status)
+    with get_connection() as conn:
+        r = conn.execute("SELECT COUNT(*) FROM openmaic_classrooms" + w, args).fetchone()
+        return int(r[0]) if r else 0
 
 
 def fetch_status_in(statuses: tuple[str, ...]) -> list[dict]:

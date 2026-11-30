@@ -55,7 +55,8 @@ def public_row(row: dict, position: int | None = None) -> dict:
         "id", "job_id", "run_id", "stage_id", "requirement", "status", "step",
         "scenes_done", "scenes_total", "result_url", "warning", "error", "retryable",
         "archive_state", "owner_user", "owner_name", "course_node_id", "last_error",
-        "created_at", "updated_at", "finished_at", "published", "resource_id", "share_desc")}
+        "created_at", "updated_at", "finished_at", "published", "resource_id", "share_desc",
+        "view_count", "viewer_count", "cloud_view_count", "reconciled_at")}
     out["engine"] = "openmaic"
     if position is not None:
         out["queue_position"] = position
@@ -128,6 +129,11 @@ async def _poller_loop() -> None:
 async def _tick() -> None:
     await _dispatch_queued()
     await _advance_running()
+    # 低频顺带：viewCount 云端对账（间隔内直接跳过，不产生额外请求）
+    try:
+        await asyncio.to_thread(reconcile_view_counts)
+    except Exception as e:
+        logger.debug(f"[openmaic] 对账异常（忽略）: {e}")
 
 
 async def _dispatch_queued() -> None:
@@ -454,3 +460,84 @@ def unpublish(row_id: str) -> None:
     except Exception:
         pass
     logger.info(f"[openmaic] 已取消发布 {row_id}")
+
+
+# ── viewCount 云端对账回流（GET /api/stages → 本地记录；轮询器每 15 分钟顺带跑）──
+
+_last_reconcile_ts: float = 0.0
+RECONCILE_INTERVAL = 900  # 秒
+
+
+def reconcile_view_counts(force: bool = False) -> dict:
+    """访问统计对账：
+    - 权威来源=本地 resource_view_logs（学生每次打开入口页由 files_router 自动记录）
+    - 云端 viewCount 仅作参考字段（实测匿名访问不计数，仅账号内浏览才涨）
+    """
+    global _last_reconcile_ts
+    import time as _t
+    if not force and (_t.time() - _last_reconcile_ts) < RECONCILE_INTERVAL:
+        return {"checked": 0, "updated": 0, "skipped": "interval"}
+    rows = [r for r in db.list_rows(limit=500) if r.get("stage_id")]
+    now_ms = db.now_ms()
+    updated = 0
+    # 本地日志聚合（一条 SQL 全量）
+    local_stats: dict[str, tuple[int, int]] = {}
+    try:
+        from backend.database import execute_query
+        for fp, total, uniq in execute_query(
+            """SELECT file_path, COUNT(*), COUNT(DISTINCT student_username)
+               FROM resource_view_logs WHERE resource_type='html' AND file_path LIKE '%openmaic_%'
+               GROUP BY file_path"""
+        ):
+            local_stats[str(fp or "")] = (int(total or 0), int(uniq or 0))
+    except Exception as e:
+        logger.warning(f"[openmaic] 本地访问聚合失败: {e}")
+    # 云端 viewCount
+    cloud: dict[str, int] = {}
+    cloud_ok = False
+    if cfg.configured():
+        try:
+            for st in client.list_stages():
+                if isinstance(st, dict) and st.get("id"):
+                    cloud[str(st["id"])] = int(st.get("viewCount") or 0)
+            cloud_ok = True
+        except client.MaicError as e:
+            logger.info(f"[openmaic] 云端对账跳过（{e.kind}），仅刷本地统计")
+    for r in rows:
+        fields: dict = {"reconciled_at": now_ms}
+        # 未发布/已撤回：入口页已不存在，历史统计清零，避免卡片挂着过期数字
+        if not int(r.get("published") or 0):
+            if int(r.get("view_count") or 0) or int(r.get("viewer_count") or 0):
+                fields.update(view_count=0, viewer_count=0)
+                db.update_row(r["id"], **fields)
+            else:
+                db.update_row(r["id"], **fields)
+            continue
+        # 入口页 file_path 从发布记录反查（resource_id → shared_resources）
+        fp = ""
+        if int(r.get("resource_id") or 0) > 0:
+            fp = _file_path_of_resource(int(r["resource_id"]))
+        if fp and fp in local_stats:
+            total, uniq = local_stats[fp]
+            if total != int(r.get("view_count") or 0) or uniq != int(r.get("viewer_count") or 0):
+                fields["view_count"] = total
+                fields["viewer_count"] = uniq
+        if cloud_ok and r.get("stage_id") and r["stage_id"] in cloud:
+            fields["cloud_view_count"] = cloud[r["stage_id"]]
+        if len(fields) > 1:
+            db.update_row(r["id"], **fields)
+            updated += 1
+        else:
+            db.update_row(r["id"], reconciled_at=now_ms)
+    _last_reconcile_ts = _t.time()
+    logger.info(f"[openmaic] 访问对账完成: checked={len(rows)} updated={updated} cloud_ok={cloud_ok}")
+    return {"checked": len(rows), "updated": updated, "cloud": cloud_ok}
+
+
+def _file_path_of_resource(resource_id: int) -> str:
+    try:
+        from backend.database import execute_query
+        r = execute_query("SELECT file_path FROM shared_resources WHERE id=?", (resource_id,))
+        return str(r[0][0]) if r and r[0][0] else ""
+    except Exception:
+        return ""
