@@ -266,9 +266,10 @@ export function demoteUnsupported(src: string): string {
       KNOWN_ENVS.has(env) ? whole : body)
   const cleanSpan = (body: string) => {
     let b = stripUnknownEnv(body)
-    b = b.replace(/\\([A-Za-z]+)\s*\{([^{}]*)\}/g, (whole, cmd: string, arg: string) =>
+    // 注意 (?<!\\) ：`\\` 是换行命令，别把它的第二个反斜杠当成命令开头
+    b = b.replace(/(?<!\\)\\([A-Za-z]+)\s*\{([^{}]*)\}/g, (whole, cmd: string, arg: string) =>
       LATEX_CMDS.has(cmd) || cmd === 'begin' || cmd === 'end' ? whole : arg)
-    b = b.replace(/\\([A-Za-z]+)/g, (whole, cmd: string) => (LATEX_CMDS.has(cmd) ? whole : ''))
+    b = b.replace(/(?<!\\)\\([A-Za-z]+)/g, (whole, cmd: string) => (LATEX_CMDS.has(cmd) ? whole : ''))
     return b
   }
   const spans = mathSpans(src)
