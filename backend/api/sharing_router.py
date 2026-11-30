@@ -1478,7 +1478,7 @@ async def received_shares(request: Request, include_self: bool = False):
             _tc = str(r[8] or "").strip()
             if not _tg and not _tc and (_tu == {username} or not _tu):
                 continue
-        if _om_student_open is False and '/openmaic_' in str(r[2] or ''):
+        if _om_student_open is False and ('/openmaic_' in str(r[2] or '') or '_互动课堂' in str(r[2] or '')):
             continue
         filtered.append(r)
     rows = filtered
