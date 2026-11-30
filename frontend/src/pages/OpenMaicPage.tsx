@@ -4,12 +4,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  Alert, Button, Card, Drawer, Empty, Input, Modal, Pagination, Progress, Segmented, Space, Tag, Tooltip, Typography,
+  Alert, Button, Card, Checkbox, Collapse, Drawer, Empty, Input, Modal, Pagination, Progress, Segmented, Space, Tag, Tooltip, Typography,
 } from 'antd'
 import { message, modalApi } from '../utils/feedback'
 import {
   CopyOutlined, DeleteOutlined, ExportOutlined, EyeOutlined, ReloadOutlined, RobotOutlined,
-  ThunderboltOutlined,
+  SyncOutlined, ThunderboltOutlined,
 } from '@ant-design/icons'
 import { openmaicApi } from '../api/openmaic'
 import ActivityScopeSelector from '../components/ActivityScopeSelector'
@@ -25,6 +25,12 @@ const TEMPLATES = [
   { key: 'review', suffix: '为{年级}学生制作一节《{单元}》复习整理课：知识导图式串讲，易混点对比，含单元自测' },
   { key: 'lab', suffix: '为{年级}学生制作一节《{实验/主题}》探究实验课：情境导入→方案推演→动手仿真→结论' },
 ]
+
+const fmtDur = (ms: number) => {
+  const s = Math.max(0, Math.round(ms / 1000))
+  return s >= 60 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${s} 秒`
+}
+const SCENE_TYPES: Record<string, string> = { slide: '幻灯片', quiz: '测验', simulation: '仿真互动', pbl: '项目式', whiteboard: '白板' }
 
 const fmtTime = (ms?: number) => (ms ? new Date(ms).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '')
 
@@ -49,6 +55,8 @@ export default function OpenMaicPage() {
   const [submitting, setSubmitting] = useState(false)
   const [archiveOpen, setArchiveOpen] = useState<OpenmaicClassroom | null>(null)
   const [archiveJson, setArchiveJson] = useState('')
+  const [archiveData, setArchiveData] = useState<any>(null)
+  const taRef = useRef<any>(null)
   const subsRef = useRef<Record<string, () => void>>({})
   // 发布弹窗
   const [pubRow, setPubRow] = useState<OpenmaicClassroom | null>(null)
@@ -71,7 +79,12 @@ export default function OpenMaicPage() {
     }
   }, [])
 
-  useEffect(() => { refresh(); const tm = setInterval(refresh, 8000); return () => clearInterval(tm) }, [refresh, listPage, listStatus])
+  useEffect(() => {
+    refresh()
+    const active = rows.some(r => r.status === 'queued' || r.status === 'running')
+    const tm = setInterval(refresh, active ? 5000 : 20000)
+    return () => clearInterval(tm)
+  }, [refresh, listPage, listStatus, rows.map(r => r.status).join(',')])
 
   // 活跃任务挂 SSE（列表轮询兜底，断流不影响状态更新）
   useEffect(() => {
@@ -90,9 +103,36 @@ export default function OpenMaicPage() {
     })
   }, [rows.map(r => r.id + r.status).join('|')])
 
+  const applyTemplate = (tp: { key: string; suffix: string }) => {
+    const text = t(`tpl.${tp.key}`, '主题：') + tp.suffix
+    setReq(text)
+    setTimeout(() => {
+      const el = taRef.current?.resizableTextArea?.textArea as HTMLTextAreaElement | undefined
+      if (!el) return
+      el.focus()
+      const m = text.match(/\{[^}]+\}/)
+      if (m) { const i0 = text.indexOf(m[0]); el.setSelectionRange(i0, i0 + m[0].length) }
+    }, 0)
+  }
+
   const submit = async () => {
     const text = req.trim()
     if (text.length < 4) { message.warning(t('needLonger', '请至少写 4 个字：讲什么、给谁上、讲到什么程度')); return }
+    const ph = text.match(/\{[^}]+\}/g)
+    if (ph && ph.length > 0) {
+      modalApi.confirm({
+        title: t('phTitle', '还有占位符未替换'),
+        content: t('phBody', '检测到 {n} 处花括号占位（如 {first}）。可返回替换（选中文字直接输入即可），或一键去掉花括号按当前内容提交。',
+          { n: ph.length, first: ph[0] }),
+        okText: t('phOk', '去掉花括号提交'), cancelText: t('phBack', '返回修改'),
+        onOk: () => doSubmit(text.replace(/[{}]/g, '')),
+      })
+      return
+    }
+    await doSubmit(text)
+  }
+
+  const doSubmit = async (text: string) => {
     setSubmitting(true)
     try {
       const row = await openmaicApi.create(text)
@@ -156,14 +196,14 @@ export default function OpenMaicPage() {
   }
 
   const showArchive = async (row: OpenmaicClassroom) => {
-    setArchiveOpen(row); setArchiveJson(t('loading', '加载中…'))
+    setArchiveOpen(row); setArchiveJson(t('loading', '加载中…')); setArchiveData(null)
     try {
       setArchiveJson(JSON.stringify(await openmaicApi.archive(row.id), null, 1))
     } catch {
       // 未归档 → 触发一次回收再读
       try {
         await openmaicApi.runArchive(row.id)
-        setArchiveJson(JSON.stringify(await openmaicApi.archive(row.id), null, 1))
+        { const a = await openmaicApi.archive(row.id); setArchiveData(a); setArchiveJson(JSON.stringify(a, null, 1)) }
       } catch (e2: any) {
         setArchiveJson(String(e2?.response?.data?.detail || e2?.message))
       }
@@ -177,6 +217,8 @@ export default function OpenMaicPage() {
     if (status.reachable === false) return <Tag color="red">{status.probe_error?.message || t('unreachable', '云端不可达')}</Tag>
     return <Tag color="green">{t('ready', '就绪')}</Tag>
   }
+
+  const sceneType = (ty?: string) => SCENE_TYPES[ty || ''] || (ty || '场景')
 
   const activeCount = rows.filter(r => r.status === 'queued' || r.status === 'running').length
 
@@ -193,7 +235,7 @@ export default function OpenMaicPage() {
         )}
         <Button size="small" icon={<ReloadOutlined />} onClick={refresh}>{t('refresh', '刷新')}</Button>
         <Tooltip title={t('syncViewsTip', '汇总学生访问次数（本地入口日志为主，云端参考值一并更新）')}>
-          <Button size="small" icon={<EyeOutlined />} loading={syncing} onClick={doSync}>{t('syncViews', '刷新访问统计')}</Button>
+          <Button size="small" type="text" icon={<SyncOutlined spin={syncing} />} onClick={doSync} aria-label={t('syncViews', '刷新访问统计')} />
         </Tooltip>
       </Space>
 
@@ -211,7 +253,7 @@ export default function OpenMaicPage() {
               <Space wrap size={4}>
                 {TEMPLATES.map(tp => (
                   <Tag key={tp.key} style={{ cursor: 'pointer' }} color="blue"
-                    onClick={() => setReq(t(`tpl.${tp.key}`, '主题：') + tp.suffix)}>
+                    onClick={() => applyTemplate(tp)}>
                     {t(`tplName.${tp.key}`, tp.key)}
                   </Tag>
                 ))}
@@ -222,7 +264,9 @@ export default function OpenMaicPage() {
               <Alert type="warning" showIcon message={t('egressNote', '提交后，需求描述将发送至 open.maic.chat 云端生成（通常 2~15 分钟，场景越多越久）')} />
               <Button type="primary" icon={<ThunderboltOutlined />} loading={submitting}
                 disabled={!status?.enabled || !status?.configured} onClick={submit} block>
-                {t('submitBtn', '生成互动课堂')}
+                {(status && status.today_used >= status.today_limit)
+                  ? t('quotaOutBtn', '今日额度已用完（提交后排队至次日）')
+                  : t('submitBtn', '生成互动课堂')}
               </Button>
             </Space>
           </Card>
@@ -254,11 +298,14 @@ export default function OpenMaicPage() {
                         : r.status === 'queued' ? 'orange' : 'blue'}>
                         {t(`st.${r.status}`, r.status)}
                       </Tag>
-                      <Text ellipsis style={{ maxWidth: 260 }}>{r.requirement}</Text>
+                      <Tooltip title={r.requirement}><Text ellipsis style={{ maxWidth: 280 }}>{r.title || r.requirement}</Text></Tooltip>
                     </Space>
                   }
                   extra={
                     <Space size={8}>
+                      {r.status === 'succeeded' && r.finished_at && r.created_at ? (
+                        <Text type="secondary" style={{ fontSize: 12 }}>{t('took', '用时 {{t}}', { t: fmtDur(r.finished_at - r.created_at) })}</Text>
+                      ) : null}
                       {(r.view_count ?? 0) > 0 && (
                         <Tooltip title={t('viewsTip2', '学生访问统计（{{n}} 次/{{u}} 人，15 分钟自动对账）', { n: r.view_count, u: r.viewer_count ?? 0 })}>
                           <Text type="secondary" style={{ fontSize: 12 }}><EyeOutlined /> {r.view_count} 次 · {r.viewer_count ?? 0} 人</Text>
@@ -284,7 +331,7 @@ export default function OpenMaicPage() {
                       <Space wrap>
                         <Button type="primary" size="small" icon={<ExportOutlined />}
                           onClick={() => window.open(r.result_url, '_blank')}>{t('open', '打开课堂')}</Button>
-                        <Tooltip title={t('copyLink', '复制课堂链接')}>
+                        <Tooltip title={t('copyWarn', '链接即通行证：拿到链接的人都能打开。课堂使用请点「发布给学生」，别直接转发链接')}>
                           <Button size="small" icon={<CopyOutlined />} onClick={() => {
                             navigator.clipboard?.writeText(r.result_url || '')
                             message.success(t('copied', '已复制'))
@@ -306,12 +353,22 @@ export default function OpenMaicPage() {
                           {r.archive_state === 'doc_archived' ? t('viewArchive', '查看内容存档') : t('fetchArchive', '存档课堂内容')}
                         </Button>
                         <Button size="small" danger icon={<DeleteOutlined />} onClick={() =>
-                          modalApi.confirm({
-                            title: t('delTitle', '删除该课堂任务记录？'),
-                            content: t('delBody', '仅删除本地记录与归档；云端课程库保留（可登录 open.maic.chat 管理）。'),
-                            okText: t('del', '删除'), okButtonProps: { danger: true },
-                            onOk: async () => { await openmaicApi.remove(r.id); refresh() },
-                          })
+                          {
+                            let purgeCloud = false
+                            modalApi.confirm({
+                              title: t('delTitle', '删除该课堂任务记录？'),
+                              content: (
+                                <div>
+                                  <div style={{ marginBottom: 8 }}>{t('delBody2', '将删除本地记录、归档与发布入口。')}</div>
+                                  <Checkbox onChange={e => { purgeCloud = e.target.checked }}>
+                                    {t('delCloudOpt', '同时删除云端课程（open.maic.chat 上不可恢复）')}
+                                  </Checkbox>
+                                </div>
+                              ),
+                              okText: t('del', '删除'), okButtonProps: { danger: true },
+                              onOk: async () => { await openmaicApi.remove(r.id, purgeCloud); refresh() },
+                            })
+                          }
                         }>{t('del', '删除')}</Button>
                       </Space>
                     </Space>
@@ -357,7 +414,24 @@ export default function OpenMaicPage() {
       <Drawer title={t('archiveTitle', '课堂内容存档')} width={720} open={!!archiveOpen}
         onClose={() => setArchiveOpen(null)}>
         <Paragraph type="secondary" style={{ fontSize: 12 }}>{t('archiveNote', '课堂大纲与场景内容存档，可用于备份与离线迁移。')}</Paragraph>
-        <pre style={{ maxHeight: '70vh', overflow: 'auto', background: 'rgba(0,0,0,.04)', padding: 12, borderRadius: 8 }}>{archiveJson}</pre>
+        {archiveData ? (
+          <Space direction="vertical" style={{ width: '100%' }} size={6}>
+            {((archiveData.scenes?.scenes || []) as any[])
+              .slice().sort((a, b) => (a.order || 0) - (b.order || 0))
+              .map((sc, i) => (
+                <div key={sc.id || i} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <Tag color="blue" style={{ marginInlineEnd: 0 }}>{i + 1}</Tag>
+                  <Tag style={{ marginInlineEnd: 0 }}>{sceneType(sc.type)}</Tag>
+                  <Text ellipsis style={{ flex: 1 }}>{sc.title || ''}</Text>
+                </div>
+              ))}
+            {!(archiveData.scenes?.scenes || []).length && <Text type="secondary">{t('noScenes', '暂无场景数据')}</Text>}
+            <Collapse size="small" style={{ marginTop: 8 }} items={[{
+              key: 'raw', label: t('rawJson', '原始存档数据'),
+              children: <pre style={{ maxHeight: '48vh', overflow: 'auto', background: 'rgba(0,0,0,.04)', padding: 10, borderRadius: 6, fontSize: 12 }}>{archiveJson}</pre>,
+            }]} />
+          </Space>
+        ) : <pre style={{ maxHeight: '70vh', overflow: 'auto', background: 'rgba(0,0,0,.04)', padding: 12, borderRadius: 8 }}>{archiveJson}</pre>}
       </Drawer>
     </div>
   )

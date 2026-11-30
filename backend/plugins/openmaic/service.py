@@ -56,7 +56,7 @@ def public_row(row: dict, position: int | None = None) -> dict:
         "scenes_done", "scenes_total", "result_url", "warning", "error", "retryable",
         "archive_state", "owner_user", "owner_name", "course_node_id", "last_error",
         "created_at", "updated_at", "finished_at", "published", "resource_id", "share_desc",
-        "view_count", "viewer_count", "cloud_view_count", "reconciled_at")}
+        "view_count", "viewer_count", "cloud_view_count", "reconciled_at", "title")}
     out["engine"] = "openmaic"
     if position is not None:
         out["queue_position"] = position
@@ -277,7 +277,9 @@ def archive_doc(row_id: str) -> str:
         "scene_count": len(ids), "archived_at": db.now_ms(), "source": row.get("result_url") or "",
     }, ensure_ascii=False, indent=1), encoding="utf-8")
     rel = str(out.relative_to(Path(STORAGE_DIR)))
-    _set(row, archive_state="doc_archived", archive_path=rel)
+    cloud_title = str(((stage or {}).get("stage") or {}).get("name") or "").strip()
+    _set(row, archive_state="doc_archived", archive_path=rel,
+         **({"title": cloud_title} if cloud_title else {}))
     logger.info(f"[openmaic] 正文归档完成 {row_id} scenes={len(ids)}")
     return str(out)
 
@@ -341,7 +343,9 @@ def _esc(x: str) -> str:
 
 
 def _lesson_title(row: dict) -> str:
-    """优先归档 index.json 的云端标题；没有就取需求前 24 字。"""
+    """优先 title 列（归档/对账回写）；其次归档 index.json；最后需求前 24 字。"""
+    if str(row.get("title") or "").strip():
+        return str(row["title"]).strip()
     try:
         if row.get("archive_path"):
             from backend.config import STORAGE_DIR
@@ -509,31 +513,32 @@ def reconcile_view_counts(force: bool = False) -> dict:
         try:
             for st in client.list_stages():
                 if isinstance(st, dict) and st.get("id"):
-                    cloud[str(st["id"])] = int(st.get("viewCount") or 0)
+                    cloud[str(st["id"])] = st
             cloud_ok = True
         except client.MaicError as e:
             logger.info(f"[openmaic] 云端对账跳过（{e.kind}），仅刷本地统计")
     for r in rows:
         fields: dict = {"reconciled_at": now_ms}
-        # 未发布/已撤回：入口页已不存在，历史统计清零，避免卡片挂着过期数字
-        if not int(r.get("published") or 0):
-            if int(r.get("view_count") or 0) or int(r.get("viewer_count") or 0):
-                fields.update(view_count=0, viewer_count=0)
-                db.update_row(r["id"], **fields)
-            else:
-                db.update_row(r["id"], **fields)
-            continue
+        published = bool(int(r.get("published") or 0))
         # 入口页 file_path 从发布记录反查（resource_id → shared_resources）
         fp = ""
-        if int(r.get("resource_id") or 0) > 0:
+        if published and int(r.get("resource_id") or 0) > 0:
             fp = _file_path_of_resource(int(r["resource_id"]))
         if fp and fp in local_stats:
             total, uniq = local_stats[fp]
             if total != int(r.get("view_count") or 0) or uniq != int(r.get("viewer_count") or 0):
                 fields["view_count"] = total
                 fields["viewer_count"] = uniq
+        # 未发布/已撤回：入口页已不存在，历史统计清零，避免卡片挂着过期数字
+        if not published:
+            if int(r.get("view_count") or 0) or int(r.get("viewer_count") or 0):
+                fields.update(view_count=0, viewer_count=0)
         if cloud_ok and r.get("stage_id") and r["stage_id"] in cloud:
-            fields["cloud_view_count"] = cloud[r["stage_id"]]
+            stg = cloud[r["stage_id"]]
+            fields["cloud_view_count"] = int(stg.get("viewCount") or 0)
+            cname = str(stg.get("name") or "").strip()
+            if cname and cname != str(r.get("title") or ""):
+                fields["title"] = cname
         if len(fields) > 1:
             db.update_row(r["id"], **fields)
             updated += 1

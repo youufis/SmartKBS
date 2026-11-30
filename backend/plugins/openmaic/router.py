@@ -244,10 +244,20 @@ async def retry_classroom(row_id: str, request: Request):
 
 
 @router.delete("/classrooms/{row_id}")
-async def delete_classroom(row_id: str, request: Request, purge_local: bool = True):
+async def delete_classroom(row_id: str, request: Request, purge_local: bool = True,
+                           purge_cloud: bool = False):
     user = _user(request)
     _need_editor(user)
     row = _require_row(row_id, user)
+    cloud_note = ""
+    if purge_cloud and row.get("stage_id"):
+        try:
+            await asyncio.to_thread(client.delete_stage, row["stage_id"])
+            cloud_note = "cloud_deleted"
+        except client.MaicError as e:
+            if e.kind not in ("not_found",):
+                raise HTTPException(status_code=502, detail=f"云端删除失败：{e.message}（本地未删除，可稍后重试）")
+            cloud_note = "cloud_already_gone"
     db.update_row(row_id, status="deleted")
     if purge_local and row.get("archive_path"):
         try:
@@ -258,8 +268,8 @@ async def delete_classroom(row_id: str, request: Request, purge_local: bool = Tr
         except Exception:
             pass
     db.delete_row(row_id)
-    logger.info(f"[openmaic] 删除本地任务 {row_id}（云端课程库保留，可登录 open.maic.chat 管理）")
-    return {"status": "ok"}
+    logger.info(f"[openmaic] 删除本地任务 {row_id}（cloud={cloud_note or 'kept'}）")
+    return {"status": "ok", "cloud": cloud_note or "kept"}
 
 
 # ── 学生端闸门（跳转页脚本调用；任何登录用户可查）──

@@ -186,3 +186,9 @@ def delete_material(material_id: str) -> dict:
         if e.kind == KIND_NOT_FOUND:
             return {"deleted": True, "already": True}   # 24h TTL 已回收
         raise
+
+
+def delete_stage(stage_id: str) -> dict:
+    """删除云端课程（实测端点存在且幂等：不存在也返回 ok）。"""
+    _, b = _request("DELETE", f"/api/stages/{stage_id}", timeout=25.0)
+    return b if isinstance(b, dict) else {}

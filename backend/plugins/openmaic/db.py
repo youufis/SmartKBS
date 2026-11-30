@@ -51,6 +51,7 @@ def ensure_tables() -> None:
             ("published", "INTEGER DEFAULT 0"),
             ("resource_id", "INTEGER DEFAULT 0"),
             ("share_desc", "TEXT DEFAULT ''"),
+            ("title", "TEXT DEFAULT ''"),
             ("view_count", "INTEGER DEFAULT 0"),
             ("viewer_count", "INTEGER DEFAULT 0"),
             ("cloud_view_count", "INTEGER DEFAULT 0"),
@@ -86,7 +87,7 @@ def insert_row(requirement: str, owner_user: str, owner_name: str,
 
 _UPDATABLE = {"job_id", "run_id", "stage_id", "status", "step", "scenes_done", "scenes_total",
               "result_url", "warning", "error", "retryable", "archive_state", "archive_path",
-              "last_error", "finished_at", "published", "resource_id", "share_desc",
+              "last_error", "finished_at", "published", "resource_id", "share_desc", "title",
               "view_count", "viewer_count", "cloud_view_count", "reconciled_at"}
 
 
