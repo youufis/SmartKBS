@@ -53,7 +53,7 @@ _TAG_RE = re.compile(r"<[^>]+>")
 _STYLE_RE = re.compile(r"<(style|script)[^>]*>.*?</\1>", re.I | re.S)
 _BLOCK_RE = re.compile(r"</?(p|div|li|h[1-6]|tr|section|br)[^>]*>", re.I)
 _FONT_RE = re.compile(r"font-size:\s*(\d+(?:\.\d+)?)px", re.I)
-_ENTITIES = {"&nbsp;": " ", "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'"}
+_ENTITIES = {"&nbsp;": " ", "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&apos;": "'"}
 
 
 def _esc(x: Any) -> str:
@@ -67,6 +67,7 @@ def _lines(raw: Any) -> list[str]:
     t = _TAG_RE.sub(" ", t)
     for k, v in _ENTITIES.items():
         t = t.replace(k, v)
+    t = re.sub(r"&#x([0-9a-fA-F]+);", lambda m: chr(int(m.group(1), 16)), t)
     t = re.sub(r"&#(\d+);", lambda m: chr(int(m.group(1))), t)
     return [re.sub(r"\s+", " ", s).strip() for s in t.split("\n") if re.sub(r"\s+", " ", s).strip()]
 

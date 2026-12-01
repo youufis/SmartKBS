@@ -40,6 +40,10 @@ type MatItem = {
   materialId?: string; extraction?: string; error?: string
 }
 
+let matSeq = 0
+/** 附件队列的本地 key：放在模块作用域生成，组件体里调 Date.now()/Math.random() 会踩 purity 规则 */
+const nextMatUid = () => `m${++matSeq}-` + Date.now().toString(36)
+
 const fmtSize = (bytes: number) => (bytes >= 1048576
   ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`)
 
@@ -75,6 +79,12 @@ export default function OpenMaicPage() {
   const [archiveView, setArchiveView] = useState<'read' | 'json'>('read')
   const [matCaps, setMatCaps] = useState<OpenmaicMaterialCaps | null>(null)
   const [mats, setMats] = useState<MatItem[]>([])
+  // 队列以 ref 为准：一次多选时 antd 会对每个文件连续调 beforeUpload，闭包里的 mats 还是同一帧快照，
+  // 只用 state 判"最多 5 个"和合计体积会一起失效，6 个文件全挤进上传队列。
+  const matsRef = useRef<MatItem[]>([])
+  const setMatsSync = (next: MatItem[]) => { matsRef.current = next; setMats(next) }
+  const patchMat = (uid: string, patch: Partial<MatItem>) =>
+    setMatsSync(matsRef.current.map(x => (x.uid === uid ? { ...x, ...patch } : x)))
   const [assistOpen, setAssistOpen] = useState(false)
   const [tplKey, setTplKey] = useState('')
   const taRef = useRef<any>(null)
@@ -141,8 +151,9 @@ export default function OpenMaicPage() {
   }
 
   const addMaterial = async (file: File) => {
+    const queue = matsRef.current
     const maxCount = matCaps?.maxCount ?? 5
-    if (mats.length >= maxCount) {
+    if (queue.length >= maxCount) {
       message.warning(t('matMax', '附件最多 {{n}} 个', { n: maxCount })); return false
     }
     const lower = file.name.toLowerCase()
@@ -156,23 +167,21 @@ export default function OpenMaicPage() {
       message.warning(t('matTooBig', '{{name}} 超过单文件上限 {{limit}}', { name: file.name, limit: fmtSize(limit) }))
       return false
     }
-    if (matCaps?.maxTotalBytes && mats.reduce((a, m) => a + m.bytes, 0) + file.size > matCaps.maxTotalBytes) {
+    if (matCaps?.maxTotalBytes && queue.reduce((a, m) => a + m.bytes, 0) + file.size > matCaps.maxTotalBytes) {
       message.warning(t('matTotal', '附件合计超过 {{limit}}，请先去掉几个', { limit: fmtSize(matCaps.maxTotalBytes) }))
       return false
     }
-    const uid = `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
-    setMats(prev => [...prev, { uid, name: file.name, bytes: file.size, percent: 0, state: 'uploading' }])
+    const uid = nextMatUid()
+    setMatsSync([...queue, { uid, name: file.name, bytes: file.size, percent: 0, state: 'uploading' }])
     try {
-      const r = await openmaicApi.uploadMaterial(file, p =>
-        setMats(prev => prev.map(x => (x.uid === uid ? { ...x, percent: p } : x))))
-      setMats(prev => prev.map(x => (x.uid === uid
-        ? { ...x, state: 'ready', percent: 100, materialId: r.material_id, extraction: r.extraction }
-        : x)))
+      const r = await openmaicApi.uploadMaterial(file, p => patchMat(uid, { percent: p }))
+      patchMat(uid, { state: 'ready', percent: 100, materialId: r.material_id, extraction: r.extraction })
       if (r.extraction === 'extracting') pollMaterial(uid, r.material_id)
     } catch (e: any) {
-      setMats(prev => prev.map(x => (x.uid === uid
-        ? { ...x, state: 'error', error: String(e?.response?.data?.detail || e?.message || t('matFail', '上传失败')) }
-        : x)))
+      patchMat(uid, {
+        state: 'error',
+        error: String(e?.response?.data?.detail || e?.message || t('matFail', '上传失败')),
+      })
     }
     return false
   }
@@ -184,7 +193,7 @@ export default function OpenMaicPage() {
       try {
         const st = await openmaicApi.materialStatus(materialId)
         if (st.extraction !== 'extracting') {
-          setMats(prev => prev.map(x => (x.uid === uid ? { ...x, extraction: st.extraction } : x)))
+          patchMat(uid, { extraction: st.extraction })
           return
         }
       } catch { return }
@@ -192,7 +201,7 @@ export default function OpenMaicPage() {
   }
 
   const dropMaterial = async (item: MatItem) => {
-    setMats(prev => prev.filter(x => x.uid !== item.uid))
+    setMatsSync(matsRef.current.filter(x => x.uid !== item.uid))
     if (item.materialId) {
       try { await openmaicApi.deleteMaterial(item.materialId) } catch { /* 云端 24h 自动回收 */ }
     }
@@ -224,48 +233,10 @@ export default function OpenMaicPage() {
       : t('arExHtmlSent', '教案 HTML 正在下载，双击即可打开'))
   }
 
-  /** 一键把教案 HTML + 存档 JSON 写到服务器归档目录：
-   *  内嵌 WebView / 自动化浏览器会把下载存成没有扩展名的 GUID 文件，这条路不经过它们。 */
-  const saveToServer = async () => {
-    if (!archiveOpen) return
-    try {
-      const [h, j] = await Promise.all([
-        openmaicApi.saveArchive(archiveOpen.id, 'html'),
-        openmaicApi.saveArchive(archiveOpen.id, 'json'),
-      ])
-      modalApi.info({
-        title: t('arSavedTitle', '已保存到服务器'),
-        width: 620,
-        okText: t('gotIt', '知道了'),
-        content: (
-          <Space direction="vertical" size={10} style={{ width: '100%' }}>
-            <Text type="secondary" style={{ fontSize: 12 }}>
-              {t('arSavedBody', '文件直接写在本机归档目录，双击路径即可打开，不经过浏览器下载。')}
-            </Text>
-            <div>
-              <Text strong style={{ fontSize: 12 }}>{t('arSavedHtml', '教案 HTML')} · {h.bytes.toLocaleString()} B</Text>
-              <div style={{ marginTop: 2 }}>
-                <Text copyable code style={{ fontSize: 12, wordBreak: 'break-all' }}>{h.path}</Text>
-              </div>
-            </div>
-            <div>
-              <Text strong style={{ fontSize: 12 }}>{t('arSavedJson', '存档 JSON')} · {j.bytes.toLocaleString()} B</Text>
-              <div style={{ marginTop: 2 }}>
-                <Text copyable code style={{ fontSize: 12, wordBreak: 'break-all' }}>{j.path}</Text>
-              </div>
-            </div>
-          </Space>
-        ),
-      })
-    } catch (e: any) {
-      message.error(String(e?.response?.data?.detail || e?.message || t('arSaveFail', '保存到服务器失败')))
-    }
-  }
-
   const submit = async () => {
     const text = req.trim()
     if (text.length < 4) { message.warning(t('needLonger', '请至少写 4 个字：讲什么、给谁上、讲到什么程度')); return }
-    if (mats.some(m => m.state === 'uploading')) { message.warning(t('matBusy', '附件还在上传，稍等两秒再提交')); return }
+    if (matsRef.current.some(m => m.state === 'uploading')) { message.warning(t('matBusy', '附件还在上传，稍等两秒再提交')); return }
     const ph = text.match(/\{[^}]+\}/g)
     if (ph && ph.length > 0) {
       modalApi.confirm({
@@ -283,10 +254,11 @@ export default function OpenMaicPage() {
   const doSubmit = async (text: string) => {
     setSubmitting(true)
     try {
-      const ids = mats.filter(m => m.state === 'ready' && m.materialId).map(m => m.materialId as string)
+      const ids = matsRef.current
+        .filter(m => m.state === 'ready' && m.materialId).map(m => m.materialId as string)
       const row = await openmaicApi.create(text, undefined, ids)
       setReq('')
-      if (ids.length) setMats([])
+      if (ids.length) setMatsSync([])
       if (listPage === 1 && !listStatus) setRows(prev => [row, ...prev])
       refresh()
       message.success(t('queuedToast', '已排队，云端开始生成后会分步推进（约 5~15 分钟）'))
@@ -627,12 +599,10 @@ export default function OpenMaicPage() {
                 placement="bottomRight"
                 menu={{
                   items: [
-                    { key: 'server', label: t('arExServer', '保存到服务器目录（不经浏览器下载）') },
-                    { type: 'divider' },
-                    { key: 'html', label: t('arExHtml', '下载教案 HTML 到本机') },
+                    { key: 'html', label: t('arExHtml', '下载教案 HTML（双击即开、可打印）') },
                     { key: 'json', label: t('arExJson', '下载存档 JSON（备份 / 离线迁移）') },
                   ],
-                  onClick: ({ key }) => (key === 'server' ? saveToServer() : exportArchive(key as 'html' | 'json')),
+                  onClick: ({ key }) => exportArchive(key as 'html' | 'json'),
                 }}
               >
                 <Button icon={<DownloadOutlined />} aria-label={t('arDownload', '下载')} />
@@ -641,7 +611,7 @@ export default function OpenMaicPage() {
           </Space>
         ) : undefined}>
         {archiveData && archiveView === 'read'
-          ? <ArchiveReader data={archiveData} />
+          ? <ArchiveReader key={archiveOpen?.id} data={archiveData} />
           : <pre style={rawPreStyle}>{archiveJson}</pre>}
       </Drawer>
 
