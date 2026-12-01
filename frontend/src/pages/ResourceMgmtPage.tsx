@@ -102,6 +102,7 @@ const ResourceMgmtPage: React.FC = () => {
     try {
       const res = await resourcesApi.getResourceTree()
       setTreeData(res.tree)
+      setTreeTruncated(!!res.truncated)
       setCheckedKeys([])
     } catch {
       message.error(t('loadFailed'))
@@ -427,6 +428,7 @@ const ResourceMgmtPage: React.FC = () => {
   const [gridSort, setGridSort] = useState<'time' | 'name' | 'size'>('time')
   const [gridPage, setGridPage] = useState(1)
   const [treeExpanded, setTreeExpanded] = useState<React.Key[]>([])
+  const [treeTruncated, setTreeTruncated] = useState(false)
   const GRID_PAGE_SIZE = 30
 
   // 搜索时重置分页
@@ -665,7 +667,13 @@ const ResourceMgmtPage: React.FC = () => {
                       dataSource={filteredTree}
                       rowKey="key"
                       size="small"
-                      pagination={false}
+                      pagination={{
+                        pageSize: 50,
+                        showSizeChanger: true,
+                        pageSizeOptions: ['20', '50', '100', '200'],
+                        showTotal: (n: number) => t('resource.pageTotal', { count: n }),
+                        size: 'small' as const,
+                      }}
                       scroll={{ x: 680 }}
                       expandable={{
                         expandedRowKeys: treeAutoExpand ?? treeExpanded,
@@ -729,6 +737,11 @@ const ResourceMgmtPage: React.FC = () => {
                         },
                       ]}
                     />
+                    {treeTruncated && (
+                      <Typography.Text type="warning" style={{ fontSize: 12, display: 'block', marginTop: 8 }}>
+                        {t('resource.treeTruncated')}
+                      </Typography.Text>
+                    )}
                   </Card>
                 ) : (
                   <Empty description={filterActive ? t('resource.filteredEmpty') : t('resource.noFiles')}>

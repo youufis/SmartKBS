@@ -7,7 +7,7 @@ export async function listResources(): Promise<{ files: ResourceFile[]; html_dir
   return data;
 }
 
-export async function getResourceTree(): Promise<{ tree: TreeNode[]; root: string }> {
+export async function getResourceTree(): Promise<{ tree: TreeNode[]; root: string; truncated?: boolean }> {
   const { data } = await apiClient.get('/api/resources/tree');
   return data;
 }

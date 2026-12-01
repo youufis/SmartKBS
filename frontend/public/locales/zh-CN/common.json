@@ -217,6 +217,8 @@
     "sortTime": "按时间",
     "sortName": "按名称",
     "sortSize": "按大小",
+    "pageTotal": "共 {{count}} 项",
+    "treeTruncated": "目录条目过多，列表已在上限处截断——请用搜索或筛选缩小范围。",
     "accessDenied": "仅管理员和教师可访问资源管理",
     "fileManagement": "文件管理",
     "title": "⚙️ 资源管理",
