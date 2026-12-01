@@ -206,5 +206,6 @@
   "impNotMine": "Not created by this account",
   "impOpenCloud": "Open in cloud",
   "importedTag": "Imported",
-  "importedTip": "This lesson was built on open.maic.chat and imported — not generated here"
+  "importedTip": "This lesson was built on open.maic.chat and imported — not generated here",
+  "delBodyTeacher": "Removes the local record, archive and entry page only — the cloud lesson stays."
 }

@@ -543,10 +543,17 @@ export default function OpenMaicPage() {
                               title: t('delTitle', '删除该课堂任务记录？'),
                               content: (
                                 <div>
-                                  <div style={{ marginBottom: 8 }}>{t('delBody2', '将删除本地记录、归档与发布入口。')}</div>
-                                  <Checkbox onChange={e => { purgeCloud = e.target.checked }}>
-                                    {t('delCloudOpt', '同时删除云端课程（open.maic.chat 上不可恢复）')}
-                                  </Checkbox>
+                                  {/* 教师看不到勾选框，就把「云端保留」并进正文，一行说完，不重复啰嗦 */}
+                                  <div style={{ marginBottom: 8 }}>
+                                    {amAdmin
+                                      ? t('delBody2', '将删除本地记录、归档与发布入口。')
+                                      : t('delBodyTeacher', '只删本地记录、归档与发布入口，云端课程保留。')}
+                                  </div>
+                                  {amAdmin && (
+                                    <Checkbox onChange={e => { purgeCloud = e.target.checked }}>
+                                      {t('delCloudOpt', '同时删除云端课程（open.maic.chat 上不可恢复）')}
+                                    </Checkbox>
+                                  )}
                                 </div>
                               ),
                               okText: t('del', '删除'), okButtonProps: { danger: true },
