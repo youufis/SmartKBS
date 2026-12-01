@@ -58,6 +58,7 @@ def public_row(row: dict, position: int | None = None) -> dict:
         "created_at", "updated_at", "finished_at", "published", "resource_id", "share_desc",
         "view_count", "viewer_count", "cloud_view_count", "reconciled_at", "title")}
     out["engine"] = "openmaic"
+    out["material_count"] = len(_material_ids(row))
     if position is not None:
         out["queue_position"] = position
     return out
@@ -74,8 +75,11 @@ def queue_position(row_id: str) -> int | None:
 # ── 提交入口（router 调用）──
 
 async def enqueue(requirement: str, owner_user: str, owner_name: str,
-                  course_node_id: int | None = None) -> dict:
-    row_id = db.insert_row(requirement, owner_user, owner_name, course_node_id)
+                  course_node_id: int | None = None,
+                  material_ids: list[str] | None = None) -> dict:
+    refs = json.dumps([m for m in (material_ids or []) if str(m).strip()], ensure_ascii=False)
+    row_id = db.insert_row(requirement, owner_user, owner_name, course_node_id,
+                           refs if material_ids else "")
     ensure_poller()
     row = db.get_row(row_id)
     if row is None:

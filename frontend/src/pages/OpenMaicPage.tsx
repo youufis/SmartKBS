@@ -2,18 +2,22 @@
  *  引擎启用与参数设置归管理员，统一在「系统配置 → AI → 外部引擎」；访问码走系统环境变量。
  *  本页只做：状态展示（只读）+ 生成向导 + 任务/产物管理。 */
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import {
-  Alert, Button, Card, Checkbox, Collapse, Drawer, Empty, Input, Pagination, Progress, Segmented, Space, Tag, Tooltip, Typography,
+  Alert, Button, Card, Checkbox, Drawer, Dropdown, Empty, Input, Pagination, Progress, Segmented, Space, Tag, Tooltip, Typography, Upload,
 } from 'antd'
 import { message, modalApi } from '../utils/feedback'
+import { authedFileUrl } from '../api/client'
 import {
-  CopyOutlined, DeleteOutlined, ExportOutlined, EyeOutlined, ReloadOutlined, RobotOutlined,
-  SyncOutlined, ThunderboltOutlined,
+  BulbOutlined, CloseOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined, ExportOutlined, EyeOutlined,
+  InfoCircleOutlined, PaperClipOutlined, ReloadOutlined, RobotOutlined, SyncOutlined, ThunderboltOutlined,
 } from '@ant-design/icons'
 import { openmaicApi } from '../api/openmaic'
-import type { OpenmaicClassroom, OpenmaicStatus } from '../api/openmaic'
+import type { OpenmaicClassroom, OpenmaicMaterialCaps, OpenmaicStatus } from '../api/openmaic'
+import ArchiveReader from '../components/openmaic/ArchiveReader'
+import RequirementAssistModal from '../components/openmaic/RequirementAssistModal'
 
 const { Paragraph, Text } = Typography
 
@@ -29,7 +33,19 @@ const fmtDur = (ms: number) => {
   const s = Math.max(0, Math.round(ms / 1000))
   return s >= 60 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${s} 秒`
 }
-const SCENE_TYPES: Record<string, string> = { slide: '幻灯片', quiz: '测验', simulation: '仿真互动', pbl: '项目式', whiteboard: '白板' }
+/** 附件条目（仅本地态）：拿到 materialId 才能随任务一起提交 */
+type MatItem = {
+  uid: string; name: string; bytes: number; percent: number
+  state: 'uploading' | 'ready' | 'error'
+  materialId?: string; extraction?: string; error?: string
+}
+
+const fmtSize = (bytes: number) => (bytes >= 1048576
+  ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`)
+
+const rawPreStyle: CSSProperties = {
+  maxHeight: '78vh', overflow: 'auto', background: 'rgba(0,0,0,.04)', padding: 12, borderRadius: 8, fontSize: 12,
+}
 
 const fmtTime = (ms?: number) => (ms ? new Date(ms).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '')
 
@@ -56,6 +72,11 @@ export default function OpenMaicPage() {
   const [archiveOpen, setArchiveOpen] = useState<OpenmaicClassroom | null>(null)
   const [archiveJson, setArchiveJson] = useState('')
   const [archiveData, setArchiveData] = useState<any>(null)
+  const [archiveView, setArchiveView] = useState<'read' | 'json'>('read')
+  const [matCaps, setMatCaps] = useState<OpenmaicMaterialCaps | null>(null)
+  const [mats, setMats] = useState<MatItem[]>([])
+  const [assistOpen, setAssistOpen] = useState(false)
+  const [tplKey, setTplKey] = useState('')
   const taRef = useRef<any>(null)
   const subsRef = useRef<Record<string, () => void>>({})
   // 发布弹窗
@@ -83,6 +104,12 @@ export default function OpenMaicPage() {
     return () => clearInterval(tm)
   }, [refresh, listPage, listStatus, rows.map(r => r.status).join(',')])
 
+  // 附件能力（格式白名单 / 数量体积上限）来自云端 capabilities，引擎就绪后拉一次
+  useEffect(() => {
+    if (!status?.enabled || !status?.configured || matCaps) return
+    openmaicApi.materialCaps().then(setMatCaps).catch(() => setMatCaps(null))
+  }, [status?.enabled, status?.configured, matCaps])
+
   // 活跃任务挂 SSE（列表轮询兜底，断流不影响状态更新）
   useEffect(() => {
     const active = rows.filter(r => r.status === 'queued' || r.status === 'running')
@@ -101,6 +128,7 @@ export default function OpenMaicPage() {
   }, [rows.map(r => r.id + r.status).join('|')])
 
   const applyTemplate = (tp: { key: string; suffix: string }) => {
+    setTplKey(tp.key)
     const text = t(`tpl.${tp.key}`, '主题：') + tp.suffix
     setReq(text)
     setTimeout(() => {
@@ -112,9 +140,132 @@ export default function OpenMaicPage() {
     }, 0)
   }
 
+  const addMaterial = async (file: File) => {
+    const maxCount = matCaps?.maxCount ?? 5
+    if (mats.length >= maxCount) {
+      message.warning(t('matMax', '附件最多 {{n}} 个', { n: maxCount })); return false
+    }
+    const lower = file.name.toLowerCase()
+    const exts = (matCaps?.accept || '').split(',').map(x => x.trim()).filter(Boolean)
+    if (exts.length && !exts.some(e => lower.endsWith(e.toLowerCase()))) {
+      message.warning(t('matBadType', '云端不支持这种附件，支持：{{exts}}', { exts: exts.join(' ') })); return false
+    }
+    const isMedia = /^(image|video|audio)\//.test(file.type)
+    const limit = isMedia ? (matCaps?.maxMediaBytes ?? 134217728) : (matCaps?.maxDocumentBytes ?? 134217728)
+    if (file.size > limit) {
+      message.warning(t('matTooBig', '{{name}} 超过单文件上限 {{limit}}', { name: file.name, limit: fmtSize(limit) }))
+      return false
+    }
+    if (matCaps?.maxTotalBytes && mats.reduce((a, m) => a + m.bytes, 0) + file.size > matCaps.maxTotalBytes) {
+      message.warning(t('matTotal', '附件合计超过 {{limit}}，请先去掉几个', { limit: fmtSize(matCaps.maxTotalBytes) }))
+      return false
+    }
+    const uid = `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+    setMats(prev => [...prev, { uid, name: file.name, bytes: file.size, percent: 0, state: 'uploading' }])
+    try {
+      const r = await openmaicApi.uploadMaterial(file, p =>
+        setMats(prev => prev.map(x => (x.uid === uid ? { ...x, percent: p } : x))))
+      setMats(prev => prev.map(x => (x.uid === uid
+        ? { ...x, state: 'ready', percent: 100, materialId: r.material_id, extraction: r.extraction }
+        : x)))
+      if (r.extraction === 'extracting') pollMaterial(uid, r.material_id)
+    } catch (e: any) {
+      setMats(prev => prev.map(x => (x.uid === uid
+        ? { ...x, state: 'error', error: String(e?.response?.data?.detail || e?.message || t('matFail', '上传失败')) }
+        : x)))
+    }
+    return false
+  }
+
+  /** 云端解析是异步的：轮几下把"解析中"变成"已就绪"。解析没完不拦提交，附件只是参考素材 */
+  const pollMaterial = async (uid: string, materialId: string) => {
+    for (let i = 0; i < 8; i++) {
+      await new Promise(r => setTimeout(r, 2500))
+      try {
+        const st = await openmaicApi.materialStatus(materialId)
+        if (st.extraction !== 'extracting') {
+          setMats(prev => prev.map(x => (x.uid === uid ? { ...x, extraction: st.extraction } : x)))
+          return
+        }
+      } catch { return }
+    }
+  }
+
+  const dropMaterial = async (item: MatItem) => {
+    setMats(prev => prev.filter(x => x.uid !== item.uid))
+    if (item.materialId) {
+      try { await openmaicApi.deleteMaterial(item.materialId) } catch { /* 云端 24h 自动回收 */ }
+    }
+  }
+
+  /** 导出走后端：GET /archive/export 直接回文件（Content-Disposition）。
+   *  不用前端 Blob + a.click()：Electron 与内嵌 WebView 解析不到 blob URL 时，
+   *  落盘会是一个 0 字节的空文件（本仓库其它下载也是 ?token= + 文件 URL 这个口径）。 */
+  const archiveExportUrl = (fmt: 'html' | 'json', inline = false) =>
+    authedFileUrl(`/api/openmaic/classrooms/${archiveOpen?.id}/archive/export?fmt=${fmt}&disp=${inline ? 'inline' : 'attach'}`)
+
+  const exportArchive = (kind: 'html' | 'json' | 'preview') => {
+    if (!archiveOpen) return
+    if (kind === 'preview') {
+      const w = window.open(archiveExportUrl('html', true), '_blank')
+      if (!w) message.warning(t('arExBlocked', '浏览器拦住了新窗口，请允许弹出窗口后重试'))
+      return
+    }
+    const url = archiveExportUrl(kind)
+    // 隐藏 iframe 触发下载：不离开当前页，也不依赖 blob；响应头是 attachment，浏览器只会存文件
+    const ifr = document.createElement('iframe')
+    ifr.style.display = 'none'
+    ifr.setAttribute('aria-hidden', 'true')
+    ifr.src = url
+    document.body.appendChild(ifr)
+    setTimeout(() => ifr.remove(), 60_000)
+    message.success(kind === 'json'
+      ? t('arExJsonSent', '存档 JSON 正在下载（备份 / 离线迁移用）')
+      : t('arExHtmlSent', '教案 HTML 正在下载，双击即可打开'))
+  }
+
+  /** 一键把教案 HTML + 存档 JSON 写到服务器归档目录：
+   *  内嵌 WebView / 自动化浏览器会把下载存成没有扩展名的 GUID 文件，这条路不经过它们。 */
+  const saveToServer = async () => {
+    if (!archiveOpen) return
+    try {
+      const [h, j] = await Promise.all([
+        openmaicApi.saveArchive(archiveOpen.id, 'html'),
+        openmaicApi.saveArchive(archiveOpen.id, 'json'),
+      ])
+      modalApi.info({
+        title: t('arSavedTitle', '已保存到服务器'),
+        width: 620,
+        okText: t('gotIt', '知道了'),
+        content: (
+          <Space direction="vertical" size={10} style={{ width: '100%' }}>
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              {t('arSavedBody', '文件直接写在本机归档目录，双击路径即可打开，不经过浏览器下载。')}
+            </Text>
+            <div>
+              <Text strong style={{ fontSize: 12 }}>{t('arSavedHtml', '教案 HTML')} · {h.bytes.toLocaleString()} B</Text>
+              <div style={{ marginTop: 2 }}>
+                <Text copyable code style={{ fontSize: 12, wordBreak: 'break-all' }}>{h.path}</Text>
+              </div>
+            </div>
+            <div>
+              <Text strong style={{ fontSize: 12 }}>{t('arSavedJson', '存档 JSON')} · {j.bytes.toLocaleString()} B</Text>
+              <div style={{ marginTop: 2 }}>
+                <Text copyable code style={{ fontSize: 12, wordBreak: 'break-all' }}>{j.path}</Text>
+              </div>
+            </div>
+          </Space>
+        ),
+      })
+    } catch (e: any) {
+      message.error(String(e?.response?.data?.detail || e?.message || t('arSaveFail', '保存到服务器失败')))
+    }
+  }
+
   const submit = async () => {
     const text = req.trim()
     if (text.length < 4) { message.warning(t('needLonger', '请至少写 4 个字：讲什么、给谁上、讲到什么程度')); return }
+    if (mats.some(m => m.state === 'uploading')) { message.warning(t('matBusy', '附件还在上传，稍等两秒再提交')); return }
     const ph = text.match(/\{[^}]+\}/g)
     if (ph && ph.length > 0) {
       modalApi.confirm({
@@ -132,8 +283,10 @@ export default function OpenMaicPage() {
   const doSubmit = async (text: string) => {
     setSubmitting(true)
     try {
-      const row = await openmaicApi.create(text)
+      const ids = mats.filter(m => m.state === 'ready' && m.materialId).map(m => m.materialId as string)
+      const row = await openmaicApi.create(text, undefined, ids)
       setReq('')
+      if (ids.length) setMats([])
       if (listPage === 1 && !listStatus) setRows(prev => [row, ...prev])
       refresh()
       message.success(t('queuedToast', '已排队，云端开始生成后会分步推进（约 5~15 分钟）'))
@@ -191,14 +344,16 @@ export default function OpenMaicPage() {
   }
 
   const showArchive = async (row: OpenmaicClassroom) => {
-    setArchiveOpen(row); setArchiveJson(t('loading', '加载中…')); setArchiveData(null)
+    setArchiveOpen(row); setArchiveJson(t('loading', '加载中…')); setArchiveData(null); setArchiveView('read')
     try {
-      setArchiveJson(JSON.stringify(await openmaicApi.archive(row.id), null, 1))
+      const a = await openmaicApi.archive(row.id)
+      setArchiveData(a)
+      setArchiveJson(JSON.stringify(a, null, 2))
     } catch {
       // 未归档 → 触发一次回收再读
       try {
         await openmaicApi.runArchive(row.id)
-        { const a = await openmaicApi.archive(row.id); setArchiveData(a); setArchiveJson(JSON.stringify(a, null, 1)) }
+        { const a = await openmaicApi.archive(row.id); setArchiveData(a); setArchiveJson(JSON.stringify(a, null, 2)) }
       } catch (e2: any) {
         setArchiveJson(String(e2?.response?.data?.detail || e2?.message))
       }
@@ -212,8 +367,6 @@ export default function OpenMaicPage() {
     if (status.reachable === false) return <Tag color="red">{status.probe_error?.message || t('unreachable', '云端不可达')}</Tag>
     return <Tag color="green">{t('ready', '就绪')}</Tag>
   }
-
-  const sceneType = (ty?: string) => SCENE_TYPES[ty || ''] || (ty || '场景')
 
   const activeCount = rows.filter(r => r.status === 'queued' || r.status === 'running').length
 
@@ -256,7 +409,44 @@ export default function OpenMaicPage() {
               <Input.TextArea rows={6} value={req} maxLength={2000} showCount
                 onChange={e => setReq(e.target.value)}
                 placeholder={t('reqPh', '例：为高一学生制作一节《牛顿运动定律》单元导学互动课，3~5 个场景，含随堂小测与一个生活情境仿真')} />
-              <Alert type="warning" showIcon message={t('egressNote', '提交后，需求描述将发送至 open.maic.chat 云端生成（通常 2~15 分钟，场景越多越久）')} />
+              <Space wrap size={6} style={{ marginTop: -2 }}>
+                <Tooltip title={t('assistTip', '写一句想法就行，AI 帮你扩成云端看得懂的需求。走系统配置的大模型，不占 OpenMAIC 额度')}>
+                  <Button size="small" type="link" style={{ paddingInline: 6 }} icon={<BulbOutlined />}
+                    onClick={() => setAssistOpen(true)}>{t('assistBtn', 'AI 帮我写')}</Button>
+                </Tooltip>
+                <Upload multiple showUploadList={false}
+                  accept={matCaps?.accept || '.pdf,.docx,.pptx,.xlsx,.txt,.md,.png,.jpg,.jpeg,.webp,.mp3,.wav,.m4a,.aac,.mp4,.mov,.webm'}
+                  beforeUpload={file => addMaterial(file as File)}>
+                  <Tooltip title={t('matTip', '上传课件、讲义、教材片段、图片音视频，云端生成时会参考（最多 {{n}} 个）', { n: matCaps?.maxCount ?? 5 })}>
+                    <Button size="small" type="text" icon={<PaperClipOutlined />}>{t('matBtn', '添加素材')}</Button>
+                  </Tooltip>
+                </Upload>
+              </Space>
+              {mats.length > 0 && (
+                <Space direction="vertical" size={2} style={{ width: '100%' }}>
+                  {mats.map(m => (
+                    <div key={m.uid} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <Tag color={m.state === 'error' ? 'red' : m.state === 'ready' ? 'green' : 'blue'}
+                        style={{ marginInlineEnd: 0, minWidth: 46, textAlign: 'center' }}>
+                        {m.state === 'uploading' ? `${m.percent}%`
+                          : m.state === 'error' ? t('matErr', '失败')
+                            : m.extraction === 'extracting' ? t('matParsing', '解析中') : t('matReady', '已就绪')}
+                      </Tag>
+                      <Tooltip title={m.error || `${m.name} · ${fmtSize(m.bytes)}`}>
+                        <Text ellipsis style={{ flex: 1, fontSize: 12 }}>{m.name}</Text>
+                      </Tooltip>
+                      <Button size="small" type="text" icon={<CloseOutlined />}
+                        aria-label={t('matRemove', '移除')} onClick={() => dropMaterial(m)} />
+                    </div>
+                  ))}
+                </Space>
+              )}
+              <Tooltip title={t('egressTip', '需求描述和附件都会发送到 open.maic.chat，别放学生个人信息')}>
+                <Text type="secondary" style={{ fontSize: 12, lineHeight: '18px' }}>
+                  <InfoCircleOutlined style={{ marginRight: 4 }} />
+                  {t('egressNote2', '提交后由 open.maic.chat 云端生成，通常 2~15 分钟（场景越多越久）')}
+                </Text>
+              </Tooltip>
               <Button type="primary" icon={<ThunderboltOutlined />} loading={submitting}
                 disabled={!status?.enabled || !status?.configured} onClick={submit} block>
                 {(status && status.today_used >= status.today_limit)
@@ -417,28 +607,46 @@ export default function OpenMaicPage() {
       </div>
 
 
-      <Drawer title={t('archiveTitle', '课堂内容存档')} width={720} open={!!archiveOpen}
-        onClose={() => setArchiveOpen(null)}>
-        <Paragraph type="secondary" style={{ fontSize: 12 }}>{t('archiveNote', '课堂大纲与场景内容存档，可用于备份与离线迁移。')}</Paragraph>
-        {archiveData ? (
-          <Space direction="vertical" style={{ width: '100%' }} size={6}>
-            {((archiveData.scenes?.scenes || []) as any[])
-              .slice().sort((a, b) => (a.order || 0) - (b.order || 0))
-              .map((sc, i) => (
-                <div key={sc.id || i} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                  <Tag color="blue" style={{ marginInlineEnd: 0 }}>{i + 1}</Tag>
-                  <Tag style={{ marginInlineEnd: 0 }}>{sceneType(sc.type)}</Tag>
-                  <Text ellipsis style={{ flex: 1 }}>{sc.title || ''}</Text>
-                </div>
-              ))}
-            {!(archiveData.scenes?.scenes || []).length && <Text type="secondary">{t('noScenes', '暂无场景数据')}</Text>}
-            <Collapse size="small" style={{ marginTop: 8 }} items={[{
-              key: 'raw', label: t('rawJson', '原始存档数据'),
-              children: <pre style={{ maxHeight: '48vh', overflow: 'auto', background: 'rgba(0,0,0,.04)', padding: 10, borderRadius: 6, fontSize: 12 }}>{archiveJson}</pre>,
-            }]} />
+      <Drawer title={t('archiveTitle', '课堂内容存档')} width={780} open={!!archiveOpen}
+        onClose={() => setArchiveOpen(null)}
+        extra={archiveData ? (
+          <Space size={6}>
+            <Segmented size="small" value={archiveView}
+              onChange={v => setArchiveView(v as 'read' | 'json')}
+              options={[
+                { value: 'read', label: t('arTabRead', '阅读视图') },
+                { value: 'json', label: t('arTabJson', '原始 JSON') },
+              ]} />
+            <Space.Compact size="small">
+              <Tooltip title={t('arExOpenTip', '新标签页打开教案，可直接打印或存成 PDF，不用下载文件')}>
+                <Button icon={<EyeOutlined />} onClick={() => exportArchive('preview')}>
+                  {t('arExOpen', '打开教案')}
+                </Button>
+              </Tooltip>
+              <Dropdown
+                placement="bottomRight"
+                menu={{
+                  items: [
+                    { key: 'server', label: t('arExServer', '保存到服务器目录（不经浏览器下载）') },
+                    { type: 'divider' },
+                    { key: 'html', label: t('arExHtml', '下载教案 HTML 到本机') },
+                    { key: 'json', label: t('arExJson', '下载存档 JSON（备份 / 离线迁移）') },
+                  ],
+                  onClick: ({ key }) => (key === 'server' ? saveToServer() : exportArchive(key as 'html' | 'json')),
+                }}
+              >
+                <Button icon={<DownloadOutlined />} aria-label={t('arDownload', '下载')} />
+              </Dropdown>
+            </Space.Compact>
           </Space>
-        ) : <pre style={{ maxHeight: '70vh', overflow: 'auto', background: 'rgba(0,0,0,.04)', padding: 12, borderRadius: 8 }}>{archiveJson}</pre>}
+        ) : undefined}>
+        {archiveData && archiveView === 'read'
+          ? <ArchiveReader data={archiveData} />
+          : <pre style={rawPreStyle}>{archiveJson}</pre>}
       </Drawer>
+
+      <RequirementAssistModal open={assistOpen} seed={req} template={tplKey}
+        onClose={() => setAssistOpen(false)} onUse={text => setReq(text)} />
     </div>
   )
 }
