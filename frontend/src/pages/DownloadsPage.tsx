@@ -543,6 +543,9 @@ const DownloadsPage: React.FC = () => {
                 rowKey="path"
                 rowSelection={{
                   selectedRowKeys: selectedPaths,
+                  // antd 默认 preserveSelectedRowKeys=false：翻页后在新页勾选时 onChange 只回传当前页的键，
+                  // 第一页已选会被静默丢掉 —— 跨页多选必须显式保留
+                  preserveSelectedRowKeys: true,
                   onChange: (keys: React.Key[]) => setSelectedPaths(keys.map(String)),
                   getCheckboxProps: (record: DownloadFile) => ({ disabled: record.name === 'index.html' }),
                 }}
