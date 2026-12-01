@@ -221,6 +221,8 @@
     "sortTime": "By time",
     "sortName": "By name",
     "sortSize": "By size",
+    "pageTotal": "{{count}} items",
+    "treeTruncated": "Too many entries — the list is truncated at the limit. Use search or filters to narrow down.",
     "accessDenied": "Only admins and teachers can access resource management",
     "fileManagement": "File Management",
     "title": "⚙️ Resource Management",
