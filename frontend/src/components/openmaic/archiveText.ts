@@ -23,7 +23,9 @@ export function htmlToLines(html: unknown): string[] {
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"')
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
     .replace(/&#(\d+);/g, (_, d) => String.fromCharCode(Number(d)))
+    .replace(/&apos;/gi, "'")
   return text.split('\n').map(s => s.replace(/\s+/g, ' ').trim()).filter(Boolean)
 }
 

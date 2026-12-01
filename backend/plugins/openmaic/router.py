@@ -507,6 +507,14 @@ async def upload_material(request: Request, file: UploadFile = File(...)):
     if size == 0:
         raise HTTPException(status_code=400, detail="文件是空的")
     mime = (file.content_type or "").split(";")[0].strip().lower()
+    if not mime:
+        # 浏览器对 .md/.docx 之类常常不给 Content-Type，按扩展名兜底，
+        # 否则只带 application/octet-stream 上云，云端解析器会认不出格式。
+        ext = "." + name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        for f in _material_caps()["formats"]:
+            if ext in [e.lower() for e in (f.get("extensions") or [])] or ext == (f.get("id") or ""):
+                mime = f.get("mime") or ""
+                break
     caps = await asyncio.to_thread(_material_caps)
     exts = _material_exts(caps)
     known_mime = any((f.get("mime") or "").lower() == mime for f in caps["formats"])
@@ -680,42 +688,3 @@ async def export_archive(row_id: str, request: Request, fmt: str = "html", disp:
             "Cache-Control": "no-store",
         },
     )
-
-
-# ── 落盘到服务器目录（不经浏览器下载）──
-
-@router.post("/classrooms/{row_id}/archive/save")
-async def save_archive(row_id: str, request: Request, fmt: str = "html"):
-    """把教案 HTML / 存档 JSON 写到服务器归档目录，返回绝对路径。
-
-    存在的意义：内嵌 WebView、自动化浏览器、部分 Electron 外壳会把下载另存成
-    没有扩展名的 GUID 文件，老师点了"下载"却打不开。这条路直接落在校服器磁盘上，
-    路径给出来就能双击打开，跟浏览器下载管理器无关。
-    """
-    user = _user(request)
-    _need_editor(user)
-    row = _require_row(row_id, user)
-    if row.get("archive_state") != "doc_archived" or not row.get("archive_path"):
-        raise HTTPException(status_code=404, detail="正文尚未归档或任务未完成")
-    data = _load_archive(row)
-    if not (data.get("scenes") or {}).get("scenes"):
-        raise HTTPException(status_code=409, detail="存档里没有场景正文，请先重新归档一次")
-
-    if fmt == "json":
-        body, suffix = build_archive_json(data), "存档"
-    elif fmt == "html":
-        body, suffix = render_archive_html(data), "教案"
-    else:
-        raise HTTPException(status_code=400, detail="fmt 仅支持 html / json")
-
-    from backend.config import STORAGE_DIR
-    out_dir = Path(STORAGE_DIR) / str(row["archive_path"])
-    out_dir.mkdir(parents=True, exist_ok=True)
-    stem = _archive_stem(data, row, row_id)
-    target = out_dir / (f"{stem}-{suffix}." + ("json" if fmt == "json" else "html"))
-    # newline="" 关掉 Windows 的 \n -> \r\n 转换：否则返回的 bytes 与磁盘文件大小对不上，
-    # 否则返回的 bytes 与磁盘文件大小对不上，老师照着数字核对会以为导出坏了。
-    with open(target, "w", encoding="utf-8", newline="") as fh:
-        fh.write(body)
-    logger.info(f"[openmaic] 导出落盘 fmt={fmt} bytes={len(body)} -> {target}")
-    return {"status": "ok", "path": str(target), "bytes": len(body.encode("utf-8")), "fmt": fmt}

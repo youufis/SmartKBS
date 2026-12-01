@@ -126,11 +126,6 @@ export const openmaicApi = {
   deleteMaterial: (materialId: string) =>
     apiClient.delete(`/api/openmaic/materials/${materialId}`).then(r => r.data),
 
-  /** 导出文件直接写进服务器归档目录，返回绝对路径（绕开浏览器下载管理器） */
-  saveArchive: (id: string, fmt: 'html' | 'json') =>
-    apiClient.post<{ status: string; path: string; bytes: number; fmt: string }>(
-      `/api/openmaic/classrooms/${id}/archive/save`, null, { params: { fmt } }).then(r => r.data),
-
   /** AI 辅助写需求（走系统配置的本地大模型，不占 OpenMAIC 额度） */
   assist: (payload: { mode: 'draft' | 'polish'; idea: string; template?: string; with_kb?: boolean }) =>
     apiClient.post<OpenmaicAssistResult>('/api/openmaic/assist', payload, { timeout: 180000 }).then(r => r.data),
