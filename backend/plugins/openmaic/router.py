@@ -688,3 +688,115 @@ async def export_archive(row_id: str, request: Request, fmt: str = "html", disp:
             "Cache-Control": "no-store",
         },
     )
+
+
+# ── 导入云端已生成的课程（在 open.maic.chat 里做的课，本地没有记录）──
+#
+# 云端 GET /api/stages 会把该访问码可见的课程全列出来（含 workspace 建的），
+# 每条带 id / name / sceneCount / updatedAt / isOwner；再拿 id 走 get_stage + manifest + scenes
+# 就能把正文整份回收进 openmaic_assets，导入后与"本页生成的课堂"同权同能
+# （打开课堂、阅读视图、导出教案、登记到我的资源、绑定知识点）。不消耗生成额度。
+
+_STAGE_ID_RE = re.compile(r"[A-Za-z0-9_\-]{4,64}")
+_URL_COURSE_QS = re.compile(r"[?&]course=([A-Za-z0-9_\-]+)")
+_URL_CLASSROOM = re.compile(r"/classroom/([A-Za-z0-9_\-]+)")
+
+
+def _stage_source_url(sid: str) -> str:
+    """两种课堂入口：workspace?course=… 与 classroom/stage-…，按 id 形态给。"""
+    base = cfg.base_url()
+    return f"{base}/classroom/{sid}" if sid.startswith("stage-") else f"{base}/workspace?course={sid}"
+
+
+def _parse_stage_ref(raw: str) -> str:
+    """从用户贴的东西里取课程 id：workspace?course=…、/classroom/stage-…、或裸 id。"""
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    m = _URL_COURSE_QS.search(s) or _URL_CLASSROOM.search(s)
+    if m:
+        cid = m.group(1)
+    elif s.startswith("http"):
+        cid = s.rstrip("/").split("?")[0].split("/")[-1]
+    else:
+        cid = s
+    cid = cid.strip()
+    return cid if _STAGE_ID_RE.fullmatch(cid) else ""
+
+
+@router.get("/stages")
+async def list_cloud_stages(request: Request):
+    """云端课程清单（导入选择器用），标注哪些已在本地登记过。"""
+    user = _user(request)
+    _need_editor(user)
+    _guard_enabled()
+    stages = await asyncio.to_thread(client.list_stages)
+    local = await asyncio.to_thread(db.all_stage_ids)
+    by_stage = {str(r.get("stage_id") or ""): r for r in local if r.get("stage_id")}
+    out = []
+    for s in stages:
+        if not isinstance(s, dict):
+            continue
+        sid = str(s.get("id") or "")
+        if not sid:
+            continue
+        r = by_stage.get(sid)
+        out.append({
+            "stage_id": sid,
+            "name": str(s.get("name") or ""),
+            "scene_count": int(s.get("sceneCount") or 0),
+            "view_count": int(s.get("viewCount") or 0),
+            "created_at": int(s.get("createdAt") or 0),
+            "updated_at": int(s.get("updatedAt") or 0),
+            "is_owner": bool(s.get("isOwner", True)),
+            "imported": bool(r),
+            "row_id": str((r or {}).get("id") or ""),
+            "owner_name": str((r or {}).get("owner_name") or ""),
+            "source_url": _stage_source_url(sid),
+        })
+    out.sort(key=lambda x: -(x["updated_at"] or 0))
+    return {"status": "ok", "total": len(out),
+            "imported": sum(1 for x in out if x["imported"]), "stages": out}
+
+
+@router.post("/import")
+async def import_cloud_stage(request: Request):
+    """把云端一门现成的课程登记进互动课堂，并立刻回收正文 JSON。"""
+    user = _user(request)
+    _need_editor(user)
+    _guard_enabled()
+    body = await request.json()
+    raw = str((body or {}).get("stage_id") or (body or {}).get("url") or "").strip()
+    sid = _parse_stage_ref(raw)
+    if not sid:
+        raise HTTPException(status_code=400,
+                            detail="没认出课程标识：请粘贴 open.maic.chat 的课堂链接（形如 …/workspace?course=xxxx）")
+    exists = await asyncio.to_thread(db.find_by_stage, sid)
+    if exists:
+        pr = service.public_row(exists)
+        pr.update(_share_state(exists))
+        return {"status": "already", "classroom": pr,
+                "message": "这门课之前已导入，列表里已有一条"}
+    try:
+        stage = await asyncio.to_thread(client.get_stage, sid)
+    except client.MaicError as e:
+        raise HTTPException(status_code=502, detail=f"云端读不到这门课：{e.message}")
+    info = (stage or {}).get("stage") or {}
+    if not info:
+        raise HTTPException(status_code=404, detail="云端没有这门课，或当前访问码看不到它")
+    name = str(info.get("name") or "").strip()
+    url = _stage_source_url(sid)
+    row_id = await asyncio.to_thread(
+        db.insert_imported, f"（云端导入）{name or sid}", user.get("username", ""),
+        user.get("name") or user.get("username", ""), sid, name or sid, url)
+    note = ""
+    try:
+        await asyncio.to_thread(service.archive_doc, row_id)
+    except Exception as e:
+        note = f"课程已导入，但正文回收失败（可点「存档课堂内容」重试）：{e}"
+        logger.warning(f"[openmaic] 导入正文回收失败 {row_id}: {e}")
+    cur = db.get_row(row_id)
+    logger.info(f"[openmaic] 导入云端课程 {sid} -> {row_id} by {user.get('username')}")
+    pr = service.public_row(cur)
+    pr.update(_share_state(cur))
+    return {"status": "ok", "classroom": pr, "message": note}
