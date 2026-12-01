@@ -974,6 +974,11 @@ async def publish_check(exam_id: int, request: Request):
         )
         _shuffled = _kept = 0
         for _r in _os_rows:
+            # 只统计带选项的题；填空/作文/口试等无选项题型不计入覆盖面。
+            # 命中条件与 _shuffle_student_options 完全同判据（判断题恒为保持原序），
+            # 避免确认单数字与学生实际所见两套口径。
+            if _r["type"] not in ("single", "multiple", "true_false"):
+                continue
             _opts = None
             if _r["type"] in ("single", "multiple"):
                 try:
