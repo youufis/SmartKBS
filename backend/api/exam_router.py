@@ -317,30 +317,57 @@ async def repair_paper_health(request: Request, req: PaperRepairRequest):
     }
 
 
+# 选项乱序保护名单：文本命中"以上/都不/都对/A和B"类引用时，乱序会破坏选项语义，整题保持原序。
+_OPTION_REF_RE = re.compile(r'以上|上面|都不|均不|都对|全对|都正确|均正确|[A-D]\s*[和与、]\s*[A-D]')
+
+
+def _shuffle_student_options(question: dict[str, Any], exam_id: Any, username: str) -> None:
+    """按 (考试, 学生, 题目) 确定性重排选项的显示顺序；字母键永远跟着自己的内容走。
+
+    只换位置、不换字母：前端用 Object.entries 渲染、提交值就是原始字母键，
+    所以 submit / 草稿保存 / 判分 / 答题详情 / 错题讲解 全部零改动 ——
+    与题序乱序是同一个模式，不需要任何字母重映射。
+
+    跳过条件：非单选/多选；选项不是 dict 形态（历史下标数据，重排会错位）；少于 2 个选项；
+    任一选项文本命中 _OPTION_REF_RE（"以上都对/A和B"类）——宁可漏防不可错位。
+    """
+    if question.get("type") not in ("single", "multiple"):
+        return
+    options = question.get("options")
+    if not isinstance(options, dict) or len(options) < 2:
+        return
+    if any(_OPTION_REF_RE.search(str(v)) for v in options.values()):
+        return
+    items = list(options.items())
+    random.Random("exam-opt:%s:%s:%s" % (exam_id, username or "", question.get("id"))).shuffle(items)
+    question["options"] = dict(items)
+
+
 def _ordered_for_student(questions: list[dict[str, Any]], exam: dict[str, Any],
                          username: str) -> list[dict[str, Any]]:
-    """学生端题序：按 (考试, 学生) 确定性打乱。
+    """学生端显示序：题序 + 选项序，均按 (考试, 学生) 确定性打乱。
 
-    为什么确定性而不是每次随机：学生刷新页面、换设备、交卷前回看，看到的都必须是
-    同一套题序，否则答题卡题号会错位（"我刚才答的第 3 题怎么变成第 7 题了"）。
-    为什么按学生而不是按答卷：get_exam 在 start 之前也可能被调用，种子要始终可得。
+    为什么确定性而不是每次随机：学生刷新页面、换设备、交卷前回看，看到的必须是
+    同一套序，否则答题卡题号会错位。为什么按学生而不是按答卷：get_exam 在 start
+    之前也可能被调用，种子要始终可得。
 
-    判分与草稿都以 question_id 为键，所以打乱显示顺序不影响任何成绩。
-    这是 exams.shuffle_questions 这个开关**唯一真正生效**的地方 —— 该字段此前只在
-    创建/编辑表单里被读写、从未被应用，防作弊形同虚设。
-
-    选项乱序（shuffle_options）仍未实现，已从表单下线：它需要在 get_exam / submit /
-    草稿保存 / 答题详情 / 错题讲解 五处做字母重映射，任何一处漏掉就是"全班答案错位"，
-    风险与收益不匹配。要补的话请单独开一次改动，并把这五处一次性测完。
+    判分与草稿都以 question_id 为键、选项提交值以原始字母为键，打乱显示顺序不动成绩。
+    这是 exams.shuffle_questions / exams.shuffle_options 两个开关唯一真正生效的地方。
     """
     try:
-        enabled = int(exam.get("shuffle_questions") or 0)
+        q_enabled = int(exam.get("shuffle_questions") or 0)
     except (TypeError, ValueError):
-        enabled = 0
-    if not enabled or len(questions) < 2:
-        return questions
+        q_enabled = 0
+    try:
+        o_enabled = int(exam.get("shuffle_options") or 0)
+    except (TypeError, ValueError):
+        o_enabled = 0
     ordered = list(questions)
-    random.Random("exam-order:%s:%s" % (exam.get("id"), username or "")).shuffle(ordered)
+    if q_enabled and len(ordered) >= 2:
+        random.Random("exam-order:%s:%s" % (exam.get("id"), username or "")).shuffle(ordered)
+    if o_enabled:
+        for q in ordered:
+            _shuffle_student_options(q, exam.get("id"), username)
     return ordered
 
 
@@ -932,6 +959,38 @@ async def publish_check(exam_id: int, request: Request):
     if target_count == 0:
         warns.append("目标范围内没有学生，发布后不会有任何人收到通知，请检查「编辑考试」的目标范围")
 
+    # 选项乱序覆盖面：卷面上多少题真正参与乱序、多少题自动保持原序（判断题/引用型选项/非字母选项）
+    option_shuffle = None
+    try:
+        _o_enabled = int(exam.get("shuffle_options") or 0)
+    except (TypeError, ValueError):
+        _o_enabled = 0
+    if _o_enabled:
+        _os_rows = execute_query(
+            """SELECT q.type, q.options FROM exam_questions eq
+               JOIN question_bank q ON q.id = eq.question_id
+               WHERE eq.exam_id = ? AND q.status = 'active'""",
+            (exam_id,),
+        )
+        _shuffled = _kept = 0
+        for _r in _os_rows:
+            _opts = None
+            if _r["type"] in ("single", "multiple"):
+                try:
+                    _opts = json.loads(_r["options"]) if isinstance(_r["options"], str) else _r["options"]
+                except (json.JSONDecodeError, TypeError):
+                    _opts = None
+            if (isinstance(_opts, dict) and len(_opts) >= 2
+                    and not any(_OPTION_REF_RE.search(str(v)) for v in _opts.values())):
+                _shuffled += 1
+            else:
+                _kept += 1
+        option_shuffle = {"shuffled": _shuffled, "kept": _kept}
+        if _kept:
+            warns.append(
+                f"选项乱序：{_shuffled} 题参与，{_kept} 题保持原序"
+                "（判断题/含「以上都对」类选项/非字母选项自动跳过）")
+
     return {
         "status": exam.get("status"),
         "title": exam.get("title"),
@@ -946,6 +1005,7 @@ async def publish_check(exam_id: int, request: Request):
         "start_time": exam.get("start_time") or "",
         "end_time": exam.get("end_time") or "",
         "target_count": target_count,
+        "option_shuffle": option_shuffle,
     }
 
 
