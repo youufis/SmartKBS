@@ -281,6 +281,7 @@
   "activityScope": "Activity Scope",
   "shuffleQuestions": "Shuffle Questions",
   "shuffleOptions": "Shuffle Options",
+  "shuffleOptionsTip": "Option order is shuffled per student. True/false questions and options such as \"all of the above\" automatically keep their original order.",
   "yes": "Yes",
   "no": "No",
   "all": "All",

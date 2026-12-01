@@ -270,6 +270,16 @@ async def api_delete(request: Request):
     filename = body.get("filename", "")
     if not filename:
         return {"success": False, "error": "未指定文件名"}
+    return _delete_download_one(username, filename, dldir)
+
+
+def _delete_download_one(username: str, filename: str, dldir: str,
+                         clean_dir_shares: bool = True) -> dict:
+    """单删核心：校验 → 删除（含向上清理空目录）→ 清共享/课程绑定/浏览日志。
+
+    clean_dir_shares=False 时跳过 cleanup_empty_dir_shares（批量删除整批结束后统一跑一次）。
+    失败返回 {"success": False, "error": ...}，不抛 HTTPException（与端点旧口径一致）。
+    """
     rel = _safe_rel_path(filename)
     if not rel:
         return {"success": False, "error": "非法路径"}
@@ -304,12 +314,13 @@ async def api_delete(request: Request):
     _del_was_dir = os.path.isdir(filepath)   # G3: 删除前先捕获目录态
     try:
         _rm_and_clean(filepath)
-        # 文件删除后清理空目录共享记录
-        try:
-            from backend.api.sharing_router import cleanup_empty_dir_shares
-            cleanup_empty_dir_shares(username)
-        except Exception:
-            pass
+        if clean_dir_shares:
+            # 文件删除后清理空目录共享记录（批量删除批后统一跑一次）
+            try:
+                from backend.api.sharing_router import cleanup_empty_dir_shares
+                cleanup_empty_dir_shares(username)
+            except Exception:
+                pass
         # 清理该文件的共享记录和关联的课程绑定
         try:
             from backend.database import execute_insert_update, execute_query_dict
@@ -340,9 +351,65 @@ async def api_delete(request: Request):
                 logger.info(f"已同步清理 {len(share_rows)} 条下载共享记录及关联绑定")
         except Exception:
             pass
-        return {"success": True, "filename": rel}
+        return {"success": True, "filename": rel, "was_dir": _del_was_dir}
     except Exception as e:
         return {"success": False, "error": str(e)}
+
+
+
+@router.post("/batch-delete", summary="批量删除文件")
+async def api_batch_delete(request: Request):
+    """批量删除我的文件：逐项执行、逐项报告；空目录共享记录批后统一清理一次。"""
+    user = getattr(request.state, "user", None)
+    if not user:
+        return {"success": False, "error": "未登录，请重新登录"}
+    username = user["username"]
+    dldir = _get_user_downloads_dir(username)
+
+    body = await request.json()
+    raw = body.get("filenames") or []
+    if not isinstance(raw, list) or not raw:
+        return {"success": False, "error": "未选择要删除的文件"}
+    if len(raw) > 200:
+        return {"success": False, "error": "单次最多删除 200 项"}
+
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for _p in raw:
+        s = str(_p or "").replace("\\", "/").strip("/")
+        if not s or s in seen:
+            continue
+        seen.add(s)
+        cleaned.append(s)
+    # 浅路径在前：父目录先删，其后子项直接标记"已随所在目录删除"
+    cleaned.sort(key=lambda s: (s.count("/"), s))
+
+    results: list[dict] = []
+    deleted_dirs: list[str] = []
+    ok_n = fail_n = 0
+    for s in cleaned:
+        if any(s == d or s.startswith(d + "/") for d in deleted_dirs):
+            results.append({"path": s, "ok": True, "message": "已随所在目录删除"})
+            ok_n += 1
+            continue
+        r = _delete_download_one(username, s, dldir, clean_dir_shares=False)
+        if r.get("success"):
+            if r.get("was_dir"):
+                deleted_dirs.append(s)
+            results.append({"path": s, "ok": True, "message": "已删除"})
+            ok_n += 1
+        else:
+            results.append({"path": s, "ok": False, "error": r.get("error", "删除失败")})
+            fail_n += 1
+
+    try:
+        from backend.api.sharing_router import cleanup_empty_dir_shares
+        cleanup_empty_dir_shares(username)
+    except Exception:
+        pass
+
+    logger.info(f"[batch-delete] 文件中心批量删除 user={username} 成功={ok_n} 失败={fail_n}")
+    return {"results": results, "deleted": ok_n, "failed": fail_n}
 
 
 @router.get("/shared-list", summary="浏览共享目录内容")

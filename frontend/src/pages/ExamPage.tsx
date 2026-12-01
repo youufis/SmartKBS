@@ -355,8 +355,7 @@ const ExamPage: React.FC = () => {
         total_score: values.total_score,
         pass_score: values.pass_score,
         shuffle_questions: values.shuffle_questions !== false,
-        // shuffle_options 不再提交：选项乱序需要改动判分链路五处字母重映射，尚未实现；
-        // 不发送即后端保持原值，避免把存量卷子的 0 静默翻成 1
+        shuffle_options: values.shuffle_options !== false,
         show_result_immediately: values.show_result_immediately || false,
         max_attempts: values.max_attempts || 1,
         target_scope: scope.target_scope,
@@ -388,6 +387,7 @@ const ExamPage: React.FC = () => {
       total_score: exam.total_score,
       pass_score: exam.pass_score,
       shuffle_questions: exam.shuffle_questions === 1,
+      shuffle_options: exam.shuffle_options === 1,
       show_result_immediately: exam.show_result_immediately === 1,
       max_attempts: exam.max_attempts,
     })
@@ -407,6 +407,7 @@ const ExamPage: React.FC = () => {
         total_score: values.total_score,
         pass_score: values.pass_score,
         shuffle_questions: values.shuffle_questions !== false,
+        shuffle_options: values.shuffle_options !== false,
         show_result_immediately: values.show_result_immediately || false,
         max_attempts: values.max_attempts || 1,
       })
@@ -1231,6 +1232,7 @@ const ExamPage: React.FC = () => {
     total_score: 100,
     pass_score: 60,
     shuffle_questions: true,
+    shuffle_options: true,
     show_result_immediately: false,
     max_attempts: 1,
     activityScope: {
@@ -1517,6 +1519,15 @@ const ExamPage: React.FC = () => {
               </Form.Item>
             </Col>
             <Col span={8}>
+              <Form.Item label={t('shuffleOptions')} name="shuffle_options"
+                tooltip={t('shuffleOptionsTip')}>
+                <Select>
+                  <Option value={true}>{t('yes')}</Option>
+                  <Option value={false}>{t('no')}</Option>
+                </Select>
+              </Form.Item>
+            </Col>
+            <Col span={8}>
               <Form.Item label={t('showResults')} name="show_result_immediately">
                 <Select>
                   <Option value={true}>{t('yes')}</Option>
@@ -1582,8 +1593,15 @@ const ExamPage: React.FC = () => {
                 </Select>
               </Form.Item>
             </Col>
-            {/* 选项乱序开关已下线：该字段此前只被读写、从未被应用，
-                真正接入需要改动判分链路五处字母重映射（见后端 _ordered_for_student 注释） */}
+            <Col span={8}>
+              <Form.Item label={t('shuffleOptions')} name="shuffle_options"
+                tooltip={t('shuffleOptionsTip')}>
+                <Select>
+                  <Option value={true}>{t('yes')}</Option>
+                  <Option value={false}>{t('no')}</Option>
+                </Select>
+              </Form.Item>
+            </Col>
             <Col span={8}>
               <Form.Item label={t('showResults')} name="show_result_immediately">
                 <Select>
