@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { Layout, Card, Space, Button, Table, Modal, Typography, Dropdown, Tooltip, Input, Tabs, Tag, Empty, Segmented, Select, Radio, Switch, Pagination, InputNumber, Checkbox, DatePicker } from 'antd'
 import { message, modalApi } from '../utils/feedback'
-import { UploadOutlined, DeleteOutlined, ReloadOutlined, FolderOutlined, FolderOpenOutlined, EditOutlined, SearchOutlined, AppstoreOutlined, UnorderedListOutlined, BulbOutlined, LoadingOutlined, EyeOutlined, BarsOutlined } from '@ant-design/icons'
+import { UploadOutlined, DeleteOutlined, ReloadOutlined, FolderOutlined, FolderOpenOutlined, EditOutlined, SearchOutlined, AppstoreOutlined, UnorderedListOutlined, BulbOutlined, LoadingOutlined, EyeOutlined } from '@ant-design/icons'
 import * as resourcesApi from '../api/resources'
 import apiClient from '../api/client'
 import type { TreeNode } from '../types'
@@ -13,7 +13,6 @@ import PageHeader from '../components/PageHeader'
 import AiRuntimeChips from '../components/AiRuntimeChips'
 import { reportLoadError } from '../utils/loadError'
 import KnowledgePointSelect, { splitKps, joinKps } from '../components/KnowledgePointSelect'
-import NarrowTable from '../components/NarrowTable'
 import { relativeTime, fullTime } from '../utils/relativeTime'
 import { KIND_LABELS, resourceKindLabel } from '../constants/resourceKinds'
 import type { Dayjs } from 'dayjs'
@@ -35,6 +34,11 @@ function flattenTree(nodes: TreeNode[], basePath = ''): { name: string; path: st
     }
   }
   return result
+}
+
+// 递归数叶子文件：树视图筛选后的结果提示用
+function countLeaves(nodes: TreeNode[]): number {
+  return nodes.reduce((n, x) => n + (x.isLeaf ? 1 : countLeaves(x.children || [])), 0)
 }
 
 const ResourceMgmtPage: React.FC = () => {
@@ -415,7 +419,7 @@ const ResourceMgmtPage: React.FC = () => {
   }
 
   // ── 视图切换 & 搜索 ──
-  const [viewMode, setViewMode] = useState<'tree' | 'list' | 'grid'>('tree')
+  const [viewMode, setViewMode] = useState<'tree' | 'grid'>('tree')
   const [searchText, setSearchText] = useState('')
   const [kindFilter, setKindFilter] = useState<string[]>([])
   const [timeFilter, setTimeFilter] = useState<'all' | '7d' | '30d' | 'semester' | 'custom'>('all')
@@ -443,7 +447,7 @@ const ResourceMgmtPage: React.FC = () => {
     return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes())
   }
 
-  // 展平所有文件用于 list/grid 视图：搜索（文件名+路径）· 内容类型 · 时间范围 三层过滤
+  // 展平所有文件用于 grid 视图：搜索（文件名+路径）· 内容类型 · 时间范围 三层过滤
   // mtime 是定长 "YYYY-MM-DD HH:MM"，字典序即时间序，直接字符串比较
   const allFiles = useMemo(() => {
     let files = flattenTree(treeData)
@@ -471,7 +475,7 @@ const ResourceMgmtPage: React.FC = () => {
   const filterActive = !!searchText.trim() || kindFilter.length > 0 || timeFilter !== 'all'
   const clearFilters = () => { setSearchText(''); setKindFilter([]); setTimeFilter('all'); setRange(null) }
 
-  // grid 视图排序（list 视图走列头排序器）
+  // grid 视图排序（树形表格走列头排序器）
   const gridFiles = useMemo(() => {
     const arr = allFiles.slice()
     if (gridSort === 'name') arr.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
@@ -480,25 +484,41 @@ const ResourceMgmtPage: React.FC = () => {
     return arr
   }, [allFiles, gridSort])
 
-  // 搜索过滤后的树节点
+  // 过滤后的树节点：搜索（文件名+路径）· 内容类型 · 时间范围 —— 与网格视图 allFiles 同口径。
+  // 命中子文件保留父链；仅搜索态下目录名命中保留整棵子树（旧行为）；类型/时间生效时目录名命中不再放行无关文件
   const filteredTree = useMemo(() => {
-    if (!searchText.trim()) return treeData
     const kw = searchText.trim().toLowerCase()
-
-    function filterNode(node: TreeNode): TreeNode | null {
-      const match = node.title.toLowerCase().includes(kw)
-      const filteredChildren = node.children
-        ?.map(filterNode)
-        .filter(Boolean) as TreeNode[] | undefined
-
-      if (match || (filteredChildren && filteredChildren.length > 0)) {
-        return { ...node, children: filteredChildren || node.children }
+    if (!kw && !kindFilter.length && timeFilter === 'all') return treeData
+    const timeOk = (mtime?: string) => {
+      if (timeFilter === 'custom') {
+        const [rs, re] = range || []
+        if (!rs || !re) return true
+        if (!mtime) return false
+        return mtime >= rs.format('YYYY-MM-DD') + ' 00:00' && mtime <= re.format('YYYY-MM-DD') + ' 23:59'
       }
+      if (timeFilter === 'all') return true
+      const th = timeFilter === '7d'
+        ? fmtLocal(new Date(Date.now() - 7 * 86400000))
+        : timeFilter === '30d'
+          ? fmtLocal(new Date(Date.now() - 30 * 86400000))
+          : fmtLocal(semesterStart())
+      return !!mtime && mtime >= th
+    }
+    const leafPass = (n: TreeNode) => {
+      const path = String(n.key || n.title)
+      if (kw && !n.title.toLowerCase().includes(kw) && !path.toLowerCase().includes(kw)) return false
+      if (kindFilter.length && !(n.sub_kind && kindFilter.includes(n.sub_kind))) return false
+      return timeOk(n.mtime)
+    }
+    function filterNode(node: TreeNode): TreeNode | null {
+      if (node.isLeaf) return leafPass(node) ? node : null
+      if (kw && node.title.toLowerCase().includes(kw) && !kindFilter.length && timeFilter === 'all') return node
+      const kids = node.children?.map(filterNode).filter(Boolean) as TreeNode[] | undefined
+      if (kids && kids.length) return { ...node, children: kids }
       return null
     }
-
     return treeData.map(filterNode).filter(Boolean) as TreeNode[]
-  }, [treeData, searchText])
+  }, [treeData, searchText, kindFilter, timeFilter, range])
 
   // 树形表格：搜索时自动展开所有命中目录（复刻旧 Tree defaultExpandAll 的行为）；
   // 无搜索时走用户手动展开态
@@ -540,8 +560,49 @@ const ResourceMgmtPage: React.FC = () => {
           label: <Space><FolderOutlined />{t('resource.fileManagement')}</Space>,
           children: (
             <Space orientation="vertical" style={{ width: '100%' }} size={16}>
-              {/* 工具条：搜索 + 视图切换（标题与刷新已收到页头） */}
-              <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+              {/* 单行工具栏：左侧筛选（类型·时间·排序·清除），右侧搜索 + 视图切换；窄屏自动换行 */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+                <Space wrap size={8}>
+                  <Select
+                    mode="multiple"
+                    allowClear
+                    placeholder={t('resource.filterKind')}
+                    value={kindFilter}
+                    onChange={setKindFilter}
+                    maxTagCount="responsive"
+                    style={{ minWidth: 180 }}
+                    options={Object.keys(KIND_LABELS).map((k) => ({ value: k, label: resourceKindLabel(k) }))}
+                  />
+                  <Segmented
+                    value={timeFilter}
+                    onChange={(v) => { setTimeFilter(v as 'all' | '7d' | '30d' | 'semester'); setRange(null) }}
+                    options={[
+                      { value: 'all', label: t('resource.timeAll') },
+                      { value: '7d', label: t('resource.time7d') },
+                      { value: '30d', label: t('resource.time30d') },
+                      { value: 'semester', label: t('resource.timeSemester') },
+                    ]}
+                  />
+                  <DatePicker.RangePicker
+                    value={range as any}
+                    onChange={(v) => { setRange(v as any); setTimeFilter(v && v[0] && v[1] ? 'custom' : 'all') }}
+                  />
+                  {viewMode === 'grid' && (
+                    <Select
+                      value={gridSort}
+                      onChange={(v) => setGridSort(v)}
+                      style={{ width: 110 }}
+                      options={[
+                        { value: 'time', label: t('resource.sortTime') },
+                        { value: 'name', label: t('resource.sortName') },
+                        { value: 'size', label: t('resource.sortSize') },
+                      ]}
+                    />
+                  )}
+                  {filterActive && (
+                    <Button size="small" type="link" onClick={clearFilters}>{t('resource.clearFilters')}</Button>
+                  )}
+                </Space>
                 <Space wrap>
                   <Input
                     placeholder={t('resource.searchPlaceholder')}
@@ -553,58 +614,14 @@ const ResourceMgmtPage: React.FC = () => {
                   />
                   <Segmented
                     value={viewMode}
-                    onChange={(v) => setViewMode(v as 'tree' | 'list' | 'grid')}
+                    onChange={(v) => setViewMode(v as 'tree' | 'grid')}
                     options={[
                       { value: 'tree', icon: <UnorderedListOutlined /> },
-                      { value: 'list', icon: <BarsOutlined /> },
                       { value: 'grid', icon: <AppstoreOutlined /> },
                     ]}
                   />
                 </Space>
               </div>
-
-              {/* 筛选栏：内容类型 · 时间范围 · 网格排序（作用于列表/网格；树视图保持结构导航） */}
-              <Space wrap size={8}>
-                <Select
-                  mode="multiple"
-                  allowClear
-                  placeholder={t('resource.filterKind')}
-                  value={kindFilter}
-                  onChange={setKindFilter}
-                  maxTagCount="responsive"
-                  style={{ minWidth: 200 }}
-                  options={Object.keys(KIND_LABELS).map((k) => ({ value: k, label: resourceKindLabel(k) }))}
-                />
-                <Segmented
-                  value={timeFilter}
-                  onChange={(v) => { setTimeFilter(v as 'all' | '7d' | '30d' | 'semester'); setRange(null) }}
-                  options={[
-                    { value: 'all', label: t('resource.timeAll') },
-                    { value: '7d', label: t('resource.time7d') },
-                    { value: '30d', label: t('resource.time30d') },
-                    { value: 'semester', label: t('resource.timeSemester') },
-                  ]}
-                />
-                <DatePicker.RangePicker
-                  value={range as any}
-                  onChange={(v) => { setRange(v as any); setTimeFilter(v && v[0] && v[1] ? 'custom' : 'all') }}
-                />
-                {viewMode === 'grid' && (
-                  <Select
-                    value={gridSort}
-                    onChange={(v) => setGridSort(v)}
-                    style={{ width: 110 }}
-                    options={[
-                      { value: 'time', label: t('resource.sortTime') },
-                      { value: 'name', label: t('resource.sortName') },
-                      { value: 'size', label: t('resource.sortSize') },
-                    ]}
-                  />
-                )}
-                {filterActive && (
-                  <Button size="small" type="link" onClick={clearFilters}>{t('resource.clearFilters')}</Button>
-                )}
-              </Space>
 
               {/* 上传区域 */}
               <Card size="small">
@@ -636,7 +653,7 @@ const ResourceMgmtPage: React.FC = () => {
               {/* 筛选结果提示 */}
               {filterActive && (
                 <Typography.Text type="secondary">
-                  {t('resource.filterResult', { count: viewMode === 'tree' ? filteredTree.reduce((n, node) => n + (node.children?.length || 0) + 1, 0) : allFiles.length })}
+                  {t('resource.filterResult', { count: viewMode === 'tree' ? countLeaves(filteredTree) : allFiles.length })}
                 </Typography.Text>
               )}
 
@@ -706,86 +723,6 @@ const ResourceMgmtPage: React.FC = () => {
                               <Tooltip title={t('resource.delete')}>
                                 <Button type="link" size="small" danger icon={<DeleteOutlined />}
                                   onClick={(e) => { e.stopPropagation(); handleDelete(node.key) }} />
-                              </Tooltip>
-                            </Space>
-                          ),
-                        },
-                      ]}
-                    />
-                  </Card>
-                ) : (
-                  <Empty description={searchText ? t('resource.noMatch') : t('resource.noFiles')} />
-                )
-              )}
-
-              {/* 列表视图：扁平表格，列排序 + 与树/网格共享批量勾选 */}
-              {viewMode === 'list' && (
-                allFiles.length > 0 ? (
-                  <Card size="small">
-                    <NarrowTable
-                      dataSource={allFiles}
-                      rowKey="path"
-                      size="small"
-                      cardTitleKey="name"
-                      cardPageSize={30}
-                      pagination={{ pageSize: 50, showSizeChanger: true, showTotal: (n) => t('resource.filterResult', { count: n }) }}
-                      rowSelection={{
-                        selectedRowKeys: checkedKeys,
-                        preserveSelectedRowKeys: true,
-                        onChange: (keys: any) => setCheckedKeys((Array.isArray(keys) ? keys : keys.checked).map(String)),
-                      }}
-                      columns={[
-                        {
-                          title: t('resource.colName'), dataIndex: 'name', key: 'name',
-                          sorter: (a: any, b: any) => a.name.localeCompare(b.name, 'zh-CN'),
-                          render: (name: string, r: any) => (
-                            <Space
-                              onClick={() => window.open('/api/files/' + username + '/html/' + r.path, '_blank')}
-                              style={{ cursor: 'pointer' }}
-                            >
-                              {getFileIcon(name)}
-                              <Tooltip title={name}>
-                                <span style={{ maxWidth: 360, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block' }}>{name}</span>
-                              </Tooltip>
-                            </Space>
-                          ),
-                        },
-                        {
-                          title: t('resource.colPath'), dataIndex: 'path', key: 'path',
-                          render: (p: string) => (
-                            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                              {p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '/'}
-                            </Typography.Text>
-                          ),
-                        },
-                        {
-                          title: t('resource.colKind'), key: 'kind', width: 140,
-                          render: (_: unknown, r: any) => r.sub_kind
-                            ? <KindTag path={r.path} kind={r.sub_kind} setBy={r.sub_kind_set_by} onChanged={loadTree} />
-                            : <Typography.Text type="secondary" style={{ fontSize: 12 }}>-</Typography.Text>,
-                        },
-                        {
-                          title: t('resource.colSize'), dataIndex: 'size', key: 'size', width: 90,
-                          sorter: (a: any, b: any) => (a.size || 0) - (b.size || 0),
-                          render: (sz: number) => sz == null ? '-' : sz < 1024 ? sz + 'B' : sz < 1048576 ? (sz / 1024).toFixed(1) + 'KB' : (sz / 1048576).toFixed(1) + 'MB',
-                        },
-                        {
-                          title: t('resource.colMtime'), dataIndex: 'mtime', key: 'mtime', width: 110,
-                          sorter: (a: any, b: any) => (a.mtime || '').localeCompare(b.mtime || ''),
-                          defaultSortOrder: 'descend' as const,
-                          render: (m: string) => m
-                            ? <Tooltip title={fullTime(m)}><Typography.Text type="secondary" style={{ fontSize: 12 }}>{relativeTime(m)}</Typography.Text></Tooltip>
-                            : '-',
-                        },
-                        {
-                          title: t('resource.colActions'), key: 'actions', width: 90,
-                          render: (_: unknown, r: any) => (
-                            <Space>
-                              <Tooltip title={t('resource.rename')}>
-                                <Button type="link" size="small" icon={<EditOutlined />} onClick={() => openRename(r.path, r.name)} />
-                              </Tooltip>
-                              <Tooltip title={t('resource.delete')}>
-                                <Button type="link" size="small" danger icon={<DeleteOutlined />} onClick={() => handleDelete(r.path)} />
                               </Tooltip>
                             </Space>
                           ),
