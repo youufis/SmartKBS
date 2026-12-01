@@ -11,13 +11,15 @@ import {
 import { message, modalApi } from '../utils/feedback'
 import { authedFileUrl } from '../api/client'
 import {
-  BulbOutlined, CloseOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined, ExportOutlined, EyeOutlined,
+  BulbOutlined, CloseOutlined, CloudDownloadOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined,
+  ExportOutlined, EyeOutlined,
   InfoCircleOutlined, PaperClipOutlined, ReloadOutlined, RobotOutlined, SyncOutlined, ThunderboltOutlined,
 } from '@ant-design/icons'
 import { openmaicApi } from '../api/openmaic'
 import type { OpenmaicClassroom, OpenmaicMaterialCaps, OpenmaicStatus } from '../api/openmaic'
 import ArchiveReader from '../components/openmaic/ArchiveReader'
 import RequirementAssistModal from '../components/openmaic/RequirementAssistModal'
+import ImportCloudModal from '../components/openmaic/ImportCloudModal'
 
 const { Paragraph, Text } = Typography
 
@@ -86,6 +88,7 @@ export default function OpenMaicPage() {
   const patchMat = (uid: string, patch: Partial<MatItem>) =>
     setMatsSync(matsRef.current.map(x => (x.uid === uid ? { ...x, ...patch } : x)))
   const [assistOpen, setAssistOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
   const [tplKey, setTplKey] = useState('')
   const taRef = useRef<any>(null)
   const subsRef = useRef<Record<string, () => void>>({})
@@ -354,6 +357,10 @@ export default function OpenMaicPage() {
           </Tooltip>
         )}
         <Button size="small" icon={<ReloadOutlined />} onClick={refresh}>{t('refresh', '刷新')}</Button>
+        <Tooltip title={t('impTip', '把在 open.maic.chat 里已经做好的课登记进来，就能在本页打开、存档、共享给学生；不占生成额度')}>
+          <Button size="small" icon={<CloudDownloadOutlined />} onClick={() => setImportOpen(true)}
+            disabled={!status?.enabled || !status?.configured}>{t('impBtn2', '导入云端课程')}</Button>
+        </Tooltip>
         <Tooltip title={t('syncViewsTip', '汇总学生访问次数（本地入口日志为主，云端参考值一并更新）')}>
           <Button size="small" type="text" icon={<SyncOutlined spin={syncing} />} onClick={doSync} aria-label={t('syncViews', '刷新访问统计')} />
         </Tooltip>
@@ -467,7 +474,11 @@ export default function OpenMaicPage() {
                   }
                   extra={
                     <Space size={8}>
-                      {r.status === 'succeeded' && r.finished_at && r.created_at ? (
+                      {!r.job_id && !r.run_id ? (
+                        <Tooltip title={t('importedTip', '这门课是在 open.maic.chat 里做好后导入的，不经过本页生成')}>
+                          <Tag color="blue" style={{ marginInlineEnd: 0 }}>{t('importedTag', '云端导入')}</Tag>
+                        </Tooltip>
+                      ) : r.status === 'succeeded' && r.finished_at && r.created_at ? (
                         <Text type="secondary" style={{ fontSize: 12 }}>{t('took', '用时 {{t}}', { t: fmtDur(r.finished_at - r.created_at) })}</Text>
                       ) : null}
                       {(r.view_count ?? 0) > 0 && (
@@ -617,6 +628,9 @@ export default function OpenMaicPage() {
 
       <RequirementAssistModal open={assistOpen} seed={req} template={tplKey}
         onClose={() => setAssistOpen(false)} onUse={text => setReq(text)} />
+
+      <ImportCloudModal open={importOpen} onClose={() => setImportOpen(false)}
+        onImported={() => { setImportOpen(false); refresh() }} />
     </div>
   )
 }

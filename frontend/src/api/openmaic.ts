@@ -64,6 +64,20 @@ export interface OpenmaicMaterial {
   image_count?: number;
 }
 
+export interface OpenmaicCloudStage {
+  stage_id: string;
+  name: string;
+  scene_count: number;
+  view_count: number;
+  created_at: number;
+  updated_at: number;
+  is_owner: boolean;
+  imported: boolean;
+  row_id: string;
+  owner_name: string;
+  source_url: string;
+}
+
 export interface OpenmaicAssistResult {
   status: string;
   requirement: string;
@@ -125,6 +139,16 @@ export const openmaicApi = {
 
   deleteMaterial: (materialId: string) =>
     apiClient.delete(`/api/openmaic/materials/${materialId}`).then(r => r.data),
+
+  /** 云端已有课程列表（导入选择器）：含 workspace 里直接做的课 */
+  cloudStages: () =>
+    apiClient.get<{ status: string; total: number; imported: number; stages: OpenmaicCloudStage[] }>(
+      '/api/openmaic/stages').then(r => r.data),
+
+  /** 导入一门云端现成的课程：本地登记 + 回收正文，不消耗生成额度 */
+  importStage: (stageId: string) =>
+    apiClient.post<{ status: string; classroom: OpenmaicClassroom; message: string }>(
+      '/api/openmaic/import', { stage_id: stageId }).then(r => r.data),
 
   /** AI 辅助写需求（走系统配置的本地大模型，不占 OpenMAIC 额度） */
   assist: (payload: { mode: 'draft' | 'polish'; idea: string; template?: string; with_kb?: boolean }) =>

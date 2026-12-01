@@ -85,6 +85,41 @@ def insert_row(requirement: str, owner_user: str, owner_name: str,
     return rid
 
 
+def insert_imported(requirement: str, owner_user: str, owner_name: str,
+                    stage_id: str, title: str, result_url: str) -> str:
+    """导入云端已有课程时用的入库：一步写成就绪态，不留 queued 中间态。"""
+    rid = new_id()
+    ts = now_ms()
+    with get_connection() as conn:
+        conn.execute(
+            "INSERT INTO openmaic_classrooms (id, requirement, status, step, stage_id, title,"
+            " result_url, finished_at, owner_user, owner_name, created_at, updated_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (rid, requirement, "succeeded", "completed", stage_id, title, result_url,
+             ts, owner_user, owner_name, ts, ts),
+        )
+        conn.commit()
+    return rid
+
+
+def find_by_stage(stage_id: str) -> dict | None:
+    with get_connection() as conn:
+        conn.row_factory = _row_factory
+        r = conn.execute(
+            "SELECT * FROM openmaic_classrooms WHERE stage_id=? AND status!='deleted' LIMIT 1",
+            (stage_id,)).fetchone()
+        return dict(r) if r else None
+
+
+def all_stage_ids() -> list[dict]:
+    """全量 stage_id -> 行（导入选择器标注"已导入"用，不分属主）。"""
+    with get_connection() as conn:
+        conn.row_factory = _row_factory
+        return [dict(r) for r in conn.execute(
+            "SELECT id, stage_id, owner_name, title FROM openmaic_classrooms"
+            " WHERE stage_id != '' AND status != 'deleted'").fetchall()]
+
+
 _UPDATABLE = {"job_id", "run_id", "stage_id", "status", "step", "scenes_done", "scenes_total",
               "result_url", "warning", "error", "retryable", "archive_state", "archive_path",
               "last_error", "finished_at", "published", "resource_id", "share_desc", "title",
