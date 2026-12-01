@@ -251,16 +251,26 @@ async def upload_resource(request: Request):
 
 # ── 删除文件 ──
 
-@router.delete("/file")
-async def delete_resource(request: Request, path: str = Query(...)):
-    """删除资源文件或目录（仅管理员/教师）"""
-    # T5: 鉴权与边界检查无条件执行(旧写法包在 `if request:` 内, 参数缺失即整体跳过)
-    user = get_current_user(request)
-    username = user["username"]
+def _reap_podcast_audio(refs) -> str:
+    """回收"只有这些页面引用"的播客音频；返回追加到删除消息里的说明（失败只记日志）。"""
+    try:
+        from backend import podcast_service
+        still_used = podcast_service.referenced_audio_names()
+        dropped = podcast_service._delete_audio([n for n in refs if n not in still_used])
+        if dropped["deleted"]:
+            return f"；已回收 {dropped['deleted']} 个音频（释放 {dropped['bytes'] // 1024} KB）"
+    except Exception as reap_err:
+        logger.warning(f"回收播客音频失败（不影响文件删除）: {reap_err}")
+    return ""
 
-    if not can_manage_html_files(username):
-        raise HTTPException(status_code=403, detail="权限不足：仅管理员和教师可以删除")
 
+def _delete_resource_core(username: str, path: str,
+                          deferred_podcast_refs: set | None = None) -> dict:
+    """删除单个资源文件/目录的核心（不含权限检查），返回 {"message", "was_dir", "rel"}。
+
+    失败抛 HTTPException，与单删端点同口径。deferred_podcast_refs 提供时把播客音频引用
+    并进去、不立即回收 —— 批量删除整批结束后只扫一次 referenced_audio_names()。
+    """
     html_dir = os.path.abspath(get_account_html_dir(username))
     # 如果 path 是相对路径（来自树节点的 key），拼接到 html_dir
     if not os.path.isabs(path):
@@ -304,15 +314,10 @@ async def delete_resource(request: Request, path: str = Query(...)):
 
         # 播客页面：回收"只有它引用"的音频（被别的播客页面引用的保留）
         if _podcast_refs:
-            try:
-                from backend import podcast_service
-                still_used = podcast_service.referenced_audio_names()
-                dropped = podcast_service._delete_audio(
-                    [n for n in _podcast_refs if n not in still_used])
-                if dropped["deleted"]:
-                    msg += f"；已回收 {dropped['deleted']} 个音频（释放 {dropped['bytes'] // 1024} KB）"
-            except Exception as reap_err:
-                logger.warning(f"回收播客音频失败（不影响文件删除）: {reap_err}")
+            if deferred_podcast_refs is not None:
+                deferred_podcast_refs.update(_podcast_refs)
+            else:
+                msg += _reap_podcast_audio(_podcast_refs)
 
         # 同步清理资源分组中的引用
         rel_path = path if not os.path.isabs(path) else os.path.relpath(target_path, html_dir)
@@ -391,10 +396,82 @@ async def delete_resource(request: Request, path: str = Query(...)):
         except Exception as cleanup_err:
             logger.warning(f"清理共享记录失败: {cleanup_err}")
 
-        return {"message": msg}
+        return {"message": msg, "was_dir": _was_dir, "rel": db_path}
     except Exception as e:
         logger.error(f"删除资源失败: {e}")
         raise HTTPException(status_code=500, detail=f"删除失败: {str(e)}")
+
+
+@router.delete("/file")
+async def delete_resource(request: Request, path: str = Query(...)):
+    """删除资源文件或目录（仅管理员/教师）"""
+    # T5: 鉴权与边界检查无条件执行(旧写法包在 if request 判断内, 参数缺失即整体跳过)
+    user = get_current_user(request)
+    username = user["username"]
+
+    if not can_manage_html_files(username):
+        raise HTTPException(status_code=403, detail="权限不足：仅管理员和教师可以删除")
+
+    return {"message": _delete_resource_core(username, path)["message"]}
+
+
+@router.post("/file/batch-delete", summary="批量删除资源文件或目录（仅管理员/教师）")
+async def batch_delete_resources(request: Request):
+    """批量删除：逐项执行、逐项报告（文件系统操作没有事务，部分失败是正常语义）。
+
+    守卫：单次 ≤200 项；去重；同时选中父目录与子项时先删父目录，子项标记"已随目录删除"；
+    播客音频引用整批收集、批后统一回收一次。
+    """
+    user = get_current_user(request)
+    username = user["username"]
+
+    if not can_manage_html_files(username):
+        raise HTTPException(status_code=403, detail="权限不足：仅管理员和教师可以删除")
+
+    body = await request.json()
+    raw_paths = body.get("paths") or []
+    if not isinstance(raw_paths, list) or not raw_paths:
+        raise HTTPException(status_code=400, detail="未选择要删除的文件")
+    if len(raw_paths) > 200:
+        raise HTTPException(status_code=400, detail="单次最多删除 200 项")
+
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for _p in raw_paths:
+        s = str(_p or "").replace("\\", "/").strip("/")
+        if not s or s in seen:
+            continue
+        seen.add(s)
+        cleaned.append(s)
+    # 浅路径在前：父目录先删，其后子项直接标记"已随所在目录删除"，不误报"文件不存在"
+    cleaned.sort(key=lambda s: (s.count("/"), s))
+
+    results: list[dict] = []
+    deleted_dirs: list[str] = []
+    deferred_refs: set[str] = set()
+    ok_n = fail_n = 0
+    for s in cleaned:
+        if any(s == d or s.startswith(d + "/") for d in deleted_dirs):
+            results.append({"path": s, "ok": True, "message": "已随所在目录删除"})
+            ok_n += 1
+            continue
+        try:
+            r = _delete_resource_core(username, s, deferred_podcast_refs=deferred_refs)
+            if r.get("was_dir"):
+                deleted_dirs.append(s)
+            results.append({"path": s, "ok": True, "message": r["message"]})
+            ok_n += 1
+        except HTTPException as e:
+            results.append({"path": s, "ok": False, "error": str(e.detail)})
+            fail_n += 1
+        except Exception as e:
+            results.append({"path": s, "ok": False, "error": str(e)})
+            fail_n += 1
+
+    reaped_msg = _reap_podcast_audio(deferred_refs) if deferred_refs else ""
+
+    logger.info(f"[batch-delete] 资源批量删除 user={username} 成功={ok_n} 失败={fail_n}")
+    return {"results": results, "deleted": ok_n, "failed": fail_n, "reaped": reaped_msg}
 
 
 # ── 重命名 ──

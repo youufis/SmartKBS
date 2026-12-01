@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react'
-import { Layout, Card, Space, Button, Tree, Modal, Typography, Dropdown, Tooltip, Input, Tabs, Tag, Empty, Segmented, Select, Radio, Switch, Pagination, InputNumber } from 'antd'
+import { Layout, Card, Space, Button, Table, Modal, Typography, Dropdown, Tooltip, Input, Tabs, Tag, Empty, Segmented, Select, Radio, Switch, Pagination, InputNumber, Checkbox, DatePicker } from 'antd'
 import { message, modalApi } from '../utils/feedback'
 import { UploadOutlined, DeleteOutlined, ReloadOutlined, FolderOutlined, FolderOpenOutlined, EditOutlined, SearchOutlined, AppstoreOutlined, UnorderedListOutlined, BulbOutlined, LoadingOutlined, EyeOutlined } from '@ant-design/icons'
 import * as resourcesApi from '../api/resources'
@@ -13,15 +13,19 @@ import PageHeader from '../components/PageHeader'
 import AiRuntimeChips from '../components/AiRuntimeChips'
 import { reportLoadError } from '../utils/loadError'
 import KnowledgePointSelect, { splitKps, joinKps } from '../components/KnowledgePointSelect'
+import { relativeTime, fullTime } from '../utils/relativeTime'
+import { KIND_LABELS, resourceKindLabel } from '../constants/resourceKinds'
+import type { Dayjs } from 'dayjs'
 
 // 展平树节点为文件列表
-function flattenTree(nodes: TreeNode[], basePath = ''): { name: string; path: string; isLeaf: boolean; sub_kind?: string; sub_kind_set_by?: string }[] {
-  const result: { name: string; path: string; isLeaf: boolean; sub_kind?: string; sub_kind_set_by?: string }[] = []
+function flattenTree(nodes: TreeNode[], basePath = ''): { name: string; path: string; isLeaf: boolean; size?: number; mtime?: string; sub_kind?: string; sub_kind_set_by?: string }[] {
+  const result: { name: string; path: string; isLeaf: boolean; size?: number; mtime?: string; sub_kind?: string; sub_kind_set_by?: string }[] = []
   for (const node of nodes) {
     const fullPath = basePath ? `${basePath}/${node.title}` : node.title
     if (node.isLeaf) {
       result.push({
         name: node.title, path: node.key || fullPath, isLeaf: true,
+        size: node.size, mtime: node.mtime,
         sub_kind: node.sub_kind, sub_kind_set_by: node.sub_kind_set_by,
       })
     }
@@ -32,6 +36,11 @@ function flattenTree(nodes: TreeNode[], basePath = ''): { name: string; path: st
   return result
 }
 
+// 递归数叶子文件：树视图筛选后的结果提示用
+function countLeaves(nodes: TreeNode[]): number {
+  return nodes.reduce((n, x) => n + (x.isLeaf ? 1 : countLeaves(x.children || [])), 0)
+}
+
 const ResourceMgmtPage: React.FC = () => {
   const { t } = useTranslation('common')
   const user = useAuthStore((s: { user: { role: string; username: string } | null }) => s.user)
@@ -39,14 +48,62 @@ const ResourceMgmtPage: React.FC = () => {
   const username = user?.username || ''
   const [treeData, setTreeData] = useState<TreeNode[]>([])
   const [loading, setLoading] = useState(false)
+  const [checkedKeys, setCheckedKeys] = useState<string[]>([])
   const fileInputRef = useRef<HTMLInputElement>(null)
   const dirInputRef = useRef<HTMLInputElement>(null)
+
+  const handleBatchDelete = () => {
+    const paths = checkedKeys.slice()
+    if (!paths.length) return
+    modalApi.confirm({
+      title: t('resource.batchDeleteConfirmTitle', { count: paths.length }),
+      content: (
+        <div>
+          <Typography.Paragraph type="secondary">{t('resource.batchDeleteConfirmHint')}</Typography.Paragraph>
+          <ul style={{ maxHeight: 200, overflow: 'auto', margin: 0, paddingLeft: 18 }}>
+            {paths.slice(0, 15).map((p) => (
+              <li key={p}><Typography.Text code style={{ fontSize: 12 }}>{p}</Typography.Text></li>
+            ))}
+            {paths.length > 15 && <li>…</li>}
+          </ul>
+        </div>
+      ),
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        try {
+          const res = await resourcesApi.batchDeleteResources(paths)
+          const failed = (res.results || []).filter((r) => !r.ok)
+          if (failed.length) {
+            modalApi.warning({
+              title: t('resource.batchDeletePartial', { ok: res.deleted, fail: res.failed }),
+              content: (
+                <ul style={{ margin: 0, paddingLeft: 18, maxHeight: 240, overflow: 'auto' }}>
+                  {failed.slice(0, 10).map((f) => (
+                    <li key={f.path}><Typography.Text style={{ fontSize: 12 }}>{f.path}: {f.error}</Typography.Text></li>
+                  ))}
+                </ul>
+              ),
+            })
+          } else {
+            message.success(t('resource.batchDeleteDone', { count: res.deleted }))
+          }
+        } catch (err: any) {
+          message.error(err?.response?.data?.detail || t('deleteFailed'))
+        } finally {
+          setCheckedKeys([])
+          loadTree()
+        }
+      },
+    })
+  }
 
   const loadTree = async () => {
     setLoading(true)
     try {
       const res = await resourcesApi.getResourceTree()
       setTreeData(res.tree)
+      setTreeTruncated(!!res.truncated)
+      setCheckedKeys([])
     } catch {
       message.error(t('loadFailed'))
     } finally {
@@ -365,41 +422,118 @@ const ResourceMgmtPage: React.FC = () => {
   // ── 视图切换 & 搜索 ──
   const [viewMode, setViewMode] = useState<'tree' | 'grid'>('tree')
   const [searchText, setSearchText] = useState('')
+  const [kindFilter, setKindFilter] = useState<string[]>([])
+  const [timeFilter, setTimeFilter] = useState<'all' | '7d' | '30d' | 'semester' | 'custom'>('all')
+  const [range, setRange] = useState<[Dayjs | null, Dayjs | null] | null>(null)
+  const [gridSort, setGridSort] = useState<'time' | 'name' | 'size'>('time')
   const [gridPage, setGridPage] = useState(1)
+  const [treeExpanded, setTreeExpanded] = useState<React.Key[]>([])
+  const [treeTruncated, setTreeTruncated] = useState(false)
   const GRID_PAGE_SIZE = 30
 
   // 搜索时重置分页
   useEffect(() => {
     setGridPage(1)
-  }, [searchText])
+  }, [searchText, kindFilter, timeFilter, range])
 
-  // 展平所有文件用于 grid 视图
+  // 学期起点：3~8 月归春季学期（3/1 起），9~12 月归秋季学期（9/1 起），1~2 月归属上一个秋季学期
+  const semesterStart = () => {
+    const now = new Date()
+    const m = now.getMonth() + 1
+    if (m >= 3 && m <= 8) return new Date(now.getFullYear(), 2, 1)
+    if (m >= 9) return new Date(now.getFullYear(), 8, 1)
+    return new Date(now.getFullYear() - 1, 8, 1)
+  }
+  const fmtLocal = (d: Date) => {
+    const p = (n: number) => String(n).padStart(2, '0')
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes())
+  }
+
+  // 展平所有文件用于 grid 视图：搜索（文件名+路径）· 内容类型 · 时间范围 三层过滤
+  // mtime 是定长 "YYYY-MM-DD HH:MM"，字典序即时间序，直接字符串比较
   const allFiles = useMemo(() => {
-    const files = flattenTree(treeData)
-    if (!searchText.trim()) return files
+    let files = flattenTree(treeData)
     const kw = searchText.trim().toLowerCase()
-    return files.filter(f => f.name.toLowerCase().includes(kw))
-  }, [treeData, searchText])
-
-  // 搜索过滤后的树节点
-  const filteredTree = useMemo(() => {
-    if (!searchText.trim()) return treeData
-    const kw = searchText.trim().toLowerCase()
-
-    function filterNode(node: TreeNode): TreeNode | null {
-      const match = node.title.toLowerCase().includes(kw)
-      const filteredChildren = node.children
-        ?.map(filterNode)
-        .filter(Boolean) as TreeNode[] | undefined
-
-      if (match || (filteredChildren && filteredChildren.length > 0)) {
-        return { ...node, children: filteredChildren || node.children }
+    if (kw) files = files.filter(f => f.name.toLowerCase().includes(kw) || f.path.toLowerCase().includes(kw))
+    if (kindFilter.length) files = files.filter(f => !!f.sub_kind && kindFilter.includes(f.sub_kind))
+    if (timeFilter === 'custom') {
+      const [rs, re] = range || []
+      if (rs && re) {
+        const lo = rs.format('YYYY-MM-DD') + ' 00:00'
+        const hi = re.format('YYYY-MM-DD') + ' 23:59'
+        files = files.filter(f => f.mtime && f.mtime >= lo && f.mtime <= hi)
       }
+    } else if (timeFilter !== 'all') {
+      const th = timeFilter === '7d'
+        ? fmtLocal(new Date(Date.now() - 7 * 86400000))
+        : timeFilter === '30d'
+          ? fmtLocal(new Date(Date.now() - 30 * 86400000))
+          : fmtLocal(semesterStart())
+      files = files.filter(f => f.mtime && f.mtime >= th)
+    }
+    return files
+  }, [treeData, searchText, kindFilter, timeFilter, range])
+
+  const filterActive = !!searchText.trim() || kindFilter.length > 0 || timeFilter !== 'all'
+  const clearFilters = () => { setSearchText(''); setKindFilter([]); setTimeFilter('all'); setRange(null) }
+
+  // grid 视图排序（树形表格走列头排序器）
+  const gridFiles = useMemo(() => {
+    const arr = allFiles.slice()
+    if (gridSort === 'name') arr.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
+    else if (gridSort === 'size') arr.sort((a, b) => (b.size || 0) - (a.size || 0))
+    else arr.sort((a, b) => (b.mtime || '').localeCompare(a.mtime || ''))
+    return arr
+  }, [allFiles, gridSort])
+
+  // 过滤后的树节点：搜索（文件名+路径）· 内容类型 · 时间范围 —— 与网格视图 allFiles 同口径。
+  // 命中子文件保留父链；仅搜索态下目录名命中保留整棵子树（旧行为）；类型/时间生效时目录名命中不再放行无关文件
+  const filteredTree = useMemo(() => {
+    const kw = searchText.trim().toLowerCase()
+    if (!kw && !kindFilter.length && timeFilter === 'all') return treeData
+    const timeOk = (mtime?: string) => {
+      if (timeFilter === 'custom') {
+        const [rs, re] = range || []
+        if (!rs || !re) return true
+        if (!mtime) return false
+        return mtime >= rs.format('YYYY-MM-DD') + ' 00:00' && mtime <= re.format('YYYY-MM-DD') + ' 23:59'
+      }
+      if (timeFilter === 'all') return true
+      const th = timeFilter === '7d'
+        ? fmtLocal(new Date(Date.now() - 7 * 86400000))
+        : timeFilter === '30d'
+          ? fmtLocal(new Date(Date.now() - 30 * 86400000))
+          : fmtLocal(semesterStart())
+      return !!mtime && mtime >= th
+    }
+    const leafPass = (n: TreeNode) => {
+      const path = String(n.key || n.title)
+      if (kw && !n.title.toLowerCase().includes(kw) && !path.toLowerCase().includes(kw)) return false
+      if (kindFilter.length && !(n.sub_kind && kindFilter.includes(n.sub_kind))) return false
+      return timeOk(n.mtime)
+    }
+    function filterNode(node: TreeNode): TreeNode | null {
+      if (node.isLeaf) return leafPass(node) ? node : null
+      if (kw && node.title.toLowerCase().includes(kw) && !kindFilter.length && timeFilter === 'all') return node
+      const kids = node.children?.map(filterNode).filter(Boolean) as TreeNode[] | undefined
+      if (kids && kids.length) return { ...node, children: kids }
       return null
     }
-
     return treeData.map(filterNode).filter(Boolean) as TreeNode[]
-  }, [treeData, searchText])
+  }, [treeData, searchText, kindFilter, timeFilter, range])
+
+  // 搜索/筛选变化那一刻，自动展开所有命中目录（复刻旧 Tree defaultExpandAll 的意图）；
+  // 此后展开态完全归用户手动控制。注意不能把"全部展开"做成常驻受控覆盖值——
+  // 那样搜索期间用户每次点折叠都会被顶回去（上一版的回归点，注释留此防再犯）
+  useEffect(() => {
+    const out: React.Key[] = []
+    const walk = (ns: TreeNode[]) => ns.forEach((n) => {
+      if (!n.isLeaf) { out.push(n.key); if (n.children) walk(n.children) }
+    })
+    if (searchText.trim() || kindFilter.length > 0 || timeFilter !== 'all') walk(filteredTree)
+    setTreeExpanded(out)
+    // 依赖刻意不含 filteredTree：只在搜索/筛选变化时重置展开态；数据刷新本身不强制展开
+  }, [searchText, kindFilter, timeFilter])
 
   if (!isAdminOrTeacher) {
     return (
@@ -429,8 +563,49 @@ const ResourceMgmtPage: React.FC = () => {
           label: <Space><FolderOutlined />{t('resource.fileManagement')}</Space>,
           children: (
             <Space orientation="vertical" style={{ width: '100%' }} size={16}>
-              {/* 工具条：搜索 + 视图切换（标题与刷新已收到页头） */}
-              <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+              {/* 单行工具栏：左侧筛选（类型·时间·排序·清除），右侧搜索 + 视图切换；窄屏自动换行 */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+                <Space wrap size={8}>
+                  <Select
+                    mode="multiple"
+                    allowClear
+                    placeholder={t('resource.filterKind')}
+                    value={kindFilter}
+                    onChange={setKindFilter}
+                    maxTagCount="responsive"
+                    style={{ minWidth: 180 }}
+                    options={Object.keys(KIND_LABELS).map((k) => ({ value: k, label: resourceKindLabel(k) }))}
+                  />
+                  <Segmented
+                    value={timeFilter}
+                    onChange={(v) => { setTimeFilter(v as 'all' | '7d' | '30d' | 'semester'); setRange(null) }}
+                    options={[
+                      { value: 'all', label: t('resource.timeAll') },
+                      { value: '7d', label: t('resource.time7d') },
+                      { value: '30d', label: t('resource.time30d') },
+                      { value: 'semester', label: t('resource.timeSemester') },
+                    ]}
+                  />
+                  <DatePicker.RangePicker
+                    value={range as any}
+                    onChange={(v) => { setRange(v as any); setTimeFilter(v && v[0] && v[1] ? 'custom' : 'all') }}
+                  />
+                  {viewMode === 'grid' && (
+                    <Select
+                      value={gridSort}
+                      onChange={(v) => setGridSort(v)}
+                      style={{ width: 110 }}
+                      options={[
+                        { value: 'time', label: t('resource.sortTime') },
+                        { value: 'name', label: t('resource.sortName') },
+                        { value: 'size', label: t('resource.sortSize') },
+                      ]}
+                    />
+                  )}
+                  {filterActive && (
+                    <Button size="small" type="link" onClick={clearFilters}>{t('resource.clearFilters')}</Button>
+                  )}
+                </Space>
                 <Space wrap>
                   <Input
                     placeholder={t('resource.searchPlaceholder')}
@@ -470,55 +645,113 @@ const ResourceMgmtPage: React.FC = () => {
                     onClick={() => { setAiModalOpen(true); setAiDone(null); }}>
                     {t('resource.aiGenerate')}
                   </Button>
+                  {checkedKeys.length > 0 && (
+                    <Button danger icon={<DeleteOutlined />} onClick={handleBatchDelete}>
+                      {t('resource.batchDelete', { count: checkedKeys.length })}
+                    </Button>
+                  )}
                 </Space>
               </Card>
 
-              {/* 搜索结果提示 */}
-              {searchText.trim() && (
-                <Typography.Text type="secondary">
-                  {t('resource.searchResult', { keyword: searchText.trim(), count: viewMode === 'tree' ? filteredTree.reduce((n, node) => n + (node.children?.length || 0) + 1, 0) : allFiles.length })}
-                </Typography.Text>
+              {/* 筛选结果提示 + 截断警示（树/网格两视图通用） */}
+              {(filterActive || treeTruncated) && (
+                <Space wrap size={12}>
+                  {filterActive && (
+                    <Typography.Text type="secondary">
+                      {t('resource.filterResult', { count: viewMode === 'tree' ? countLeaves(filteredTree) : allFiles.length })}
+                    </Typography.Text>
+                  )}
+                  {treeTruncated && (
+                    <Typography.Text type="warning" style={{ fontSize: 12 }}>
+                      {t('resource.treeTruncated')}
+                    </Typography.Text>
+                  )}
+                </Space>
               )}
 
               {/* 树视图 */}
               {viewMode === 'tree' && (
                 filteredTree.length > 0 ? (
                   <Card size="small" title={t('resource.dirStructure')}>
-                    <Tree treeData={filteredTree} showLine defaultExpandAll={!!searchText.trim()}
-                      titleRender={(node: any) => (
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: '100%', overflow: 'hidden' }} className="resource-tree-node">
-                          {node.isLeaf ? getFileIcon(node.title) : <FolderOutlined />}
-                          <span style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 }}>{node.title}</span>
-                          {node.isLeaf && node.size && (
-                            <Tag className="resource-tree-size" style={{ marginLeft: 4, lineHeight: '18px', fontSize: 11, border: 'none' }}>
-                              {node.size < 1024 ? `${node.size}B` : node.size < 1048576 ? `${(node.size / 1024).toFixed(1)}KB` : `${(node.size / 1048576).toFixed(1)}MB`}
-                            </Tag>
-                          )}
-                          {node.isLeaf && node.sub_kind && (
-                            <KindTag path={node.key} kind={node.sub_kind} setBy={node.sub_kind_set_by} onChanged={loadTree} />
-                          )}
-                          <span onClick={(e) => e.stopPropagation()} className="resource-tree-actions" style={{ flexShrink: 0, whiteSpace: 'nowrap', opacity: 0, transition: 'opacity 0.2s' }}>
-                            <Tooltip title={t('resource.rename')}>
-                              <Button type="link" size="small" icon={<EditOutlined />}
-                                onClick={() => openRename(node.key, node.title)} />
-                            </Tooltip>
-                            <Tooltip title={t('resource.delete')}>
-                              <Button type="link" size="small" danger icon={<DeleteOutlined />}
-                                onClick={() => handleDelete(node.key)} />
-                            </Tooltip>
-                          </span>
-                        </div>
-                      )}
-                      onSelect={(keys: any, info: any) => {
-                        if (info?.node?.isLeaf) {
-                          const path = info.node.key || info.node.title
-                          window.open(`/api/files/${username}/html/${path}`, '_blank')
-                        }
+                    <Table
+                      dataSource={filteredTree}
+                      rowKey="key"
+                      size="small"
+                      pagination={{
+                        pageSize: 50,
+                        showSizeChanger: true,
+                        pageSizeOptions: ['20', '50', '100', '200'],
+                        showTotal: (n: number) => t('resource.pageTotal', { count: n }),
+                        size: 'small' as const,
                       }}
+                      scroll={{ x: 680 }}
+                      expandable={{
+                        expandedRowKeys: treeExpanded,
+                        onExpandedRowsChange: (keys: any) => setTreeExpanded(keys as React.Key[]),
+                      }}
+                      rowSelection={{
+                        selectedRowKeys: checkedKeys,
+                        // 级联勾选：勾目录=整棵子树进选中集（与旧树视图一致），
+                        // 父子键同时提交也没问题——批量删除后端先删父目录、子项标"已随所在目录删除"
+                        checkStrictly: false,
+                        preserveSelectedRowKeys: true,
+                        onChange: (keys: any) => setCheckedKeys((keys || []).map(String)),
+                      }}
+                      columns={[
+                        {
+                          title: t('resource.colName'), dataIndex: 'title', key: 'title',
+                          render: (name: string, node: any) => node.isLeaf ? (
+                            <Space style={{ cursor: 'pointer' }}
+                              onClick={() => window.open('/api/files/' + username + '/html/' + node.key, '_blank')}>
+                              {getFileIcon(name)}
+                              <Tooltip title={name}>
+                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block', maxWidth: 380, verticalAlign: 'bottom' }}>{name}</span>
+                              </Tooltip>
+                            </Space>
+                          ) : (
+                            <Space><FolderOutlined /><Typography.Text strong>{name}/</Typography.Text></Space>
+                          ),
+                        },
+                        {
+                          title: t('resource.colKind'), key: 'kind', width: 140,
+                          render: (_: unknown, node: any) => (node.isLeaf && node.sub_kind)
+                            ? <KindTag path={node.key} kind={node.sub_kind} setBy={node.sub_kind_set_by} onChanged={loadTree} />
+                            : <Typography.Text type="secondary" style={{ fontSize: 12 }}>-</Typography.Text>,
+                        },
+                        {
+                          title: t('resource.colSize'), dataIndex: 'size', key: 'size', width: 90,
+                          sorter: (a: any, b: any) => (a.size || 0) - (b.size || 0),
+                          render: (sz: number, node: any) => (!node.isLeaf || sz == null) ? '-' : sz < 1024 ? sz + 'B' : sz < 1048576 ? (sz / 1024).toFixed(1) + 'KB' : (sz / 1048576).toFixed(1) + 'MB',
+                        },
+                        {
+                          title: t('resource.colMtime'), dataIndex: 'mtime', key: 'mtime', width: 110,
+                          sorter: (a: any, b: any) => (a.mtime || '').localeCompare(b.mtime || ''),
+                          render: (m: string, node: any) => (node.isLeaf && m)
+                            ? <Tooltip title={fullTime(m)}><Typography.Text type="secondary" style={{ fontSize: 12 }}>{relativeTime(m)}</Typography.Text></Tooltip>
+                            : '-',
+                        },
+                        {
+                          title: t('resource.colActions'), key: 'actions', width: 90,
+                          render: (_: unknown, node: any) => (
+                            <Space>
+                              <Tooltip title={t('resource.rename')}>
+                                <Button type="link" size="small" icon={<EditOutlined />}
+                                  onClick={(e) => { e.stopPropagation(); openRename(node.key, node.title) }} />
+                              </Tooltip>
+                              <Tooltip title={t('resource.delete')}>
+                                <Button type="link" size="small" danger icon={<DeleteOutlined />}
+                                  onClick={(e) => { e.stopPropagation(); handleDelete(node.key) }} />
+                              </Tooltip>
+                            </Space>
+                          ),
+                        },
+                      ]}
                     />
                   </Card>
                 ) : (
-                  <Empty description={searchText ? t('resource.noMatch') : t('resource.noFiles')} />
+                  <Empty description={filterActive ? t('resource.filteredEmpty') : t('resource.noFiles')}>
+                    {filterActive && <Button onClick={clearFilters}>{t('resource.clearFilters')}</Button>}
+                  </Empty>
                 )
               )}
 
@@ -527,12 +760,13 @@ const ResourceMgmtPage: React.FC = () => {
                 allFiles.length > 0 ? (
                   <>
                     <div className="resource-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 12 }}>
-                      {allFiles.slice((gridPage - 1) * GRID_PAGE_SIZE, gridPage * GRID_PAGE_SIZE).map((file) => (
+                      {gridFiles.slice((gridPage - 1) * GRID_PAGE_SIZE, gridPage * GRID_PAGE_SIZE).map((file) => (
                         <Card
                           key={file.path}
                           onClick={() => window.open(`/api/files/${username}/html/${file.path}`, '_blank')}
                           size="small"
                           hoverable
+                          style={{ position: 'relative' }}
                           styles={{ body: { padding: 16, textAlign: 'center' as const } }}
                           actions={[
                             <Tooltip title={t('resource.rename')} key="rename">
@@ -543,6 +777,14 @@ const ResourceMgmtPage: React.FC = () => {
                             </Tooltip>,
                           ]}
                         >
+                          <Checkbox
+                            checked={checkedKeys.includes(file.path)}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => setCheckedKeys((prev) => e.target.checked
+                              ? [...prev, file.path]
+                              : prev.filter((k) => k !== file.path))}
+                            style={{ position: 'absolute', top: 8, left: 8, zIndex: 1 }}
+                          />
                           <div style={{ fontSize: 36, lineHeight: 1, marginBottom: 8 }}>
                             {getFileIcon(file.name)}
                           </div>
@@ -551,6 +793,13 @@ const ResourceMgmtPage: React.FC = () => {
                               {file.name}
                             </div>
                           </Tooltip>
+                          <div style={{ marginTop: 2, minHeight: 16, fontSize: 11 }}>
+                            {file.mtime && (
+                              <Tooltip title={fullTime(file.mtime)}>
+                                <Typography.Text type="secondary">{relativeTime(file.mtime)}</Typography.Text>
+                              </Tooltip>
+                            )}
+                          </div>
                           <div style={{ marginTop: 4, minHeight: 18 }}>
                             {file.sub_kind && (
                               <KindTag path={file.path} kind={file.sub_kind} setBy={file.sub_kind_set_by} onChanged={loadTree} />
@@ -562,7 +811,7 @@ const ResourceMgmtPage: React.FC = () => {
                     <div style={{ display: 'flex', justifyContent: 'center', marginTop: 16 }}>
                       <Pagination
                         current={gridPage}
-                        total={allFiles.length}
+                        total={gridFiles.length}
                         pageSize={GRID_PAGE_SIZE}
                         showSizeChanger
                         showTotal={(total) => t('resource.totalFiles', { count: total })}
@@ -572,7 +821,9 @@ const ResourceMgmtPage: React.FC = () => {
                     </div>
                   </>
                 ) : (
-                  <Empty description={searchText ? t('resource.noMatch') : t('resource.noFiles')} />
+                  <Empty description={filterActive ? t('resource.filteredEmpty') : t('resource.noFiles')}>
+                    {filterActive && <Button onClick={clearFilters}>{t('resource.clearFilters')}</Button>}
+                  </Empty>
                 )
               )}
             </Space>

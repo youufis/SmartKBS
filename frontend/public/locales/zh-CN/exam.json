@@ -281,6 +281,7 @@
   "activityScope": "目标范围",
   "shuffleQuestions": "乱序题目",
   "shuffleOptions": "乱序选项",
+  "shuffleOptionsTip": "同一份试卷，每位学生看到的选项顺序不同；判断题与含「以上都对」类选项的题目自动保持原序。",
   "yes": "是",
   "no": "否",
   "all": "全部",

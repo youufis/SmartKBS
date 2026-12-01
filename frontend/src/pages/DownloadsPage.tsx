@@ -77,6 +77,7 @@ const DownloadsPage: React.FC = () => {
 
   // ── 搜索（只作用于「我的文件」表格，接收侧的搜索由 ResourceBrowser 自管） ──
   const [searchText, setSearchText] = useState('')
+  const [selectedPaths, setSelectedPaths] = useState<string[]>([])
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setSearchText(e.target.value)
     setOwnPage(1)
@@ -155,6 +156,7 @@ const DownloadsPage: React.FC = () => {
   }
 
   const loadData = useCallback(async () => {
+    setSelectedPaths([])
     setLoading(true)
     try {
       if (!isStudent) {
@@ -276,6 +278,50 @@ const DownloadsPage: React.FC = () => {
       message.success(t('uploadComplete', { count: success }))
     }
     loadData()
+  }
+
+  const handleBatchDelete = () => {
+    const names = selectedPaths.slice()
+    if (!names.length) return
+    const picked = files.filter((f) => names.includes(f.path))
+    const totalBytes = picked.reduce((n, f) => n + (f.is_dir ? 0 : (f.size || 0)), 0)
+    Modal.confirm({
+      title: t('batchDeleteConfirmTitle', { count: names.length }),
+      // 只勾选目录时体积为 0，"共 0 B" 读起来像出了错，改用无体积后缀的文案
+      content: totalBytes > 0
+        ? t('batchDeleteConfirmHint', { size: formatBytes(totalBytes) })
+        : t('batchDeleteConfirmHintNoSize'),
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        try {
+          const { data } = await apiClient.post('/api/downloads/batch-delete', { filenames: names })
+          if (data && data.success === false && data.error) {
+            message.error(data.error)
+            return
+          }
+          const failed: any[] = (data.results || []).filter((r: any) => !r.ok)
+          if (failed.length) {
+            Modal.warning({
+              title: t('batchDeletePartial', { ok: data.deleted, fail: data.failed }),
+              content: (
+                <ul style={{ margin: 0, paddingLeft: 18, maxHeight: 240, overflow: 'auto' }}>
+                  {failed.slice(0, 10).map((r: any) => (
+                    <li key={r.path}><Typography.Text style={{ fontSize: 12 }}>{r.path}: {r.error}</Typography.Text></li>
+                  ))}
+                </ul>
+              ),
+            })
+          } else {
+            message.success(t('batchDeleteDone', { count: data.deleted }))
+          }
+        } catch (err: any) {
+          message.error(err?.response?.data?.detail || t('deleteFailed'))
+        } finally {
+          setSelectedPaths([])
+          void loadData()
+        }
+      },
+    })
   }
 
   const handleDelete = (filename: string) => {
@@ -468,6 +514,11 @@ const DownloadsPage: React.FC = () => {
                 >
                   {t('uploadFileBtn')}
                 </Dropdown.Button>
+                {selectedPaths.length > 0 && (
+                  <Button danger icon={<DeleteOutlined />} onClick={handleBatchDelete}>
+                    {t('batchDelete', { count: selectedPaths.length })}
+                  </Button>
+                )}
               </Space>
             </Card>
 
@@ -493,6 +544,14 @@ const DownloadsPage: React.FC = () => {
                 dataSource={ownShown}
                 columns={columns}
                 rowKey="path"
+                rowSelection={{
+                  selectedRowKeys: selectedPaths,
+                  // antd 默认 preserveSelectedRowKeys=false：翻页后在新页勾选时 onChange 只回传当前页的键，
+                  // 第一页已选会被静默丢掉 —— 跨页多选必须显式保留
+                  preserveSelectedRowKeys: true,
+                  onChange: (keys: React.Key[]) => setSelectedPaths(keys.map(String)),
+                  getCheckboxProps: (record: DownloadFile) => ({ disabled: record.name === 'index.html' }),
+                }}
                 loading={loading}
                 size="small"
                 cardTitleKey="path"

@@ -7,7 +7,7 @@ export async function listResources(): Promise<{ files: ResourceFile[]; html_dir
   return data;
 }
 
-export async function getResourceTree(): Promise<{ tree: TreeNode[]; root: string }> {
+export async function getResourceTree(): Promise<{ tree: TreeNode[]; root: string; truncated?: boolean }> {
   const { data } = await apiClient.get('/api/resources/tree');
   return data;
 }
@@ -27,6 +27,14 @@ export async function uploadResource(files: FileList): Promise<{ message: string
 export async function deleteResource(path: string): Promise<string> {
   const { data } = await apiClient.delete('/api/resources/file', { params: { path } });
   return data.message;
+}
+
+export interface BatchDeleteItem { path: string; ok: boolean; message?: string; error?: string }
+export interface BatchDeleteResult { results: BatchDeleteItem[]; deleted: number; failed: number; reaped?: string }
+
+export async function batchDeleteResources(paths: string[]): Promise<BatchDeleteResult> {
+  const { data } = await apiClient.post('/api/resources/file/batch-delete', { paths });
+  return data;
 }
 
 export async function renameResource(path: string, new_name: string): Promise<string> {
