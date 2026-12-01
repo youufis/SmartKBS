@@ -84,6 +84,8 @@ export interface TreeNode {
   isLeaf: boolean;
   children?: TreeNode[];
   size?: number;
+  /** 更新时间 "YYYY-MM-DD HH:MM"（资源管理树，后端 _scan_tree 下发） */
+  mtime?: string;
   /** 内容类型（资源管理树用）：显式标注优先，其次后端按文件名推断 */
   sub_kind?: string;
   sub_kind_set_by?: string;
