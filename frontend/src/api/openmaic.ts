@@ -28,9 +28,47 @@ export interface OpenmaicClassroom {
   share_state?: 'none' | 'registered' | 'shared';
   last_error?: string;
   queue_position?: number;
+  material_count?: number;
   created_at?: number;
   updated_at?: number;
   finished_at?: number;
+}
+
+export interface OpenmaicMaterialFormat {
+  id: string;
+  mime: string;
+  extensions: string[];
+}
+
+/** 云端素材能力（附件生成课堂用）：格式白名单 + 体积/数量上限 */
+export interface OpenmaicMaterialCaps {
+  status?: string;
+  maxCount: number;
+  maxTotalBytes: number;
+  maxDocumentBytes: number;
+  maxMediaBytes: number;
+  accept: string;
+  formats: OpenmaicMaterialFormat[];
+}
+
+export interface OpenmaicMaterial {
+  material_id: string;
+  name: string;
+  bytes: number;
+  mime: string;
+  media_kind: string;
+  /** extracting | ready | failed | unknown */
+  extraction: string;
+  page_count?: number;
+  text_chars?: number;
+  image_count?: number;
+}
+
+export interface OpenmaicAssistResult {
+  status: string;
+  requirement: string;
+  chars: number;
+  mode: string;
 }
 
 export interface OpenmaicStatus {
@@ -65,9 +103,37 @@ export const openmaicApi = {
     apiClient.post<{ status: string; checked: number; updated: number }>(
       '/api/openmaic/reconcile').then(r => r.data),
 
-  create: (requirement: string, course_node_id?: number | null) =>
+  create: (requirement: string, course_node_id?: number | null, material_ids?: string[]) =>
     apiClient.post<{ status: string; classroom: OpenmaicClassroom }>(
-      '/api/openmaic/classrooms', { requirement, course_node_id }).then(r => r.data.classroom),
+      '/api/openmaic/classrooms', { requirement, course_node_id, material_ids }).then(r => r.data.classroom),
+
+  /** 附件生成课堂：先问云端支持哪些格式/上限，再据此校验与 accept */
+  materialCaps: () =>
+    apiClient.get<OpenmaicMaterialCaps>('/api/openmaic/materials/capabilities').then(r => r.data),
+
+  uploadMaterial: (file: File, onProgress?: (p: number) => void) => {
+    const fd = new FormData();
+    fd.append('file', file, file.name);
+    return apiClient.post<OpenmaicMaterial>('/api/openmaic/materials', fd, {
+      timeout: 300000,
+      onUploadProgress: (e) => { if (e.total) onProgress?.(Math.round((e.loaded / e.total) * 100)) },
+    }).then(r => r.data);
+  },
+
+  materialStatus: (materialId: string) =>
+    apiClient.get<OpenmaicMaterial>(`/api/openmaic/materials/${materialId}`).then(r => r.data),
+
+  deleteMaterial: (materialId: string) =>
+    apiClient.delete(`/api/openmaic/materials/${materialId}`).then(r => r.data),
+
+  /** 导出文件直接写进服务器归档目录，返回绝对路径（绕开浏览器下载管理器） */
+  saveArchive: (id: string, fmt: 'html' | 'json') =>
+    apiClient.post<{ status: string; path: string; bytes: number; fmt: string }>(
+      `/api/openmaic/classrooms/${id}/archive/save`, null, { params: { fmt } }).then(r => r.data),
+
+  /** AI 辅助写需求（走系统配置的本地大模型，不占 OpenMAIC 额度） */
+  assist: (payload: { mode: 'draft' | 'polish'; idea: string; template?: string; with_kb?: boolean }) =>
+    apiClient.post<OpenmaicAssistResult>('/api/openmaic/assist', payload, { timeout: 180000 }).then(r => r.data),
 
   retry: (id: string) =>
     apiClient.post<{ status: string; classroom: OpenmaicClassroom }>(

@@ -8,13 +8,18 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import shutil
 import time
 import uuid
 from pathlib import Path
+from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
+from urllib.parse import quote as _urlquote
+
+from backend.plugins.openmaic.export_html import build_archive_json, render_archive_html
 
 from backend.api.dependencies import get_current_user
 from backend.plugins.openmaic import client, config as cfg, db, service
@@ -57,6 +62,27 @@ def _require_row(row_id: str, user: dict) -> dict:
     return row
 
 
+
+
+def _load_archive(row: dict) -> dict:
+    """读回本地归档的四份 JSON（index/stage/manifest/scenes），缺文件按 None 占位。"""
+    from backend.config import STORAGE_DIR
+    base = Path(STORAGE_DIR) / str(row.get("archive_path") or "")
+    out: dict[str, Any] = {}
+    for name in ("index", "stage", "manifest", "scenes"):
+        f = base / f"{name}.json"
+        try:
+            out[name] = json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
+        except Exception:
+            out[name] = None
+    return out
+
+
+def _archive_stem(data: dict, row: dict, row_id: str) -> str:
+    """导出文件名用云端课程标题，去掉路径非法字符；没标题就回落任务号。"""
+    raw = str((data.get("index") or {}).get("title") or row.get("title") or row_id)
+    keep = [ch for ch in raw if ch.isalnum() or ch in " -._" or "\u4e00" <= ch <= "\u9fff"]
+    return "".join(keep).strip()[:60] or row_id
 
 
 def _share_state(row: dict) -> dict:
@@ -201,8 +227,15 @@ async def create_classroom(request: Request):
         raise HTTPException(status_code=400, detail="课堂需求过长（上限 2000 字），请精简或拆分成多节课")
     node = (body or {}).get("course_node_id")
     node_id = int(node) if isinstance(node, (int, float, str)) and str(node).isdigit() else None
+    mat_ids = _clean_material_ids((body or {}).get("material_ids"))
+    if mat_ids:
+        caps = await asyncio.to_thread(_material_caps)
+        if len(mat_ids) > int(caps["maxCount"]):
+            raise HTTPException(status_code=400,
+                                detail=f"附件最多 {caps['maxCount']} 个，请减少后再提交")
     row = await service.enqueue(requirement, user.get("username", ""),
-                                user.get("name") or user.get("username", ""), node_id)
+                                user.get("name") or user.get("username", ""),
+                                node_id, mat_ids)
     return {"status": "ok", "classroom": service.public_row(row, 1)}
 
 
@@ -375,17 +408,7 @@ async def get_archive(row_id: str, request: Request):
     row = _require_row(row_id, user)
     if row.get("archive_state") != "doc_archived" or not row.get("archive_path"):
         raise HTTPException(status_code=404, detail="正文尚未归档或任务未完成")
-    from backend.config import STORAGE_DIR
-    base = Path(STORAGE_DIR) / row["archive_path"]
-    out = {}
-    for name in ("index", "stage", "manifest", "scenes"):
-        f = base / f"{name}.json"
-        if f.exists():
-            try:
-                out[name] = json.loads(f.read_text(encoding="utf-8"))
-            except Exception:
-                out[name] = None
-    return out
+    return _load_archive(row)
 
 
 @router.post("/classrooms/{row_id}/archive")
@@ -400,3 +423,299 @@ async def run_archive(row_id: str, request: Request):
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"归档失败：{e}")
     return {"status": "ok", "classroom": service.public_row(db.get_row(row_id))}
+
+
+# ── 附件素材（云端 /api/materials，最多 5 个，文档/图片/音视频）──
+
+_MAT_DEFAULTS = {
+    "maxCount": 5,
+    "maxTotalBytes": 150 * 1024 * 1024,
+    "maxDocumentBytes": 128 * 1024 * 1024,
+    "maxMediaBytes": 128 * 1024 * 1024,
+    "formats": [],
+}
+_mat_cache: dict = {"ts": 0.0, "data": None}
+
+
+def _material_caps() -> dict:
+    """云端素材能力（格式白名单 + 体积上限），缓存 5 分钟；探测失败退回默认值。"""
+    if _mat_cache["data"] is not None and time.time() - _mat_cache["ts"] < 300:
+        return _mat_cache["data"]
+    try:
+        mats = (client.capabilities() or {}).get("materials") or {}
+        fmts = [{"id": str(f.get("id") or ""), "mime": str(f.get("mime") or ""),
+                 "extensions": [str(x) for x in (f.get("extensions") or [])]}
+                for f in (mats.get("formats") or []) if isinstance(f, dict)]
+        if not fmts:
+            raise ValueError("云端未返回素材格式清单")
+        data = {
+            "maxCount": int(mats.get("maxCount") or _MAT_DEFAULTS["maxCount"]),
+            "maxTotalBytes": int(mats.get("maxTotalBytes") or _MAT_DEFAULTS["maxTotalBytes"]),
+            "maxDocumentBytes": int(mats.get("maxDocumentBytes") or _MAT_DEFAULTS["maxDocumentBytes"]),
+            "maxMediaBytes": int(mats.get("maxMediaBytes") or _MAT_DEFAULTS["maxMediaBytes"]),
+            "formats": fmts,
+        }
+    except Exception as e:
+        logger.warning(f"[openmaic] 素材能力探测失败，退回默认上限: {e}")
+        data = dict(_MAT_DEFAULTS)
+    _mat_cache.update(ts=time.time(), data=data)
+    return data
+
+
+def _material_exts(caps: dict) -> list[str]:
+    out: list[str] = []
+    for f in caps.get("formats") or []:
+        for e in f.get("extensions") or []:
+            if e and e not in out:
+                out.append(e)
+    return sorted(out)
+
+
+def _media_kind(mime: str) -> str:
+    m = (mime or "").lower()
+    return "media" if m.startswith(("image/", "video/", "audio/")) else "document"
+
+
+def _clean_material_ids(raw: Any) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    for x in raw:
+        s = str(x or "").strip()
+        if s and s not in out:
+            out.append(s)
+    return out[:20]
+
+
+@router.get("/materials/capabilities")
+async def material_capabilities(request: Request):
+    """前端据此拼 accept、校验体积。必须声明在 /materials/{id} 之前，否则路由被吞。"""
+    _need_editor(_user(request))
+    caps = await asyncio.to_thread(_material_caps)
+    return {"status": "ok", **caps, "accept": ",".join(_material_exts(caps))}
+
+
+@router.post("/materials")
+async def upload_material(request: Request, file: UploadFile = File(...)):
+    """本地文件 → 云端素材，换回 material_id；提交课堂时带上即可（云端解析是异步的）。"""
+    user = _user(request)
+    _need_editor(user)
+    _guard_enabled()
+    name = (file.filename or "").strip() or "material"
+    data = await file.read()
+    size = len(data or b"")
+    if size == 0:
+        raise HTTPException(status_code=400, detail="文件是空的")
+    mime = (file.content_type or "").split(";")[0].strip().lower()
+    caps = await asyncio.to_thread(_material_caps)
+    exts = _material_exts(caps)
+    known_mime = any((f.get("mime") or "").lower() == mime for f in caps["formats"])
+    known_ext = any(name.lower().endswith(e.lower()) for e in exts)
+    if caps["formats"] and not (known_mime or known_ext):
+        raise HTTPException(status_code=400,
+                            detail=f"云端不支持这种附件：{name}（支持 {' '.join(exts)}）")
+    kind = _media_kind(mime)
+    limit = int(caps["maxMediaBytes"] if kind == "media" else caps["maxDocumentBytes"])
+    if size > limit:
+        raise HTTPException(status_code=400,
+                            detail=f"{name} 超过单文件上限：{size / 1048576:.1f} MB（上限 {limit / 1048576:.0f} MB）")
+    try:
+        b = await asyncio.to_thread(client.upload_material, data, name,
+                                    mime or "application/octet-stream")
+    except client.MaicError as e:
+        raise HTTPException(status_code=502, detail=f"素材上传失败：{e.message}")
+    mid = str(b.get("materialId") or b.get("id") or "").strip()
+    if not mid:
+        raise HTTPException(status_code=502, detail="云端未返回素材标识")
+    logger.info(f"[openmaic] 素材已上传 {mid} {name} {size}B by {user.get('username')}")
+    return {"status": "ok", "material_id": mid,
+            "name": str(b.get("originalName") or name),
+            "bytes": int(b.get("bytes") or size),
+            "mime": str(b.get("mime") or mime),
+            "media_kind": str(b.get("mediaKind") or kind),
+            "extraction": str((b.get("extraction") or {}).get("status") or "extracting")}
+
+
+@router.get("/materials/{material_id}")
+async def material_status(material_id: str, request: Request):
+    """查云端解析进度（extracting|ready|failed），供前端把"解析中"标出来。"""
+    _need_editor(_user(request))
+    try:
+        b = await asyncio.to_thread(client.get_material, material_id)
+    except client.MaicError as e:
+        raise HTTPException(status_code=502, detail=f"素材状态查询失败：{e.message}")
+    mat = b.get("material") or b or {}
+    ex = mat.get("extraction") or {}
+    return {"status": "ok", "material_id": material_id,
+            "name": str(mat.get("originalName") or ""), "bytes": int(mat.get("bytes") or 0),
+            "mime": str(mat.get("mime") or ""), "media_kind": str(mat.get("mediaKind") or ""),
+            "extraction": str(ex.get("status") or "unknown"),
+            "page_count": int(ex.get("pageCount") or 0),
+            "text_chars": int(ex.get("textChars") or 0),
+            "image_count": int(ex.get("imageCount") or 0)}
+
+
+@router.delete("/materials/{material_id}")
+async def delete_material(material_id: str, request: Request):
+    _need_editor(_user(request))
+    try:
+        b = await asyncio.to_thread(client.delete_material, material_id)
+    except client.MaicError as e:
+        raise HTTPException(status_code=502, detail=f"素材删除失败：{e.message}")
+    return {"status": "ok", "deleted": bool(b.get("deleted")), "material_id": material_id}
+
+
+# ── AI 辅助写课堂需求（走系统配置的本地大模型，不占 OpenMAIC 额度）──
+
+_ASSIST_TPL_HINT = {
+    "new": "互动新授课：讲透概念 + 例题，含随堂判断/选择题",
+    "exercise": "习题讲评课：先自测再逐题讲解，错因归类，含变式练习",
+    "review": "复习整理课：知识导图式串讲，易混点对比，含单元自测",
+    "lab": "探究实验课：情境导入→方案推演→动手仿真→结论",
+}
+
+_ASSIST_RULES = """【硬性要求】
+- 只输出需求正文，一段话：不要标题、不要解释、不要分点符号、不要引号或代码块
+- 80~170 字，绝不超过 200 字
+- 必须交代：给谁上（学段年级）、讲什么（学科 + 具体知识点）、课型、几个场景、每个场景讲透什么、随堂怎么检测、上完学生能做到什么
+- 教材版本、班级学情等老师没提供的信息一律不编造；确有需要时写"（年级/教材版本请按实际替换）"
+- 全中文"""
+
+
+def _clean_assist_text(raw: str) -> str:
+    """模型偶尔包代码块、加"需求描述："前缀或拆成多行，这里统一收成一段话。"""
+    t = str(raw or "").strip()
+    t = re.sub(r"^```[a-zA-Z]*\s*", "", t)
+    t = re.sub(r"\s*```$", "", t)
+    t = re.sub(r"^(需求描述|课堂需求|参考需求|改写后的需求|润色后的需求)[：:]\s*", "", t.strip())
+    t = t.strip().strip('"').strip("'").strip("\u201c").strip("\u201d")
+    t = re.sub(r"\s*\n\s*", "", t)
+    t = re.sub(r"[ \t]{2,}", " ", t)
+    return t.strip()[:2000].strip()
+
+
+@router.post("/assist")
+async def assist_requirement(request: Request):
+    """一句话想法 → 可直接提交的课堂需求描述。mode=draft 起草 / polish 润色现有描述。"""
+    user = _user(request)
+    _need_editor(user)
+    body = await request.json()
+    mode = str((body or {}).get("mode") or "draft").strip().lower()
+    idea = str((body or {}).get("idea") or "").strip()
+    tpl = str((body or {}).get("template") or "").strip()
+    with_kb = bool((body or {}).get("with_kb"))
+    if mode not in ("draft", "polish"):
+        raise HTTPException(status_code=400, detail="mode 仅支持 draft / polish")
+    if len(idea) < 2:
+        raise HTTPException(status_code=400, detail="先写一句想法：讲什么、给谁上")
+    if len(idea) > 1200:
+        raise HTTPException(status_code=400, detail="想法太长了（上限 1200 字）")
+    from backend.api.chat_router import get_api_keys
+    api_key, _ = get_api_keys(user.get("username", ""))
+    if not api_key:
+        raise HTTPException(status_code=400,
+                            detail="AI 辅助不可用：请先在「系统配置 → AI」配置 API Key")
+    if mode == "polish":
+        prompt = ("你是教师的互动课堂需求润色助手。下面这段描述将提交给 OpenMAIC 云端生成互动课堂。"
+                  "请在不改变老师本意的前提下把它改写得更可执行：补齐缺失的关键信息"
+                  "（课型、场景数、检测方式、达成目标），删掉空话套话；"
+                  "不得新增老师未提及的教材版本或学校信息。\n\n" + _ASSIST_RULES +
+                  "\n\n老师的描述：\n" + idea[:1200])
+    else:
+        hint = ("\n课型参考：" + _ASSIST_TPL_HINT[tpl]) if tpl in _ASSIST_TPL_HINT else ""
+        prompt = ("你是高中教师的互动课堂需求撰写助手。老师只给了一句话想法，"
+                  "请扩写成一段可直接提交给 OpenMAIC 云端生成互动课堂的需求描述。" + hint +
+                  "\n\n" + _ASSIST_RULES + "\n\n老师的想法：\n" + idea[:1200])
+    from backend.api.ai_service import call_ai_async
+    try:
+        raw = await call_ai_async(prompt, api_key, json_mode=False, use_kb=with_kb,
+                                  kb_query=idea[:300], max_tokens=900, temperature=0.6)
+    except Exception as e:
+        logger.warning(f"[openmaic] AI 辅助需求失败: {e}")
+        raise HTTPException(status_code=502, detail=f"AI 调用失败：{e}")
+    text = _clean_assist_text(raw)
+    if len(text) < 10:
+        raise HTTPException(status_code=502, detail="AI 没给出可用内容，请重试或自己写")
+    logger.info(f"[openmaic] AI 辅助需求 mode={mode} kb={with_kb} "
+                f"by {user.get('username')} -> {len(text)} 字")
+    return {"status": "ok", "requirement": text, "chars": len(text), "mode": mode}
+
+
+# ── 存档导出（服务端出文件：浏览器 Blob 下载在 Electron/WebView 里会掉链子）──
+
+@router.get("/classrooms/{row_id}/archive/export")
+async def export_archive(row_id: str, request: Request, fmt: str = "html", disp: str = "attach"):
+    """把已归档的正文渲染成可读教案 HTML，或合并成单个 JSON 备份文件。
+
+    fmt=html|json；disp=attach 触发下载、inline 供"浏览器里直接看/打印"。
+    走 ?token= 鉴权口径（同 authedFileUrl），因此普通导航请求也能下载。
+    """
+    user = _user(request)
+    _need_editor(user)
+    row = _require_row(row_id, user)
+    if row.get("archive_state") != "doc_archived" or not row.get("archive_path"):
+        raise HTTPException(status_code=404, detail="正文尚未归档或任务未完成")
+    data = _load_archive(row)
+    if not (data.get("scenes") or {}).get("scenes"):
+        raise HTTPException(status_code=409, detail="存档里没有场景正文，请先重新归档一次")
+
+    if fmt == "json":
+        body, ext, media = build_archive_json(data), "json", "application/json"
+    else:
+        body, ext, media = render_archive_html(data), "html", "text/html"
+
+    safe = _archive_stem(data, row, row_id)
+    filename = f"{safe}.{ext}"
+    # 头里的 ASCII 兜底名必须是纯 ASCII：中文进 Content-Disposition 会让 starlette
+    # 按 latin-1 编码头时直接 UnicodeEncodeError，前端就收到一个空 body 的 500。
+    ascii_name = re.sub(r"[^\x20-\x7e]", "", f"classroom-{row_id[-8:]}.{ext}") or f"classroom.{ext}"
+    disposition = "inline" if str(disp).lower() == "inline" else "attachment"
+    encoded = body.encode("utf-8")
+    return Response(
+        content=encoded,
+        media_type=f"{media}; charset=utf-8",
+        headers={
+            "Content-Disposition":
+                f'{disposition}; filename="{ascii_name}"; filename*=UTF-8\'\'{_urlquote(filename)}',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+# ── 落盘到服务器目录（不经浏览器下载）──
+
+@router.post("/classrooms/{row_id}/archive/save")
+async def save_archive(row_id: str, request: Request, fmt: str = "html"):
+    """把教案 HTML / 存档 JSON 写到服务器归档目录，返回绝对路径。
+
+    存在的意义：内嵌 WebView、自动化浏览器、部分 Electron 外壳会把下载另存成
+    没有扩展名的 GUID 文件，老师点了"下载"却打不开。这条路直接落在校服器磁盘上，
+    路径给出来就能双击打开，跟浏览器下载管理器无关。
+    """
+    user = _user(request)
+    _need_editor(user)
+    row = _require_row(row_id, user)
+    if row.get("archive_state") != "doc_archived" or not row.get("archive_path"):
+        raise HTTPException(status_code=404, detail="正文尚未归档或任务未完成")
+    data = _load_archive(row)
+    if not (data.get("scenes") or {}).get("scenes"):
+        raise HTTPException(status_code=409, detail="存档里没有场景正文，请先重新归档一次")
+
+    if fmt == "json":
+        body, suffix = build_archive_json(data), "存档"
+    elif fmt == "html":
+        body, suffix = render_archive_html(data), "教案"
+    else:
+        raise HTTPException(status_code=400, detail="fmt 仅支持 html / json")
+
+    from backend.config import STORAGE_DIR
+    out_dir = Path(STORAGE_DIR) / str(row["archive_path"])
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stem = _archive_stem(data, row, row_id)
+    target = out_dir / (f"{stem}-{suffix}." + ("json" if fmt == "json" else "html"))
+    # newline="" 关掉 Windows 的 \n -> \r\n 转换：否则返回的 bytes 与磁盘文件大小对不上，
+    # 否则返回的 bytes 与磁盘文件大小对不上，老师照着数字核对会以为导出坏了。
+    with open(target, "w", encoding="utf-8", newline="") as fh:
+        fh.write(body)
+    logger.info(f"[openmaic] 导出落盘 fmt={fmt} bytes={len(body)} -> {target}")
+    return {"status": "ok", "path": str(target), "bytes": len(body.encode("utf-8")), "fmt": fmt}
