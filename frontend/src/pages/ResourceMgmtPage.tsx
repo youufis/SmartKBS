@@ -434,7 +434,7 @@ const ResourceMgmtPage: React.FC = () => {
   // 搜索时重置分页
   useEffect(() => {
     setGridPage(1)
-  }, [searchText, kindFilter, timeFilter])
+  }, [searchText, kindFilter, timeFilter, range])
 
   // 学期起点：3~8 月归春季学期（3/1 起），9~12 月归秋季学期（9/1 起），1~2 月归属上一个秋季学期
   const semesterStart = () => {
@@ -522,17 +522,18 @@ const ResourceMgmtPage: React.FC = () => {
     return treeData.map(filterNode).filter(Boolean) as TreeNode[]
   }, [treeData, searchText, kindFilter, timeFilter, range])
 
-  // 树形表格：搜索时自动展开所有命中目录（复刻旧 Tree defaultExpandAll 的行为）；
-  // 无搜索时走用户手动展开态
-  const treeAutoExpand = useMemo(() => {
-    if (!searchText.trim()) return null
+  // 搜索/筛选变化那一刻，自动展开所有命中目录（复刻旧 Tree defaultExpandAll 的意图）；
+  // 此后展开态完全归用户手动控制。注意不能把"全部展开"做成常驻受控覆盖值——
+  // 那样搜索期间用户每次点折叠都会被顶回去（上一版的回归点，注释留此防再犯）
+  useEffect(() => {
     const out: React.Key[] = []
     const walk = (ns: TreeNode[]) => ns.forEach((n) => {
       if (!n.isLeaf) { out.push(n.key); if (n.children) walk(n.children) }
     })
-    walk(filteredTree)
-    return out
-  }, [filteredTree, searchText])
+    if (searchText.trim() || kindFilter.length > 0 || timeFilter !== 'all') walk(filteredTree)
+    setTreeExpanded(out)
+    // 依赖刻意不含 filteredTree：只在搜索/筛选变化时重置展开态；数据刷新本身不强制展开
+  }, [searchText, kindFilter, timeFilter])
 
   if (!isAdminOrTeacher) {
     return (
@@ -652,11 +653,20 @@ const ResourceMgmtPage: React.FC = () => {
                 </Space>
               </Card>
 
-              {/* 筛选结果提示 */}
-              {filterActive && (
-                <Typography.Text type="secondary">
-                  {t('resource.filterResult', { count: viewMode === 'tree' ? countLeaves(filteredTree) : allFiles.length })}
-                </Typography.Text>
+              {/* 筛选结果提示 + 截断警示（树/网格两视图通用） */}
+              {(filterActive || treeTruncated) && (
+                <Space wrap size={12}>
+                  {filterActive && (
+                    <Typography.Text type="secondary">
+                      {t('resource.filterResult', { count: viewMode === 'tree' ? countLeaves(filteredTree) : allFiles.length })}
+                    </Typography.Text>
+                  )}
+                  {treeTruncated && (
+                    <Typography.Text type="warning" style={{ fontSize: 12 }}>
+                      {t('resource.treeTruncated')}
+                    </Typography.Text>
+                  )}
+                </Space>
               )}
 
               {/* 树视图 */}
@@ -676,7 +686,7 @@ const ResourceMgmtPage: React.FC = () => {
                       }}
                       scroll={{ x: 680 }}
                       expandable={{
-                        expandedRowKeys: treeAutoExpand ?? treeExpanded,
+                        expandedRowKeys: treeExpanded,
                         onExpandedRowsChange: (keys: any) => setTreeExpanded(keys as React.Key[]),
                       }}
                       rowSelection={{
@@ -737,11 +747,6 @@ const ResourceMgmtPage: React.FC = () => {
                         },
                       ]}
                     />
-                    {treeTruncated && (
-                      <Typography.Text type="warning" style={{ fontSize: 12, display: 'block', marginTop: 8 }}>
-                        {t('resource.treeTruncated')}
-                      </Typography.Text>
-                    )}
                   </Card>
                 ) : (
                   <Empty description={filterActive ? t('resource.filteredEmpty') : t('resource.noFiles')}>
