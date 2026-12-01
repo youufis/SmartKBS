@@ -39,14 +39,61 @@ const ResourceMgmtPage: React.FC = () => {
   const username = user?.username || ''
   const [treeData, setTreeData] = useState<TreeNode[]>([])
   const [loading, setLoading] = useState(false)
+  const [checkedKeys, setCheckedKeys] = useState<string[]>([])
   const fileInputRef = useRef<HTMLInputElement>(null)
   const dirInputRef = useRef<HTMLInputElement>(null)
+
+  const handleBatchDelete = () => {
+    const paths = checkedKeys.slice()
+    if (!paths.length) return
+    modalApi.confirm({
+      title: t('resource.batchDeleteConfirmTitle', { count: paths.length }),
+      content: (
+        <div>
+          <Typography.Paragraph type="secondary">{t('resource.batchDeleteConfirmHint')}</Typography.Paragraph>
+          <ul style={{ maxHeight: 200, overflow: 'auto', margin: 0, paddingLeft: 18 }}>
+            {paths.slice(0, 15).map((p) => (
+              <li key={p}><Typography.Text code style={{ fontSize: 12 }}>{p}</Typography.Text></li>
+            ))}
+            {paths.length > 15 && <li>…</li>}
+          </ul>
+        </div>
+      ),
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        try {
+          const res = await resourcesApi.batchDeleteResources(paths)
+          const failed = (res.results || []).filter((r) => !r.ok)
+          if (failed.length) {
+            modalApi.warning({
+              title: t('resource.batchDeletePartial', { ok: res.deleted, fail: res.failed }),
+              content: (
+                <ul style={{ margin: 0, paddingLeft: 18, maxHeight: 240, overflow: 'auto' }}>
+                  {failed.slice(0, 10).map((f) => (
+                    <li key={f.path}><Typography.Text style={{ fontSize: 12 }}>{f.path}: {f.error}</Typography.Text></li>
+                  ))}
+                </ul>
+              ),
+            })
+          } else {
+            message.success(t('resource.batchDeleteDone', { count: res.deleted }))
+          }
+        } catch (err: any) {
+          message.error(err?.response?.data?.detail || t('deleteFailed'))
+        } finally {
+          setCheckedKeys([])
+          loadTree()
+        }
+      },
+    })
+  }
 
   const loadTree = async () => {
     setLoading(true)
     try {
       const res = await resourcesApi.getResourceTree()
       setTreeData(res.tree)
+      setCheckedKeys([])
     } catch {
       message.error(t('loadFailed'))
     } finally {
@@ -470,6 +517,11 @@ const ResourceMgmtPage: React.FC = () => {
                     onClick={() => { setAiModalOpen(true); setAiDone(null); }}>
                     {t('resource.aiGenerate')}
                   </Button>
+                  {checkedKeys.length > 0 && (
+                    <Button danger icon={<DeleteOutlined />} onClick={handleBatchDelete}>
+                      {t('resource.batchDelete', { count: checkedKeys.length })}
+                    </Button>
+                  )}
                 </Space>
               </Card>
 
@@ -484,7 +536,9 @@ const ResourceMgmtPage: React.FC = () => {
               {viewMode === 'tree' && (
                 filteredTree.length > 0 ? (
                   <Card size="small" title={t('resource.dirStructure')}>
-                    <Tree treeData={filteredTree} showLine defaultExpandAll={!!searchText.trim()}
+                    <Tree treeData={filteredTree} showLine checkable checkedKeys={checkedKeys}
+                      onCheck={(keys: any) => setCheckedKeys((Array.isArray(keys) ? keys : keys.checked).map(String))}
+                      defaultExpandAll={!!searchText.trim()}
                       titleRender={(node: any) => (
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: '100%', overflow: 'hidden' }} className="resource-tree-node">
                           {node.isLeaf ? getFileIcon(node.title) : <FolderOutlined />}

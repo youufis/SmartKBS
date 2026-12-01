@@ -195,6 +195,11 @@
   "requestFailed": "请求失败",
   "aiContentEmpty": "AI 生成内容为空",
   "resource": {
+    "batchDelete": "删除选中（{{count}}）",
+    "batchDeleteConfirmTitle": "确认删除选中的 {{count}} 项？",
+    "batchDeleteConfirmHint": "目录会连同其下全部内容一并删除，删除后不可恢复。",
+    "batchDeleteDone": "已删除 {{count}} 项",
+    "batchDeletePartial": "成功 {{ok}} 项，失败 {{fail}} 项",
     "accessDenied": "仅管理员和教师可访问资源管理",
     "fileManagement": "文件管理",
     "title": "⚙️ 资源管理",

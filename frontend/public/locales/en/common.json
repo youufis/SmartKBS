@@ -199,6 +199,11 @@
   "eresponsedatadetailFailed": "Refresh failed",
   "subj": "About to jump to learning resources related to {{subj}}",
   "resource": {
+    "batchDelete": "Delete selected ({{count}})",
+    "batchDeleteConfirmTitle": "Delete the selected {{count}} item(s)?",
+    "batchDeleteConfirmHint": "Folders are deleted with all their contents. This cannot be undone.",
+    "batchDeleteDone": "Deleted {{count}} item(s)",
+    "batchDeletePartial": "{{ok}} succeeded, {{fail}} failed",
     "accessDenied": "Only admins and teachers can access resource management",
     "fileManagement": "File Management",
     "title": "⚙️ Resource Management",
