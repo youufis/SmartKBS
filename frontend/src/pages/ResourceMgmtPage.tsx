@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react'
-import { Layout, Card, Space, Button, Tree, Modal, Typography, Dropdown, Tooltip, Input, Tabs, Tag, Empty, Segmented, Select, Radio, Switch, Pagination, InputNumber } from 'antd'
+import { Layout, Card, Space, Button, Tree, Modal, Typography, Dropdown, Tooltip, Input, Tabs, Tag, Empty, Segmented, Select, Radio, Switch, Pagination, InputNumber, Checkbox } from 'antd'
 import { message, modalApi } from '../utils/feedback'
 import { UploadOutlined, DeleteOutlined, ReloadOutlined, FolderOutlined, FolderOpenOutlined, EditOutlined, SearchOutlined, AppstoreOutlined, UnorderedListOutlined, BulbOutlined, LoadingOutlined, EyeOutlined } from '@ant-design/icons'
 import * as resourcesApi from '../api/resources'
@@ -587,6 +587,7 @@ const ResourceMgmtPage: React.FC = () => {
                           onClick={() => window.open(`/api/files/${username}/html/${file.path}`, '_blank')}
                           size="small"
                           hoverable
+                          style={{ position: 'relative' }}
                           styles={{ body: { padding: 16, textAlign: 'center' as const } }}
                           actions={[
                             <Tooltip title={t('resource.rename')} key="rename">
@@ -597,6 +598,14 @@ const ResourceMgmtPage: React.FC = () => {
                             </Tooltip>,
                           ]}
                         >
+                          <Checkbox
+                            checked={checkedKeys.includes(file.path)}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => setCheckedKeys((prev) => e.target.checked
+                              ? [...prev, file.path]
+                              : prev.filter((k) => k !== file.path))}
+                            style={{ position: 'absolute', top: 8, left: 8, zIndex: 1 }}
+                          />
                           <div style={{ fontSize: 36, lineHeight: 1, marginBottom: 8 }}>
                             {getFileIcon(file.name)}
                           </div>
