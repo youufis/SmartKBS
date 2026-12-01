@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react'
-import { Layout, Card, Space, Button, Tree, Modal, Typography, Dropdown, Tooltip, Input, Tabs, Tag, Empty, Segmented, Select, Radio, Switch, Pagination, InputNumber, Checkbox, DatePicker } from 'antd'
+import { Layout, Card, Space, Button, Table, Modal, Typography, Dropdown, Tooltip, Input, Tabs, Tag, Empty, Segmented, Select, Radio, Switch, Pagination, InputNumber, Checkbox, DatePicker } from 'antd'
 import { message, modalApi } from '../utils/feedback'
 import { UploadOutlined, DeleteOutlined, ReloadOutlined, FolderOutlined, FolderOpenOutlined, EditOutlined, SearchOutlined, AppstoreOutlined, UnorderedListOutlined, BulbOutlined, LoadingOutlined, EyeOutlined, BarsOutlined } from '@ant-design/icons'
 import * as resourcesApi from '../api/resources'
@@ -422,6 +422,7 @@ const ResourceMgmtPage: React.FC = () => {
   const [range, setRange] = useState<[Dayjs | null, Dayjs | null] | null>(null)
   const [gridSort, setGridSort] = useState<'time' | 'name' | 'size'>('time')
   const [gridPage, setGridPage] = useState(1)
+  const [treeExpanded, setTreeExpanded] = useState<React.Key[]>([])
   const GRID_PAGE_SIZE = 30
 
   // 搜索时重置分页
@@ -498,6 +499,18 @@ const ResourceMgmtPage: React.FC = () => {
 
     return treeData.map(filterNode).filter(Boolean) as TreeNode[]
   }, [treeData, searchText])
+
+  // 树形表格：搜索时自动展开所有命中目录（复刻旧 Tree defaultExpandAll 的行为）；
+  // 无搜索时走用户手动展开态
+  const treeAutoExpand = useMemo(() => {
+    if (!searchText.trim()) return null
+    const out: React.Key[] = []
+    const walk = (ns: TreeNode[]) => ns.forEach((n) => {
+      if (!n.isLeaf) { out.push(n.key); if (n.children) walk(n.children) }
+    })
+    walk(filteredTree)
+    return out
+  }, [filteredTree, searchText])
 
   if (!isAdminOrTeacher) {
     return (
@@ -631,46 +644,73 @@ const ResourceMgmtPage: React.FC = () => {
               {viewMode === 'tree' && (
                 filteredTree.length > 0 ? (
                   <Card size="small" title={t('resource.dirStructure')}>
-                    <Tree treeData={filteredTree} showLine checkable checkedKeys={checkedKeys}
-                      onCheck={(keys: any) => setCheckedKeys((Array.isArray(keys) ? keys : keys.checked).map(String))}
-                      defaultExpandAll={!!searchText.trim()}
-                      titleRender={(node: any) => (
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: '100%', overflow: 'hidden' }} className="resource-tree-node">
-                          {node.isLeaf ? getFileIcon(node.title) : <FolderOutlined />}
-                          <span style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 }}>{node.title}</span>
-                          {node.isLeaf && node.size && (
-                            <Tag className="resource-tree-size" style={{ marginLeft: 4, lineHeight: '18px', fontSize: 11, border: 'none' }}>
-                              {node.size < 1024 ? `${node.size}B` : node.size < 1048576 ? `${(node.size / 1024).toFixed(1)}KB` : `${(node.size / 1048576).toFixed(1)}MB`}
-                            </Tag>
-                          )}
-                          {node.isLeaf && node.mtime && (
-                            <Tooltip title={fullTime(node.mtime)}>
-                              <Typography.Text type="secondary" style={{ fontSize: 11, whiteSpace: 'nowrap' }}>
-                                {relativeTime(node.mtime)}
-                              </Typography.Text>
-                            </Tooltip>
-                          )}
-                          {node.isLeaf && node.sub_kind && (
-                            <KindTag path={node.key} kind={node.sub_kind} setBy={node.sub_kind_set_by} onChanged={loadTree} />
-                          )}
-                          <span onClick={(e) => e.stopPropagation()} className="resource-tree-actions" style={{ flexShrink: 0, whiteSpace: 'nowrap', opacity: 0, transition: 'opacity 0.2s' }}>
-                            <Tooltip title={t('resource.rename')}>
-                              <Button type="link" size="small" icon={<EditOutlined />}
-                                onClick={() => openRename(node.key, node.title)} />
-                            </Tooltip>
-                            <Tooltip title={t('resource.delete')}>
-                              <Button type="link" size="small" danger icon={<DeleteOutlined />}
-                                onClick={() => handleDelete(node.key)} />
-                            </Tooltip>
-                          </span>
-                        </div>
-                      )}
-                      onSelect={(keys: any, info: any) => {
-                        if (info?.node?.isLeaf) {
-                          const path = info.node.key || info.node.title
-                          window.open(`/api/files/${username}/html/${path}`, '_blank')
-                        }
+                    <Table
+                      dataSource={filteredTree}
+                      rowKey="key"
+                      size="small"
+                      pagination={false}
+                      scroll={{ x: 680 }}
+                      expandable={{
+                        expandedRowKeys: treeAutoExpand ?? treeExpanded,
+                        onExpandedRowsChange: (keys: any) => setTreeExpanded(keys as React.Key[]),
                       }}
+                      rowSelection={{
+                        selectedRowKeys: checkedKeys,
+                        // 级联勾选：勾目录=整棵子树进选中集（与旧树视图一致），
+                        // 父子键同时提交也没问题——批量删除后端先删父目录、子项标"已随所在目录删除"
+                        checkStrictly: false,
+                        preserveSelectedRowKeys: true,
+                        onChange: (keys: any) => setCheckedKeys((keys || []).map(String)),
+                      }}
+                      columns={[
+                        {
+                          title: t('resource.colName'), dataIndex: 'title', key: 'title',
+                          render: (name: string, node: any) => node.isLeaf ? (
+                            <Space style={{ cursor: 'pointer' }}
+                              onClick={() => window.open('/api/files/' + username + '/html/' + node.key, '_blank')}>
+                              {getFileIcon(name)}
+                              <Tooltip title={name}>
+                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block', maxWidth: 380, verticalAlign: 'bottom' }}>{name}</span>
+                              </Tooltip>
+                            </Space>
+                          ) : (
+                            <Space><FolderOutlined /><Typography.Text strong>{name}/</Typography.Text></Space>
+                          ),
+                        },
+                        {
+                          title: t('resource.colKind'), key: 'kind', width: 140,
+                          render: (_: unknown, node: any) => (node.isLeaf && node.sub_kind)
+                            ? <KindTag path={node.key} kind={node.sub_kind} setBy={node.sub_kind_set_by} onChanged={loadTree} />
+                            : <Typography.Text type="secondary" style={{ fontSize: 12 }}>-</Typography.Text>,
+                        },
+                        {
+                          title: t('resource.colSize'), dataIndex: 'size', key: 'size', width: 90,
+                          sorter: (a: any, b: any) => (a.size || 0) - (b.size || 0),
+                          render: (sz: number, node: any) => (!node.isLeaf || sz == null) ? '-' : sz < 1024 ? sz + 'B' : sz < 1048576 ? (sz / 1024).toFixed(1) + 'KB' : (sz / 1048576).toFixed(1) + 'MB',
+                        },
+                        {
+                          title: t('resource.colMtime'), dataIndex: 'mtime', key: 'mtime', width: 110,
+                          sorter: (a: any, b: any) => (a.mtime || '').localeCompare(b.mtime || ''),
+                          render: (m: string, node: any) => (node.isLeaf && m)
+                            ? <Tooltip title={fullTime(m)}><Typography.Text type="secondary" style={{ fontSize: 12 }}>{relativeTime(m)}</Typography.Text></Tooltip>
+                            : '-',
+                        },
+                        {
+                          title: t('resource.colActions'), key: 'actions', width: 90,
+                          render: (_: unknown, node: any) => (
+                            <Space>
+                              <Tooltip title={t('resource.rename')}>
+                                <Button type="link" size="small" icon={<EditOutlined />}
+                                  onClick={(e) => { e.stopPropagation(); openRename(node.key, node.title) }} />
+                              </Tooltip>
+                              <Tooltip title={t('resource.delete')}>
+                                <Button type="link" size="small" danger icon={<DeleteOutlined />}
+                                  onClick={(e) => { e.stopPropagation(); handleDelete(node.key) }} />
+                              </Tooltip>
+                            </Space>
+                          ),
+                        },
+                      ]}
                     />
                   </Card>
                 ) : (
