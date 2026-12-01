@@ -318,6 +318,12 @@ async def delete_classroom(row_id: str, request: Request, purge_local: bool = Tr
     user = _user(request)
     _need_editor(user)
     row = _require_row(row_id, user)
+    # 云端课程删了不可恢复，且这个访问码下的课是全校共用的：只允许管理员动云端，
+    # 教师删自己的本地记录即可（前端也藏了勾选框，这里再挡一道直接调接口的）。
+    if purge_cloud and _role(user) != 0:
+        logger.info(f"[openmaic] 拒绝非管理员删除云端课程 {row_id} by {user.get('username')}")
+        raise HTTPException(status_code=403,
+                            detail="只有管理员可以删除云端课程（open.maic.chat 上不可恢复）；你可以删除本地记录与归档")
     cloud_note = ""
     if purge_cloud and row.get("stage_id"):
         try:
