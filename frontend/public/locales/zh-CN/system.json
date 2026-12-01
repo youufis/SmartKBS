@@ -111,6 +111,7 @@
   "batchDelete": "删除选中（{{count}}）",
   "batchDeleteConfirmTitle": "确认删除选中的 {{count}} 个文件？",
   "batchDeleteConfirmHint": "目录连同其下全部内容一并删除，共 {{size}}，删除后不可恢复。",
+  "batchDeleteConfirmHintNoSize": "目录连同其下全部内容一并删除，删除后不可恢复。",
   "batchDeleteDone": "已删除 {{count}} 项",
   "batchDeletePartial": "成功 {{ok}} 项，失败 {{fail}} 项",
   "changePasswordFailed": "修改密码失败",

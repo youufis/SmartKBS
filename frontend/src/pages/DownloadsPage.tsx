@@ -287,7 +287,10 @@ const DownloadsPage: React.FC = () => {
     const totalBytes = picked.reduce((n, f) => n + (f.is_dir ? 0 : (f.size || 0)), 0)
     Modal.confirm({
       title: t('batchDeleteConfirmTitle', { count: names.length }),
-      content: t('batchDeleteConfirmHint', { size: formatBytes(totalBytes) }),
+      // 只勾选目录时体积为 0，"共 0 B" 读起来像出了错，改用无体积后缀的文案
+      content: totalBytes > 0
+        ? t('batchDeleteConfirmHint', { size: formatBytes(totalBytes) })
+        : t('batchDeleteConfirmHintNoSize'),
       okButtonProps: { danger: true },
       onOk: async () => {
         try {
