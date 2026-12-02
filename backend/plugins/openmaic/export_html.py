@@ -27,6 +27,9 @@ h1{font-size:23px;margin:0 0 6px}
 h2{font-size:17px;margin:30px 0 10px;padding-left:9px;border-left:4px solid #1677ff}
 h3{font-size:15px;margin:16px 0 6px}
 .meta{color:#64748b;font-size:13px;margin:0 0 4px}
+table.kb{border-collapse:collapse;width:100%;font-size:13px;margin:8px 0 4px}
+table.kb th,table.kb td{border:1px solid #e2e8f0;padding:6px 8px;text-align:left;vertical-align:top}
+table.kb th{background:#f8fafc;color:#475467;font-weight:600}
 .dir{color:#475467;font-size:13px;background:#f8fafc;border-radius:6px;padding:8px 11px;margin:10px 0}
 .tag{display:inline-block;font-size:12px;color:#475569;background:#f1f5f9;border-radius:4px;padding:1px 7px;margin-right:6px}
 .big{font-weight:650;font-size:15px;margin:10px 0 4px}
@@ -195,6 +198,37 @@ def _bar_html(scene_count: int) -> str:
             f'<span>{scene_count} 个场景 · 由课堂存档生成，可直接抄进教案</span></div>')
 
 
+def _kb_html(kb: Any) -> str:
+    """知识库素材增强的出处清单：这节课依据了哪几篇教材的哪些片段。
+
+    只列引用，不铺教材原文（原文在 kb_material.md，归档接口按需另取），
+    教案里能看到"依据《粤教版必修一》第四章"就够了。
+    """
+    kb = kb or {}
+    refs = kb.get("refs") or []
+    if not refs:
+        return ""
+    src_cn = {"cloud": "云端知识库", "local": "本地文库"}
+    rows = []
+    for r in refs:
+        rows.append(f'<tr><td>〔资料{_esc(r.get("no"))}〕</td>'
+                    f'<td>《{_esc(r.get("doc_name"))}》</td>'
+                    f'<td>{_esc(r.get("title") or "—")}</td>'
+                    f'<td>{_esc(r.get("score"))}</td>'
+                    f'<td>{_esc(src_cn.get(str(r.get("source")), r.get("source")))}</td></tr>')
+    # chars 存的是整份资料包（含标题与使用约定）的长度；教案里说"正文约 N 字"要用各片段
+    # 字数之和，才和资料包自己那行"正文约 2674 字"对得上，不留两个数互相打架。
+    body_chars = sum(int(r.get("chars") or 0) for r in refs)
+    return ('<h2>参考资料（知识库检索）</h2>'
+            f'<p class="meta">共 {len(refs)} 条片段 · 来自 {int(kb.get("docs") or 0)} 篇文档 · '
+            f'正文约 {body_chars} 字，已作为素材随需求一起提交给云端'
+            + ('；素材正文 <code>kb_material.md</code> 已随本课堂归档' if kb.get("has_file") else '')
+            + '。</p>'
+            '<table class="kb"><thead><tr><th>编号</th><th>文档</th><th>小节</th>'
+            '<th>相关度</th><th>来源</th></tr></thead><tbody>'
+            + "".join(rows) + '</tbody></table>')
+
+
 def render_archive_html(data: dict) -> str:
     """data = GET /classrooms/{id}/archive 的四份 JSON（index/stage/manifest/scenes）。"""
     idx = data.get("index") or {}
@@ -239,10 +273,12 @@ def render_archive_html(data: dict) -> str:
         else:
             body.append(_loose_html(sc))
 
+    kb_html = _kb_html(data.get("kb"))
+
     doc = (f"<!DOCTYPE html>\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\">\n"
            f'<meta name="viewport" content="width=device-width,initial-scale=1">\n'
            f"<title>{_esc(title)}</title>\n<style>{_CSS}</style></head><body>\n{_bar_html(len(scenes))}"
-           + "".join(head) + "\n" + "\n".join(body)
+           + "".join(head) + "\n" + "\n".join(body) + kb_html
            + '\n<footer>由 SmartKBS 互动课堂导出 · 内容与云端课堂一致，可直接打印或贴进教案</footer>'
            + "</body></html>")
     return doc

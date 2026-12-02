@@ -752,13 +752,22 @@ def delete_user(username: str, request: Request):
 
 
 @router.get("/export")
-def export_users(request: Request, keyword: Optional[str] = None):
-    """导出用户为 CSV 文件"""
+def export_users(request: Request, keyword: Optional[str] = None,
+                 status: Optional[str] = Query(None, description="学生状态：active=在校 graduated=毕业归档"),
+                 graduated_year: Optional[str] = Query(None, description="按毕业届筛选，空串=无届标记")):
+    """导出用户为 CSV 文件（可按毕业归档届别导出，供「导出该届毕业生」用）"""
     current_user = get_current_user(request)
     if _caller_role(current_user) == 2:
         raise HTTPException(status_code=403, detail="权限不足：仅管理员或教师可以导出用户")
 
     conds, params = [], []
+    if status == "graduated":
+        conds.append("IFNULL(status,'active')='graduated'")
+    elif status == "active":
+        conds.append("IFNULL(status,'active')='active'")
+    if graduated_year is not None:
+        conds.append("IFNULL(graduated_year,'')=?")
+        params.append(graduated_year.strip())
     if keyword and keyword.strip():
         kw = f"%{like_escape(keyword.strip())}%"
         conds.append("(username LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\')")
@@ -770,18 +779,19 @@ def export_users(request: Request, keyword: Optional[str] = None):
         params.extend(scope_params)
     where = " WHERE " + " AND ".join(conds) if conds else ""
     rows = execute_query(
-        "SELECT username, class, name, gender, role, grade FROM users" + where + " ORDER BY username",
+        "SELECT username, class, name, gender, role, grade, IFNULL(graduated_year,''), "
+        "IFNULL(status,'active') FROM users" + where + " ORDER BY username",
         tuple(params),
     )
 
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(["用户名", "姓名", "性别", "角色", "年级", "班级", "任教学科"])
+    writer.writerow(["用户名", "姓名", "性别", "角色", "年级", "班级", "任教学科", "状态", "毕业年份"])
 
     # P1: 学科批量; M1: 复用 export_router 的公式注入净化
     from backend.api.export_router import _safe_cell
     subjects_map = _batch_teacher_subjects([(r[0], r[4]) for r in rows if r[4] in (0, 1)])
-    for username, class_val, name_val, gender_val, role_val, grade_val in rows:
+    for username, class_val, name_val, gender_val, role_val, grade_val, grad_year_val, status_val in rows:
         role_name = {0: "管理员", 1: "教师", 2: "普通用户"}.get(role_val, "普通用户")
         gender_name = "男" if gender_val == 1 else "女" if gender_val == 0 else ""
         subjects_str = ""
@@ -793,7 +803,10 @@ def export_users(request: Request, keyword: Optional[str] = None):
                 if subjects:
                     subjects_str = "、".join(subjects)
         writer.writerow([_safe_cell(v) for v in
-                         [username, name_val or "", gender_name, role_name, grade_val or "", class_val or "", subjects_str]])
+                         [username, name_val or "", gender_name, role_name, grade_val or "", class_val or "",
+                          subjects_str,
+                          "毕业归档" if status_val == "graduated" else "在校",
+                          grad_year_val or ""]])
 
     csv_bytes = output.getvalue().encode('utf-8-sig')
     output.close()
@@ -839,6 +852,15 @@ def user_stats(request: Request):
         elif role_val == 2:
             active_students += cnt
 
+    # V9.4 毕业归档按届分布：毕业生逐年累积，只有一个总数就无法回答「2026 届还剩多少账号」
+    graduated_by_year = [
+        {"graduated_year": y or "", "count": cnt}
+        for y, cnt in execute_query(
+            f"SELECT graduated_year, COUNT(*) FROM users WHERE {where} AND role=2 "
+            "AND IFNULL(status,'active')='graduated' "
+            "GROUP BY graduated_year ORDER BY graduated_year DESC", p)
+    ]
+
     grades = [
         {"grade": g, "count": c} for g, c in execute_query(
             f"SELECT grade, COUNT(*) FROM users WHERE {where} AND role=2 "
@@ -862,6 +884,7 @@ def user_stats(request: Request):
         "students": by_role[2],
         "active_students": active_students,
         "graduated": graduated,
+        "graduated_by_year": graduated_by_year,
         "grades": grades,
         "classes": classes,
     }
@@ -914,13 +937,13 @@ def get_user_info(username: str, request: Request):
 
     rows = execute_query(
         "SELECT username, class, name, gender, role, grade, IFNULL(status,'active'), "
-        "IFNULL(graduated_year,'') FROM users WHERE username=?",
+        "IFNULL(graduated_year,''), IFNULL(graduated_at,'') FROM users WHERE username=?",
         (username,),
     )
     if not rows:
         raise HTTPException(status_code=404, detail=f"用户 '{username}' 不存在")
 
-    username, class_val, name_val, gender_val, role_val, grade_val, status_val, grad_year = rows[0]
+    username, class_val, name_val, gender_val, role_val, grade_val, status_val, grad_year, grad_at = rows[0]
     role_name = {0: "管理员", 1: "教师", 2: "普通用户"}.get(role_val, "普通用户")
     gender_name = "男" if gender_val == 1 else "女" if gender_val == 0 else ""
 
@@ -941,6 +964,7 @@ def get_user_info(username: str, request: Request):
         "subjects": subjects,
         "status": status_val,
         "graduated_year": grad_year,
+        "graduated_at": grad_at,
     }
 
 
@@ -963,9 +987,56 @@ def restore_graduated_user(username: str, request: Request):
     if st_val != "graduated":
         raise HTTPException(status_code=400, detail=f"账号 '{username}' 当前不是毕业归档状态")
     execute_insert_update(
-        "UPDATE users SET status='active', graduated_year=NULL WHERE username=?", (username,))
+        "UPDATE users SET status='active', graduated_year=NULL, graduated_at=NULL, "
+        "graduation_run_id=NULL WHERE username=?", (username,))
     logger.info(f"管理员 {current_user['username']} 恢复毕业账号: {username}({name_val})")
     return {"message": f"账号 '{username}' 已恢复为在校状态"}
+
+
+class GraduatedRestoreRequest(BaseModel):
+    graduated_year: Optional[str] = None      # 按届恢复
+    usernames: Optional[list[str]] = None     # 按勾选账号恢复
+    confirm: bool = False
+
+
+@router.post("/graduated/restore-bulk", summary="按届批量恢复毕业归档账号（仅管理员）")
+def restore_graduated_bulk(req: GraduatedRestoreRequest, request: Request):
+    """毕业归档页签的批量恢复：按届（graduated_year）或按勾选账号。
+
+    归档只关登录入口、不动数据，因此恢复同样轻量。
+    路径两段式，避免被 POST /{username}/restore 遮蔽。
+    """
+    current_user = get_current_user(request)
+    _assert_admin_role(current_user, "批量恢复毕业账号")
+    if not req.confirm:
+        raise HTTPException(status_code=400, detail="请先确认批量恢复（confirm=true）")
+
+    names = [str(u).strip() for u in (req.usernames or []) if str(u).strip()]
+    year = (req.graduated_year or "").strip()
+    if names:
+        ph = ",".join(["?"] * len(names))
+        rows = execute_query(
+            f"SELECT username FROM users WHERE role=2 AND IFNULL(status,'active')='graduated' "
+            f"AND username IN ({ph})", tuple(names))
+    elif req.graduated_year is not None:
+        rows = execute_query(
+            "SELECT username FROM users WHERE role=2 AND IFNULL(status,'active')='graduated' "
+            "AND IFNULL(graduated_year,'')=?", (year,))
+    else:
+        raise HTTPException(status_code=400, detail="请指定届别（graduated_year）或要恢复的账号（usernames）")
+
+    targets = [r[0] for r in rows]
+    if not targets:
+        return {"message": "没有需要恢复的毕业归档账号", "restored": 0,
+                "requested": len(names) if names else 0}
+    ph = ",".join(["?"] * len(targets))
+    execute_insert_update(
+        f"UPDATE users SET status='active', graduated_year=NULL, graduated_at=NULL, "
+        f"graduation_run_id=NULL WHERE username IN ({ph})", tuple(targets))
+    label = f"{year} 届" if (req.graduated_year is not None and year) else f"{len(targets)} 个勾选账号"
+    logger.info(f"管理员 {current_user['username']} 批量恢复毕业账号({label}): {len(targets)} 个")
+    return {"message": f"已恢复 {len(targets)} 个毕业归档账号（{label}）",
+            "restored": len(targets), "requested": len(names) if names else None}
 
 
 @router.get("")
@@ -973,6 +1044,7 @@ def get_all_users(
     request: Request,
     keyword: Optional[str] = None,
     status: Optional[str] = Query(None, description="学生状态：空=仅在校生，graduated=仅毕业归档，all=全部"),
+    graduated_year: Optional[str] = Query(None, description="按毕业届筛选（如 2026）；空串=无届标记的归档生"),
     grade: Optional[str] = Query(None, description="年级精确筛选，如 高一"),
     class_id: Optional[int] = Query(None, description="班级 ID 筛选（classes.id）"),
     role: Optional[int] = Query(None, ge=0, le=2, description="角色筛选：0=管理员 1=教师 2=学生"),
@@ -1003,6 +1075,9 @@ def get_all_users(
         conds.append("IFNULL(status,'active')='graduated'")
     elif status != "all":
         conds.append("IFNULL(status,'active')='active'")
+    if graduated_year is not None:
+        conds.append("IFNULL(graduated_year,'')=?")
+        params.append(graduated_year.strip())
     if grade and grade.strip():
         conds.append("grade = ?")
         params.append(grade.strip())
@@ -1018,7 +1093,9 @@ def get_all_users(
         params.extend(scope_params)
     where = " WHERE " + " AND ".join(conds) if conds else ""
     base_sql = ("SELECT username, class, name, gender, role, grade, IFNULL(status,'active'), "
-                "IFNULL(graduated_year,'') FROM users" + where + " ORDER BY username")
+                "IFNULL(graduated_year,''), IFNULL(graduated_at,'') FROM users"
+                + where + " ORDER BY "
+                + ("IFNULL(graduated_year,'') DESC, username" if status == "graduated" else "username"))
 
     if page > 0:
         total = execute_query("SELECT COUNT(*) FROM users" + where, tuple(params))[0][0]
@@ -1031,7 +1108,8 @@ def get_all_users(
     # P1: 任教学科批量查询（替代逐教师 get_teacher_subjects 的 N+1）
     subjects_map = _batch_teacher_subjects([(r[0], r[4]) for r in rows if r[4] in (0, 1)])
     users = []
-    for username, class_val, name_val, gender_val, role_val, grade_val, status_val, grad_year_val in rows:
+    for username, class_val, name_val, gender_val, role_val, grade_val, status_val, grad_year_val, \
+            grad_at_val in rows:
         role_name = {0: "管理员", 1: "教师", 2: "普通用户"}.get(role_val, "普通用户")
         gender_name = "男" if gender_val == 1 else "女" if gender_val == 0 else ""
         subjects = subjects_map.get(username, [])
@@ -1045,6 +1123,7 @@ def get_all_users(
             "subjects": subjects,
             "status": status_val,
             "graduated_year": grad_year_val,
+            "graduated_at": grad_at_val,
         })
 
     return {"users": users, "total": total}
@@ -1661,89 +1740,194 @@ def download_import_template(request: Request):
 
 
 # ═══════════════════════════════════════════════════════════════
-# 批量升年级
+# 批量升年级（V9.4：计划 / 执行 / 运行记录 / 按次回滚）
+#   预览与执行共用 plan_grade_promotion()：前端看到的就是后端将要做的。
+#   路径一律两段式 /promote-grades/*，避免被 GET/POST /{username}… 遮蔽。
 # ═══════════════════════════════════════════════════════════════
 
-@router.get("/promote-grades/preview")
-def preview_promote_grades(request: Request):
-    """预览升年级影响范围"""
-    current_user = get_current_user(request)
-    from backend.auth import is_admin
-    if not is_admin(current_user["username"]):
-        raise HTTPException(status_code=403, detail="权限不足：仅管理员可以执行升年级操作")
+def _assert_promotion_admin(user: dict, action: str) -> None:
+    if _caller_role(user) != 0:
+        raise HTTPException(status_code=403, detail=f"权限不足：仅管理员可以{action}")
 
+
+@router.get("/promote-grades/preview", summary="升/降级计划（只读预检，仅管理员）")
+def preview_promote_grades(request: Request, direction: str = "up"):
+    """返回位移计划、缺班清单、随迁行数、分级告警与上次运行记录；不写库。"""
+    current_user = get_current_user(request)
+    _assert_promotion_admin(current_user, "查看升年级预检")
+    direction = direction if direction in ("up", "down") else "up"
     try:
-        from backend.permission_service import preview_grade_promotion
-        return preview_grade_promotion()
+        from backend.permission_service import plan_grade_promotion, preview_grade_promotion
+        if direction == "up":
+            return preview_grade_promotion()
+        plan = plan_grade_promotion(direction="down")
+        return plan
     except Exception as e:
-        logger.error(f"预览升年级失败: {e}")
+        logger.error(f"预览升年级失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"预览失败: {str(e)}")
 
 
 class GradePromotionRequest(BaseModel):
+    """执行参数。sync_* / match_class 现在真的会传到后端并生效（旧版是死参数）。"""
     sync_scores: bool = True
     sync_rollcall: bool = True
+    sync_activities: bool = False
+    sync_teacher_scope: bool = True
     match_class: bool = True
+    auto_create_classes: bool = True
+    allow_repeat_this_year: bool = False
+    dry_run: bool = False
     confirm: bool = False
 
 
-@router.post("/promote-grades")
+def _run_promotion(req: GradePromotionRequest, user: dict, direction: str) -> dict:
+    from backend.permission_service import (build_reverse_grade_promotion_map,
+                                            execute_grade_promotion)
+    kwargs = dict(
+        sync_scores=req.sync_scores, sync_rollcall=req.sync_rollcall,
+        sync_activities=req.sync_activities, sync_teacher_scope=req.sync_teacher_scope,
+        match_class=req.match_class, auto_create_classes=req.auto_create_classes,
+        allow_repeat_this_year=req.allow_repeat_this_year, dry_run=req.dry_run,
+        operator=str(user.get("username") or ""), direction=direction)
+    if direction == "down":
+        kwargs["prom_map"] = build_reverse_grade_promotion_map()
+    return execute_grade_promotion(**kwargs)
+
+
+@router.post("/promote-grades", summary="执行批量升年级（仅管理员）")
 def execute_promote_grades(req: GradePromotionRequest, request: Request):
-    """执行批量升年级"""
     current_user = get_current_user(request)
-    from backend.auth import is_admin
-    if not is_admin(current_user["username"]):
-        raise HTTPException(status_code=403, detail="权限不足：仅管理员可以执行升年级操作")
-
-    if not req.confirm:
+    _assert_promotion_admin(current_user, "执行批量升年级")
+    if not req.confirm and not req.dry_run:
         raise HTTPException(status_code=400, detail="请先确认执行升年级操作（confirm=true）")
-
     try:
-        from backend.permission_service import execute_grade_promotion
-        result = execute_grade_promotion(
-            sync_scores=req.sync_scores,
-            sync_rollcall=req.sync_rollcall,
-            match_class=req.match_class,
-            direction="up",
-        )
-        logger.info(f"批量升年级完成: promoted={result['promoted']}")
-        return result
+        result = _run_promotion(req, current_user, "up")
     except Exception as e:
-        logger.error(f"执行升年级失败: {e}")
-        raise HTTPException(status_code=500, detail="升年级失败，请稍后重试或联系管理员")
+        logger.error(f"执行升年级失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"升年级失败，数据已回滚：{str(e)}")
+    if result.get("success"):
+        logger.info(f"批量升年级完成 run=#{result.get('run_id')} promoted={result.get('promoted')}")
+    else:
+        logger.warning(f"批量升年级未执行（预检拦下）: {result.get('errors')}")
+    # 预检拦下仍回 200 + success=false：blockers 原文要交给管理员看，不能压成「稍后重试」
+    return result
 
 
 # ═══════════════════════════════════════════════════════════════
 # 反向降级（升年级的逆操作）
 # ═══════════════════════════════════════════════════════════════
 
-@router.post("/promote-grades/reverse")
+@router.post("/promote-grades/reverse", summary="反向降级（仅管理员）")
 def reverse_promote_grades(req: GradePromotionRequest, request: Request):
-    """反向降级：高二→高一、高三→高二（升年级的逆操作）"""
+    """反向降级：高二→高一、高三→高二，并只恢复最近一次归档的那一批毕业生。"""
     current_user = get_current_user(request)
-    from backend.auth import is_admin
-    if not is_admin(current_user["username"]):
-        raise HTTPException(status_code=403, detail="权限不足：仅管理员")
-
-    if not req.confirm:
+    _assert_promotion_admin(current_user, "执行批量降级")
+    if not req.confirm and not req.dry_run:
         raise HTTPException(status_code=400, detail="请先确认执行降级操作（confirm=true）")
-
     try:
-        from backend.permission_service import execute_grade_promotion, build_reverse_grade_promotion_map
-        reverse_map = build_reverse_grade_promotion_map()
-        result = execute_grade_promotion(
-            sync_scores=req.sync_scores,
-            sync_rollcall=req.sync_rollcall,
-            match_class=req.match_class,
-            prom_map=reverse_map,
-            direction="down",
-        )
-        if result["success"]:
-            logger.info(f"批量降级完成: promoted={result['promoted']}, already_min={result['not_moved']}")
-        return result
+        result = _run_promotion(req, current_user, "down")
     except Exception as e:
-        logger.error(f"执行降级失败: {e}")
-        raise HTTPException(status_code=500, detail="降级失败，请稍后重试或联系管理员")
+        logger.error(f"执行降级失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"降级失败，数据已回滚：{str(e)}")
+    if result.get("success"):
+        logger.info(f"批量降级完成 run=#{result.get('run_id')} promoted={result.get('promoted')} "
+                    f"restored={result.get('restored')} mode={result.get('restore_mode')}")
+    return result
+
+
+@router.get("/promote-grades/school-year", summary="数据学年（仅管理员）")
+def get_school_year_state(request: Request):
+    """系统数据实际停在哪个学年，以及按今天应该在哪个学年。
+
+    数据学年是状态量：9/1 起新学期、新的一届，升年级执行一次就 +1。
+    两者不一致 = 这一学年的升年级还没做（不是 bug，是事实）。
+    """
+    current_user = get_current_user(request)
+    _assert_promotion_admin(current_user, "查看学年状态")
+    from backend.school_year import (data_school_year, expected_school_year_by_date,
+                                     graduation_year, label_of, target_school_year)
+    data_year = data_school_year()
+    expected_year = expected_school_year_by_date()
+    return {
+        "data_school_year": data_year,
+        "data_school_year_label": label_of(data_year),
+        "expected_school_year": expected_year,
+        "expected_school_year_label": label_of(expected_year),
+        "target_school_year": target_school_year(),
+        "target_school_year_label": label_of(target_school_year()),
+        "graduation_year": graduation_year(),
+        "lagging": data_year < expected_year,
+    }
+
+
+class SchoolYearRequest(BaseModel):
+    school_year: int
+    confirm: bool = False
+
+
+@router.post("/promote-grades/school-year", summary="修正数据学年（仅管理员）")
+def set_school_year_state(req: SchoolYearRequest, request: Request):
+    """只改「数据停在哪个学年」这个状态量，不搬任何学生。
+
+    用途：学年标记被记错（例如误勾选再升一学年后已经回滚、或从别处导入的库
+    需要声明当前学年）。改完立刻重算班级 cohort（级）归属，保证级标签与学年自洽。
+    要真正移动学生，请用「执行升年级」。
+    """
+    current_user = get_current_user(request)
+    _assert_promotion_admin(current_user, "修正数据学年")
+    if not req.confirm:
+        raise HTTPException(status_code=400, detail="请先确认修正数据学年（confirm=true）")
+    year = int(req.school_year or 0)
+    if not (1990 <= year <= 2999):
+        raise HTTPException(status_code=400, detail="学年起始年要在 1990–2999 之间")
+
+    from backend.database import get_connection
+    from backend.school_year import label_of, write_data_school_year
+    with get_connection() as conn:
+        c = conn.cursor()
+        write_data_school_year(year, c)
+        try:
+            from backend.database import _sync_class_cohorts
+            synced = _sync_class_cohorts(c)
+        except Exception as e:
+            logger.warning(f"[学年] cohort 归属同步失败: {e}")
+            synced = 0
+        conn.commit()
+    logger.info(f"管理员 {current_user['username']} 修正数据学年为 {label_of(year)}（cohort 同步 {synced} 行）")
+    return {"message": f"数据学年已设为 {label_of(year)}，班级「级」归属已重算 {synced} 行",
+            "data_school_year": year, "cohorts_synced": synced}
+
+
+@router.get("/promote-grades/runs", summary="升/降级运行记录（仅管理员）")
+def list_promotion_runs(request: Request, limit: int = Query(20, ge=1, le=200)):
+    current_user = get_current_user(request)
+    _assert_promotion_admin(current_user, "查看升年级运行记录")
+    from backend.permission_service import list_grade_promotion_runs
+    return {"runs": list_grade_promotion_runs(limit)}
+
+
+class PromotionRollbackRequest(BaseModel):
+    confirm: bool = False
+
+
+@router.post("/promote-grades/{run_id}/rollback", summary="按次回滚升/降级（仅管理员）")
+def rollback_promotion_run(run_id: int, req: PromotionRollbackRequest, request: Request):
+    """只回退这一次运行：年级、班级、积分/点名数据键、任教范围、归档状态。
+
+    只允许回滚最近一次未回滚的运行；更早的运行请用数据库备份恢复。
+    """
+    current_user = get_current_user(request)
+    _assert_promotion_admin(current_user, "回滚升年级运行")
+    if not req.confirm:
+        raise HTTPException(status_code=400, detail="请先确认回滚操作（confirm=true）")
+    from backend.permission_service import rollback_grade_promotion
+    try:
+        return rollback_grade_promotion(run_id, operator=str(current_user.get("username") or ""))
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except Exception as e:
+        logger.error(f"回滚升年级运行失败 #{run_id}: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"回滚失败：{str(e)}")
 
 
 # ═════════════════════════════════════════════════════════════
@@ -1787,20 +1971,24 @@ def class_mgmt_list(request: Request):
     _assert_admin_role(user, "查看班级维护")
     rows = execute_query(
         """SELECT c.id, c.grade_id, c.name, c.display_name, c.sort_order,
-                  g.name, g.is_active
+                  g.name, g.is_active, IFNULL(k.label, ''), IFNULL(k.entry_year, 0)
            FROM classes c JOIN grades g ON c.grade_id = g.id
+           LEFT JOIN class_cohorts k ON k.id = c.cohort_id
            ORDER BY g.sort_order, c.sort_order, c.id""")
     ta_counts = dict(execute_query(
         "SELECT class_id, COUNT(*) FROM teacher_assignments "
         "WHERE class_id IS NOT NULL GROUP BY class_id"))
     out = []
-    for cid, gid, cname, display, _sorder, gname, gactive in rows:
+    for (cid, gid, cname, display, _sorder, gname, gactive,
+         cohort_label, cohort_entry) in rows:
         n_students = _count_class_students(cid, gname, cname)
         n_teachers = ta_counts.get(cid, 0)
         out.append({
             "class_id": cid, "grade_id": gid,
             "grade_name": gname, "grade_active": gactive,
             "class_name": cname, "display_name": display or cname,
+            # V9.5 cohort：这一路孩子是几级（升年级后由系统按位置重算，不用手工维护）
+            "cohort_label": cohort_label or "", "entry_year": cohort_entry or 0,
             "students": n_students, "teachers": n_teachers,
             "deletable": n_students == 0 and n_teachers == 0,
         })

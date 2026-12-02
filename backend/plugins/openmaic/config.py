@@ -19,6 +19,17 @@ DEFAULTS: dict[str, Any] = {
     "OPENMAIC_MAX_CONCURRENT": 2,        # 对齐 ACTIVE_RUN_LIMIT
     "OPENMAIC_AUTO_ARCHIVE": True,       # 成功后自动回收课堂正文 JSON
     "OPENMAIC_POLL_SECONDS": 45,         # 轮询节奏（上游建议稀疏）
+    # 知识库素材增强：检索结果打包成"教材参考资料包"随任务提交（见 kb_bridge.py）
+    # 默认关：开了就有教材原文片段出网到 OPENMAIC_BASE_URL，属于要管理员点头的对外行为。
+    # 管理员在「系统配置 → 外部引擎 · OpenMAIC」打开后，老师端默认跟着开、可逐次取消；
+    # 未就绪 / 没命中 / 超时都自动跳过，不影响生成。
+    "OPENMAIC_KB_ENHANCE": False,
+    "OPENMAIC_KB_MAX_CHARS": 6000,          # 资料包正文字符预算
+    "OPENMAIC_KB_MIN_SCORE": 0.55,          # 相关度下限（两条腿共用，另有 0.30 硬地板）
+    "OPENMAIC_KB_MULTI_QUERY": 1,           # 检索路数；>1 按标点切句补召回，延迟叠加易撞超时
+    "OPENMAIC_KB_TIMEOUT_MS": 8000,         # 打包总超时，超时=不增强，绝不阻塞提交
+    "OPENMAIC_KB_SLOT_RESERVE": True,       # 为资料包预留 1 个素材槽（上游 maxCount=5）
+    "OPENMAIC_KB_MATERIAL_ORDER": "first",  # 资料包在 materialIds 里的位置：first|last
 }
 
 def _cfg(key: str, default: Any = None) -> Any:
@@ -118,6 +129,53 @@ def poll_seconds() -> int:
     except Exception:
         v = DEFAULTS["OPENMAIC_POLL_SECONDS"]
     return max(15, min(v, 300))
+
+
+# ── 知识库素材增强（P0）──
+
+def kb_enhance() -> bool:
+    return bool(_cfg("OPENMAIC_KB_ENHANCE", DEFAULTS["OPENMAIC_KB_ENHANCE"]))
+
+
+def kb_max_chars() -> int:
+    try:
+        v = int(_cfg("OPENMAIC_KB_MAX_CHARS", DEFAULTS["OPENMAIC_KB_MAX_CHARS"]))
+    except Exception:
+        v = DEFAULTS["OPENMAIC_KB_MAX_CHARS"]
+    return max(800, min(v, 30000))
+
+
+def kb_min_score() -> float:
+    try:
+        v = float(_cfg("OPENMAIC_KB_MIN_SCORE", DEFAULTS["OPENMAIC_KB_MIN_SCORE"]))
+    except Exception:
+        v = DEFAULTS["OPENMAIC_KB_MIN_SCORE"]
+    return max(0.0, min(v, 1.0))
+
+
+def kb_multi_query() -> int:
+    try:
+        v = int(_cfg("OPENMAIC_KB_MULTI_QUERY", DEFAULTS["OPENMAIC_KB_MULTI_QUERY"]))
+    except Exception:
+        v = DEFAULTS["OPENMAIC_KB_MULTI_QUERY"]
+    return max(1, min(v, 4))
+
+
+def kb_timeout_ms() -> int:
+    try:
+        v = int(_cfg("OPENMAIC_KB_TIMEOUT_MS", DEFAULTS["OPENMAIC_KB_TIMEOUT_MS"]))
+    except Exception:
+        v = DEFAULTS["OPENMAIC_KB_TIMEOUT_MS"]
+    return max(2000, min(v, 30000))
+
+
+def kb_slot_reserve() -> bool:
+    return bool(_cfg("OPENMAIC_KB_SLOT_RESERVE", DEFAULTS["OPENMAIC_KB_SLOT_RESERVE"]))
+
+
+def kb_material_order() -> str:
+    v = str(_cfg("OPENMAIC_KB_MATERIAL_ORDER", DEFAULTS["OPENMAIC_KB_MATERIAL_ORDER"]) or "").strip().lower()
+    return "last" if v == "last" else "first"
 
 
 def configured() -> bool:

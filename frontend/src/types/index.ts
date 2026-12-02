@@ -78,7 +78,10 @@ export interface UserItem {
   subjects?: string[];
   /** V6.9 毕业归档：active=在校 graduated=毕业归档 */
   status?: string;
+  /** V9.4 毕业届 = 学年结束年（如 "2026"），不再是执行当天的自然年 */
   graduated_year?: string;
+  /** V9.4 归档时间 */
+  graduated_at?: string;
 }
 
 // 历史记录 - 树节点

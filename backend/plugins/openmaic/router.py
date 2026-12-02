@@ -22,7 +22,7 @@ from urllib.parse import quote as _urlquote
 from backend.plugins.openmaic.export_html import build_archive_json, render_archive_html
 
 from backend.api.dependencies import get_current_user
-from backend.plugins.openmaic import client, config as cfg, db, service
+from backend.plugins.openmaic import client, config as cfg, db, kb_bridge, service
 
 logger = logging.getLogger("smartkbs.plugins.openmaic")
 router = APIRouter()
@@ -140,6 +140,7 @@ async def get_status(request: Request, refresh: bool = False):
         except Exception as e:
             data, err = None, {"kind": "network", "message": f"探测失败：{e}"}
         _probe_cache.update(ts=time.time(), data=data, error=err)
+    out["kb"] = await asyncio.to_thread(kb_bridge.runtime_status)
     out["reachable"] = _probe_cache["data"] is not None
     out["probe_error"] = _probe_cache["error"]
     out.update(_probe_cache["data"] or {})
@@ -227,16 +228,119 @@ async def create_classroom(request: Request):
         raise HTTPException(status_code=400, detail="课堂需求过长（上限 2000 字），请精简或拆分成多节课")
     node = (body or {}).get("course_node_id")
     node_id = int(node) if isinstance(node, (int, float, str)) and str(node).isdigit() else None
+    kb_on = _kb_choice(body)
     mat_ids = _clean_material_ids((body or {}).get("material_ids"))
-    if mat_ids:
-        caps = await asyncio.to_thread(_material_caps)
-        if len(mat_ids) > int(caps["maxCount"]):
-            raise HTTPException(status_code=400,
-                                detail=f"附件最多 {caps['maxCount']} 个，请减少后再提交")
+    caps = await asyncio.to_thread(_material_caps)
+    slot = _kb_slot_left(int(caps["maxCount"]), kb_on)
+    if len(mat_ids) > slot:
+        raise HTTPException(status_code=400, detail=_slot_error(kb_on, slot, int(caps["maxCount"])))
+    dup = _recent_duplicate(requirement, mat_ids, user)
+    if dup:
+        # 别在这里再烧一次额度：直接把已有任务回给前端，由它提示"刚刚已提交"
+        return {"status": "ok", "classroom": service.public_row(dup, service.queue_position(dup["id"])),
+                "deduped": True}
+    pack = await asyncio.to_thread(kb_bridge.build, requirement) if kb_on else None
     row = await service.enqueue(requirement, user.get("username", ""),
                                 user.get("name") or user.get("username", ""),
-                                node_id, mat_ids)
-    return {"status": "ok", "classroom": service.public_row(row, 1)}
+                                node_id, mat_ids,
+                                pack if kb_on else {"state": kb_bridge.OFF})
+    out_row = service.public_row(row, 1)
+    out = {"status": "ok", "classroom": out_row}
+    if pack:
+        out["kb"] = {k: pack.get(k) for k in ("state", "chars", "docs", "ms", "query", "error")}
+    return out
+
+
+def _recent_duplicate(requirement: str, mat_ids: list[str], user: dict) -> dict | None:
+    """同一老师 90 秒内提交完全相同的需求 + 同样的附件、且那条还在排队/生成中 → 当重复点击。
+
+    为什么必须有：提交链路最坏要等 capabilities 探测（20s）+ 知识库打包（配置可到 30s），
+    而前端 axios 默认 30s 就断了。断的是客户端，服务端照样入库并开始生成 —— 老师看到
+    "提交失败"再点一次，就白烧一次日额度（一共才 10 次）。
+
+    附件也要比：只比需求文字的话，老师换了一批附件再提交会被当成重复、附件被静默丢掉。
+    知识库增强开不开不作为区分条件 —— 那只是同一条需求的取材方式，重复提交照样烧额度。
+    """
+    want = (requirement or "").strip()
+    if len(want) < 4:
+        return None
+    try:
+        mine = db.list_rows(user.get("username"), limit=5, status="active")
+    except Exception:
+        return None
+    now = db.now_ms()
+    for row in mine:
+        if (row.get("requirement") or "").strip() != want:
+            continue
+        if (now - int(row.get("created_at") or 0)) >= 90000:
+            continue
+        if service._material_ids(row) != list(mat_ids or []):
+            continue
+        logger.info(f"[openmaic] 重复提交已合并 {row['id']} by {user.get('username')}")
+        return row
+    return None
+
+
+def _kb_choice(body: dict) -> bool:
+    """kb_enhance 三态：不传=跟随系统配置，显式 true/false=老师本次的意愿。
+
+    不直接 bool(v)：JSON 里 "false"/0/"0" 都会被 bool() 当成真，那会让界面取消勾选项
+    变成"照样增强"——老师明明关掉了，教材原文还是出了网，这是要出事的。
+    """
+    v = (body or {}).get("kb_enhance")
+    if v is None:
+        return bool(cfg.kb_enhance())
+    if isinstance(v, str):
+        s = v.strip().lower()
+        if s in ("", "0", "false", "no", "off"):
+            return False
+        if s in ("1", "true", "yes", "on"):
+            return True
+        return bool(cfg.kb_enhance())
+    return bool(v)
+
+
+def _kb_slot_left(max_count: int, kb_on: bool) -> int:
+    """开启增强时给资料包留 1 个槽（上游 maxCount=5，附件上限随之变 4）。"""
+    return max(0, max_count - 1) if (kb_on and cfg.kb_slot_reserve()) else max_count
+
+
+def _slot_error(kb_on: bool, slot: int, max_count: int) -> str:
+    if kb_on and cfg.kb_slot_reserve() and slot < max_count:
+        return (f"附件最多 {slot} 个：知识库增强占用 1 个素材槽（云端单任务上限 {max_count} 个）。"
+                f"请减少附件，或关掉知识库增强")
+    return f"附件最多 {slot} 个，请减少后再提交"
+
+
+_preview_last: dict[str, float] = {}
+_PREVIEW_MIN_GAP = 2.0   # 秒；本地腿每次还会发一发 query embedding，不能让人当免费接口刷
+
+
+@router.post("/kb-preview")
+async def kb_preview(request: Request):
+    """只检索 + 渲染，不上传、不入库、不占生成额度：让老师先看会喂给云端什么教材原文。"""
+    user = _user(request)
+    _need_editor(user)
+    _guard_enabled()
+    who = str(user.get("username") or "?")
+    now = time.time()
+    if now - _preview_last.get(who, 0.0) < _PREVIEW_MIN_GAP:
+        raise HTTPException(status_code=429, detail="预览太快了，请等两秒再看")
+    _preview_last[who] = now
+    body = await request.json()
+    requirement = str((body or {}).get("requirement") or "").strip()
+    if len(requirement) < 4:
+        raise HTTPException(status_code=400, detail="先写课堂需求（至少 4 个字），才知道检索什么")
+    if len(requirement) > 2000:
+        raise HTTPException(status_code=400, detail="课堂需求过长（上限 2000 字）")
+    pack = await asyncio.to_thread(kb_bridge.build, requirement)
+    return {"status": "ok",
+            "state": pack.get("state"), "chars": pack.get("chars"),
+            "docs": pack.get("docs"), "ms": pack.get("ms"),
+            "query": pack.get("query"), "error": pack.get("error") or "",
+            "refs": pack.get("refs") or [], "markdown": pack.get("markdown") or "",
+            "name": kb_bridge.material_name(requirement),
+            "max_chars": cfg.kb_max_chars(), "material_order": cfg.kb_material_order()}
 
 
 @router.get("/classrooms/{row_id}")
@@ -334,12 +438,18 @@ async def delete_classroom(row_id: str, request: Request, purge_local: bool = Tr
                 raise HTTPException(status_code=502, detail=f"云端删除失败：{e.message}（本地未删除，可稍后重试）")
             cloud_note = "cloud_already_gone"
     db.update_row(row_id, status="deleted")
-    if purge_local and row.get("archive_path"):
+    if purge_local:
+        # 归档正文与知识库资料包同目录（openmaic_assets/<row_id>/），排队中/失败的任务
+        # 没走过归档、archive_path 为空，但资料包正文已经落盘，删任务就得一起清掉。
         try:
             from backend.config import STORAGE_DIR
-            p = Path(STORAGE_DIR) / row["archive_path"]
-            if p.is_dir():
-                shutil.rmtree(p, ignore_errors=True)
+            targets = []
+            if row.get("archive_path"):
+                targets.append(Path(STORAGE_DIR) / str(row["archive_path"]))
+            targets.append(kb_bridge.digest_path(row_id).parent)
+            for p in targets:
+                if p.is_dir() and p.parent.name == "openmaic_assets":
+                    shutil.rmtree(p, ignore_errors=True)
         except Exception:
             pass
     db.delete_row(row_id)
@@ -414,7 +524,22 @@ async def get_archive(row_id: str, request: Request):
     row = _require_row(row_id, user)
     if row.get("archive_state") != "doc_archived" or not row.get("archive_path"):
         raise HTTPException(status_code=404, detail="正文尚未归档或任务未完成")
-    return _load_archive(row)
+    return {**_load_archive(row), "kb": _load_kb(row)}
+
+
+def _load_kb(row: dict) -> dict:
+    """这节课依据了哪些教材原文（知识库素材增强的出处，可追溯）。
+
+    正文单独存盘（openmaic_assets/<id>/kb_material.md），这里只回引用清单，
+    免得把几十 KB 教材原文塞进归档接口；教案 HTML 按清单列出处。
+    """
+    state = str(row.get("kb_state") or "")
+    if not state:
+        return {"state": "", "refs": [], "chars": 0, "docs": 0, "has_file": False}
+    return {"state": state, "refs": service._kb_refs(row),
+            "chars": int(row.get("kb_chars") or 0), "docs": int(row.get("kb_docs") or 0),
+            "name": kb_bridge.material_name(row.get("requirement") or ""),
+            "has_file": kb_bridge.digest_path(row["id"]).exists()}
 
 
 @router.post("/classrooms/{row_id}/archive")
@@ -669,7 +794,7 @@ async def export_archive(row_id: str, request: Request, fmt: str = "html", disp:
     row = _require_row(row_id, user)
     if row.get("archive_state") != "doc_archived" or not row.get("archive_path"):
         raise HTTPException(status_code=404, detail="正文尚未归档或任务未完成")
-    data = _load_archive(row)
+    data = {**_load_archive(row), "kb": _load_kb(row)}
     if not (data.get("scenes") or {}).get("scenes"):
         raise HTTPException(status_code=409, detail="存档里没有场景正文，请先重新归档一次")
 

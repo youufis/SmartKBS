@@ -1,6 +1,7 @@
 """OpenMAIC 插件 · 数据层（表在 smartkb.db，插件自管建表，幂等）"""
 from __future__ import annotations
 
+import json
 import time
 import uuid
 from typing import Any
@@ -56,6 +57,13 @@ def ensure_tables() -> None:
             ("viewer_count", "INTEGER DEFAULT 0"),
             ("cloud_view_count", "INTEGER DEFAULT 0"),
             ("reconciled_at", "INTEGER DEFAULT 0"),
+            # 知识库素材增强（kb_bridge.py）：状态 + 出处 + 正文规模 + 云端素材标识
+            ("kb_state", "TEXT DEFAULT ''"),
+            ("kb_refs", "TEXT DEFAULT ''"),
+            ("kb_chars", "INTEGER DEFAULT 0"),
+            ("kb_docs", "INTEGER DEFAULT 0"),
+            ("kb_query", "TEXT DEFAULT ''"),
+            ("kb_material_id", "TEXT DEFAULT ''"),
         ):
             try:
                 conn.execute(f"ALTER TABLE openmaic_classrooms ADD COLUMN {col} {ddl}")
@@ -72,14 +80,24 @@ def new_id() -> str:
 
 
 def insert_row(requirement: str, owner_user: str, owner_name: str,
-               course_node_id: int | None = None, material_refs: str = "") -> str:
-    rid = new_id()
+               course_node_id: int | None = None, material_refs: str = "",
+               kb: dict | None = None, rid: str | None = None) -> str:
+    """kb 非空时一并写入知识库素材列，任务"出生即完整"，不给轮询器留半态窗口。
+
+    rid 由调用方预先生成时用之 —— 资料包正文按 row_id 定路径，必须先建好文件
+    再让这行可见，否则轮询器可能撞上"kb_state=ready 但正文还在写"的窗口。
+    """
+    rid = rid or new_id()
     ts = now_ms()
+    kb = kb or {}
     with get_connection() as conn:
         conn.execute(
             "INSERT INTO openmaic_classrooms (id, requirement, material_refs, owner_user,"
-            " owner_name, course_node_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
-            (rid, requirement, material_refs, owner_user, owner_name, course_node_id, ts, ts),
+            " owner_name, course_node_id, created_at, updated_at,"
+            " kb_state, kb_refs, kb_chars, kb_docs, kb_query) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (rid, requirement, material_refs, owner_user, owner_name, course_node_id, ts, ts,
+             str(kb.get("state") or ""), json.dumps(kb.get("refs") or [], ensure_ascii=False),
+             int(kb.get("chars") or 0), int(kb.get("docs") or 0), str(kb.get("query") or "")[:400]),
         )
         conn.commit()
     return rid
@@ -123,7 +141,8 @@ def all_stage_ids() -> list[dict]:
 _UPDATABLE = {"job_id", "run_id", "stage_id", "status", "step", "scenes_done", "scenes_total",
               "result_url", "warning", "error", "retryable", "archive_state", "archive_path",
               "last_error", "finished_at", "published", "resource_id", "share_desc", "title",
-              "view_count", "viewer_count", "cloud_view_count", "reconciled_at"}
+              "view_count", "viewer_count", "cloud_view_count", "reconciled_at",
+              "kb_state", "kb_refs", "kb_chars", "kb_docs", "kb_query", "kb_material_id"}
 
 
 def update_row(rid: str, **fields: Any) -> None:

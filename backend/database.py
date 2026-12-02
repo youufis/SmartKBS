@@ -67,6 +67,11 @@ def init_db():
             # 兼容旧表：毕业归档 status（active/graduated）与毕业学年（V6.9）
             _ensure_column(c, "users", "status", "TEXT DEFAULT 'active'")
             _ensure_column(c, "users", "graduated_year", "TEXT")
+            # V9.4 毕业归档补全：归档时间 + 归档批次。
+            # graduated_year 口径同时从「执行那天的自然年」改为「届 = 学年结束年」
+            # （见 backend/school_year.py）；存量值不动，由下一次升年级覆盖。
+            _ensure_column(c, "users", "graduated_at", "TEXT")
+            _ensure_column(c, "users", "graduation_run_id", "INTEGER")
 
             # 兼容旧表：添加 token_version 列（单点登录用）
             try:
@@ -85,6 +90,12 @@ def init_db():
             # 用户姓名搜索索引
             try:
                 c.execute("CREATE INDEX IF NOT EXISTS idx_users_name ON users(name)")
+            except sqlite3.OperationalError:
+                pass
+            # 毕业归档按届筛选（用户管理「毕业归档」页签）
+            try:
+                c.execute("CREATE INDEX IF NOT EXISTS idx_users_graduated "
+                          "ON users(role, status, graduated_year)")
             except sqlite3.OperationalError:
                 pass
 
@@ -176,6 +187,26 @@ def init_db():
             )""")
             try:
                 c.execute("CREATE INDEX IF NOT EXISTS idx_classes_grade ON classes(grade_id)")
+            except sqlite3.OperationalError:
+                pass
+
+            # ── 班级 cohort（「级 + 班号」，跨学年稳定的那群孩子）V9.5 ──
+            # 背景：classes 行是「某年级的某个班槽位」，升年级靠同名匹配延续，
+            # 班号一改/并班就静默错位，也回答不了「2025 级还有几个班在系统里」。
+            # cohort_id 把槽位与「级」绑定；归属是位置的纯函数（见 _sync_class_cohorts），
+            # 因此启动、升年级、回滚三处共用同一个幂等同步，不需要在执行时维护快照。
+            c.execute("""CREATE TABLE IF NOT EXISTS class_cohorts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                stage TEXT NOT NULL DEFAULT '',
+                entry_year INTEGER NOT NULL,      -- 入学年：2025 = 2025 级（2025-09 入学）
+                class_no TEXT NOT NULL,           -- 班号（"3"；无数字时存去「班」后的名）
+                label TEXT DEFAULT '',            -- "2025级3班"
+                created_at TEXT NOT NULL,
+                UNIQUE(stage, entry_year, class_no)
+            )""")
+            _ensure_column(c, "classes", "cohort_id", "INTEGER REFERENCES class_cohorts(id)")
+            try:
+                c.execute("CREATE INDEX IF NOT EXISTS idx_classes_cohort ON classes(cohort_id)")
             except sqlite3.OperationalError:
                 pass
 
@@ -2840,11 +2871,61 @@ def init_db():
                 updated_at TEXT NOT NULL
             )""")
 
+            # ── 批量升年级运行留痕（V9.4）──
+            # 升/降级是「一个学年的位移」，重复点击会再位移一个学年，且历史上无法回退。
+            # 每次执行落成一条运行记录 + 逐生前后快照，用于：
+            #   1) 审计：谁在什么时候按什么选项执行；
+            #   2) 按次回滚：只回退这一次影响的学生，不误伤往届毕业生；
+            #   3) 防重复：同一 school_year 已有 up 记录时前端红字确认。
+            c.execute("""CREATE TABLE IF NOT EXISTS grade_promotion_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                operator_username TEXT NOT NULL,
+                direction TEXT NOT NULL DEFAULT 'up',      -- up|down
+                school_year TEXT NOT NULL DEFAULT '',      -- 2025-2026
+                graduation_year TEXT NOT NULL DEFAULT '',  -- 2026（本届）
+                options_json TEXT DEFAULT '{}',
+                summary_json TEXT DEFAULT '{}',
+                students_affected INTEGER DEFAULT 0,
+                archived_students INTEGER DEFAULT 0,
+                restored_students INTEGER DEFAULT 0,
+                classes_created INTEGER DEFAULT 0,
+                teacher_json TEXT DEFAULT '[]',    -- 任教范围逐行变更底稿（回滚按此还原）
+                legacy_json TEXT DEFAULT '[]',     -- 教师 legacy 文本年级变更底稿
+                rolled_back_at TEXT,
+                rolled_back_by TEXT,
+                created_at TEXT NOT NULL
+            )""")
+            _ensure_column(c, "grade_promotion_runs", "teacher_json", "TEXT DEFAULT '[]'")
+            _ensure_column(c, "grade_promotion_runs", "legacy_json", "TEXT DEFAULT '[]'")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_gpr_year "
+                      "ON grade_promotion_runs(school_year, direction, id)")
+            c.execute("""CREATE TABLE IF NOT EXISTS grade_promotion_run_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                run_id INTEGER NOT NULL REFERENCES grade_promotion_runs(id) ON DELETE CASCADE,
+                username TEXT NOT NULL,
+                kind TEXT NOT NULL DEFAULT 'promote',      -- promote|archive|restore
+                old_grade TEXT, old_grade_id INTEGER, old_class_id INTEGER,
+                new_grade TEXT, new_grade_id INTEGER, new_class_id INTEGER,
+                old_status TEXT, new_status TEXT,
+                old_graduated_year TEXT, new_graduated_year TEXT
+            )""")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_gpri_run ON grade_promotion_run_items(run_id)")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_gpri_user ON grade_promotion_run_items(username)")
+
             conn.commit()
             logger.debug("数据库初始化完成")
 
             # ── 自动回填存量数据的 grade_id/class_id ──
             _backfill_grade_class_ids(c)
+
+            # ── 班级 cohort（级）归属同步：幂等，只在真的改到数据时打日志 ──
+            try:
+                _n = _sync_class_cohorts(c)
+                if _n:
+                    conn.commit()
+                    logger.info(f"[db-selfcheck] 班级 cohort（级）归属同步 {_n} 行")
+            except Exception as e:
+                logger.warning(f"[db-fix] 班级 cohort 同步未完成，下次启动会重试: {e}")
 
             # ── 一次性修复：文件作业上线后补正对话作业的发布标记 ──
             try:
@@ -3260,6 +3341,72 @@ def _drop_legacy_question_shell_tables(c) -> list[str]:
         )
     return dropped
 
+
+
+def _cohort_class_no(name: str) -> str:
+    """从班级名取稳定班号：有数字用数字，没有就用去掉「班」的名字。"""
+    import re as _re
+    raw = str(name or "").strip()
+    nums = _re.findall(r"\d+", raw)
+    if nums:
+        return nums[0]
+    return raw[:-1] if raw.endswith("班") else raw
+
+
+def _sync_class_cohorts(c) -> int:
+    """按「位置」重算每个班级槽位属于哪一届，幂等。
+
+    归属公式：entry_year = 数据学年 - 该年级在学段内的序号（9/1 起新学期、新的一届）。
+      数据停在 2025–2026 时：高一3班=2025级、高二3班=2024级、高三3班=2023级
+      执行升年级（数据学年 → 2026–2027）后：高一3班=2026级（9/1 新生）、
+        高二3班=2025级（刚升上来那批）、高三3班=2024级
+    因为是位置的纯函数，启动、升年级、回滚都只调它，不需要在执行前后另存快照。
+    """
+    from backend.school_year import read_data_school_year
+
+    # 锚点取「数据学年」，且优先用调用方事务里的值：升年级刚把它 +1，
+    # 用另开的连接读会拿到旧值，级标签就会整批算错一年
+    anchor = read_data_school_year(c)
+    if anchor is None:
+        from backend.school_year import cohort_anchor_year
+        anchor = cohort_anchor_year()
+    grades = c.execute(
+        "SELECT id, stage, sort_order FROM grades WHERE is_active=1 ORDER BY stage, sort_order"
+    ).fetchall()
+    idx: dict[int, tuple[str, int]] = {}
+    seen: dict[str, int] = {}
+    for gid, stage, _so in grades:
+        idx[int(gid)] = (stage, seen.get(stage, 0))
+        seen[stage] = seen.get(stage, 0) + 1
+
+    rows = c.execute(
+        "SELECT c2.id, c2.grade_id, c2.name, c2.display_name, c2.cohort_id "
+        "FROM classes c2").fetchall()
+    changed = 0
+    for cid, gid, cname, _disp, cur_cohort in rows:
+        meta = idx.get(int(gid)) if gid else None
+        if meta is None:
+            continue
+        stage, order = meta
+        entry_year = anchor - order
+        class_no = _cohort_class_no(cname)
+        if not class_no:
+            continue
+        label = f"{entry_year}级{class_no}班" if class_no.isdigit() else f"{entry_year}级{class_no}"
+        got = c.execute("SELECT id FROM class_cohorts WHERE stage=? AND entry_year=? AND class_no=?",
+                        (stage, entry_year, class_no)).fetchone()
+        if got:
+            cohort_id = int(got[0])
+        else:
+            ins = c.execute(
+                "INSERT INTO class_cohorts (stage, entry_year, class_no, label, created_at) "
+                "VALUES (?, ?, ?, ?, datetime('now','localtime'))",
+                (stage, entry_year, class_no, label))
+            cohort_id = int(ins.lastrowid)
+        if cur_cohort != cohort_id:
+            c.execute("UPDATE classes SET cohort_id=? WHERE id=?", (cohort_id, cid))
+            changed += 1
+    return changed
 
 
 def _backfill_grade_class_ids(c):
