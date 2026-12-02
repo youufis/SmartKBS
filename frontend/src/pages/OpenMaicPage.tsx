@@ -54,6 +54,13 @@ const rawPreStyle: CSSProperties = {
   maxHeight: '78vh', overflow: 'auto', background: 'rgba(0,0,0,.04)', padding: 12, borderRadius: 8, fontSize: 12,
 }
 
+/** 文库里的文档名很长（"第一章 走进技术世界（知识清单）通用技术苏教版2019必修1"），
+ *  摘要行原样拼两个就糊成两三行。这里只留前 12 字，完整清单交给 tooltip 与预览抽屉。 */
+const shortDoc = (s?: string, n = 12) => {
+  const x = (s || '').replace(/\s+/g, ' ').trim()
+  return x.length > n ? x.slice(0, n) + '…' : x
+}
+
 /** 知识库素材增强状态 → 界面文案键（与后端 kb_bridge.py 的取值一一对应） */
 const KB_STATE_KEYS: Record<string, string> = {
   ready: 'kbStReady', no_hits: 'kbStNoHits', timeout: 'kbStTimeout', disabled: 'kbStDisabled',
@@ -117,7 +124,9 @@ export default function OpenMaicPage() {
       ])
       setStatus(st)
       setKbInfo(st.kb ?? null)
-      if (!kbTouched.current) setKbOn(!!st.kb?.enhance_default)
+      // 默认值跟系统配置，但知识库本身没就绪就别预勾选——勾着却灰着、提交时又
+      // 报"知识库未启用"，比一开始就没勾更容易让人以为功能坏了
+      if (!kbTouched.current) setKbOn(!!(st.kb?.enhance_default && st.kb?.ready))
       setRows(list.classrooms)
       setTotal(list.total)
     } catch (e: any) {
@@ -259,6 +268,7 @@ export default function OpenMaicPage() {
   }
 
   const kbStateText = (s?: string) => (s && KB_STATE_KEYS[s] ? t(KB_STATE_KEYS[s]) : (s || ''))
+  const kbDocNames = Array.from(new Set((kbPrev?.refs || []).map(x => x.doc_name)))
 
   /** 预览知识库资料包：只检索+渲染，不上传、不入库、不占生成额度 */
   const runKbPreview = async () => {
@@ -299,7 +309,8 @@ export default function OpenMaicPage() {
     try {
       const ids = matsRef.current
         .filter(m => m.state === 'ready' && m.materialId).map(m => m.materialId as string)
-      const resp = await openmaicApi.create(text, undefined, ids, kbOn ? true : undefined)
+      // 必须显式传布尔：省略键会被后端当成"跟随系统默认（开）"，取消勾选就白取消了
+      const resp = await openmaicApi.create(text, undefined, ids, kbOn)
       const row = resp.classroom
       setReq('')
       if (ids.length) setMatsSync([])
@@ -481,12 +492,23 @@ export default function OpenMaicPage() {
                       )}
                       <Button size="small" type="link" style={{ paddingInline: 2 }}
                         onClick={runKbPreview}>{t('kbRetry', '重新检索')}</Button>
-                      {kbPrev.refs.length > 0 && (
-                        <Text type="secondary" style={{ fontSize: 12 }} ellipsis={{ tooltip: kbPrev.refs
-                          .map(x => '〔资料' + x.no + '〕《' + x.doc_name + '》' + (x.title || '')).join('；') }}>
-                          {kbPrev.refs.slice(0, 2).map(x => x.doc_name).filter((v, i, a) => a.indexOf(v) === i).join('、')}
-                          {kbPrev.docs > 1 ? ' …' : ''}
-                        </Text>
+                      {kbPrev.refs.length > 0 && kbDocNames.length > 0 && (
+                        <Tooltip
+                          overlayStyle={{ maxWidth: 460 }}
+                          title={(
+                            <div style={{ fontSize: 12, lineHeight: '20px' }}>
+                              {kbPrev.refs.map(x => (
+                                <div key={x.no}>〔资料{x.no}〕《{x.doc_name}》{x.title ? ' · ' + x.title : ''}</div>
+                              ))}
+                            </div>
+                          )}>
+                          <Text type="secondary" ellipsis
+                            style={{ fontSize: 12, maxWidth: 190, display: 'inline-block', verticalAlign: 'bottom' }}>
+                            {kbDocNames.length === 1
+                              ? '《' + shortDoc(kbDocNames[0]) + '》'
+                              : t('kbPrevDocs', '《{{first}}》等 {{n}} 篇', { first: shortDoc(kbDocNames[0]), n: kbDocNames.length })}
+                          </Text>
+                        </Tooltip>
                       )}
                     </Space>
                   ) : (

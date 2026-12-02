@@ -94,14 +94,19 @@ async def enqueue(requirement: str, owner_user: str, owner_name: str,
     if pack.get("state"):
         logger.info(f"[openmaic] 知识库增强 state={pack.get('state')} chars={pack.get('chars')} "
                     f"docs={pack.get('docs')} ms={pack.get('ms')} err={str(pack.get('error') or '')[:120]}")
-    row_id = db.insert_row(requirement, owner_user, owner_name, course_node_id,
-                           refs if material_ids else "", pack or None)
+    row_id = db.new_id()
     if md:
+        # 顺序要紧：先写正文、再让这行带着 kb_state=ready 出现。反过来做的话，
+        # 轮询器可能在 await 落盘的间隙里抢跑，拿不到文件就把增强标成 upload_failed。
         try:
             await asyncio.to_thread(kb_bridge.write_digest, row_id, md)
         except Exception as e:
             logger.warning(f"[openmaic] 资料包正文落盘失败 {row_id}: {e}")
-            db.update_row(row_id, kb_state=kb_bridge.FAILED, kb_chars=0, kb_docs=0)
+            pack = {"state": kb_bridge.FAILED, "refs": [], "chars": 0, "docs": 0,
+                    "query": str(pack.get("query") or ""), "error": str(e)[:160]}
+            md = ""
+    row_id = db.insert_row(requirement, owner_user, owner_name, course_node_id,
+                           refs if material_ids else "", pack or None, rid=row_id)
     ensure_poller()
     row = db.get_row(row_id)
     if row is None:
