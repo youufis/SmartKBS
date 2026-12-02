@@ -4,7 +4,7 @@
  */
 import React, { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Alert, Button, Card, Checkbox, Input, Modal, Popconfirm, Popover, Progress, Select, Space, Table, Tag, Tooltip, Typography, Upload } from 'antd'
+import { Alert, Button, Card, Checkbox, Input, Modal, Popconfirm, Popover, InputNumber, Progress, Select, Space, Table, Tag, Tooltip, Typography, Upload } from 'antd'
 import { message, modalApi } from '../../utils/feedback'
 import {
   CheckCircleOutlined, CloseCircleOutlined, DownloadOutlined, QuestionCircleOutlined,
@@ -373,6 +373,57 @@ const WarningList: React.FC<{ items: PromotionWarning[]; kind: PromotionWarning[
     )
   }
 
+/** 学年是状态量：升年级执行一次 +1，回滚退回。这里只纠状态，不搬学生。 */
+const SchoolYearFixButton: React.FC<{ onSaved: () => void }> = ({ onSaved }) => {
+  const { t } = useTranslation('system')
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [year, setYear] = useState<number | null>(null)
+
+  const save = async () => {
+    if (!year) return
+    setBusy(true)
+    try {
+      const res = await usersApi.setSchoolYearState(year)
+      message.success(res.message || t('sySaved'))
+      setOpen(false)
+      onSaved()
+    } catch (err) {
+      message.error(detailOf(err, t('sySaveFailed')))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Popover
+      open={open}
+      trigger="click"
+      placement="rightTop"
+      onOpenChange={(v) => { setOpen(v); if (v && year == null) setYear(new Date().getFullYear()) }}
+      title={t('syFixTitle')}
+      content={(
+        <div style={{ width: 320 }}>
+          <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 8 }}>
+            {t('syFixDesc')}
+          </Typography.Paragraph>
+          <Space>
+            <InputNumber size="small" min={1990} max={2999} value={year}
+              onChange={(v) => setYear(typeof v === 'number' ? v : null)}
+              style={{ width: 150 }} addonBefore={t('syStartYear')} />
+            <Button size="small" type="primary" loading={busy} onClick={() => void save()}>
+              {t('sySaveBtn')}
+            </Button>
+          </Space>
+        </div>
+      )}
+    >
+      <Button size="small" type="link" style={{ padding: 0, height: 20 }}>{t('syFixBtn')}</Button>
+    </Popover>
+  )
+}
+
+
 export const PromoteGradesModal: React.FC<PromoteProps> = ({ open, onClose, isAdmin, onDone }) => {
   const { t } = useTranslation('system')
   const [preview, setPreview] = useState<GradePromotionPreview | null>(null)
@@ -517,14 +568,21 @@ export const PromoteGradesModal: React.FC<PromoteProps> = ({ open, onClose, isAd
             </Typography.Text>
 
             {preview && (
+              <Space wrap size={6} style={{ fontSize: 12 }}>
+                <Tag color="blue">{t('syDataLabel')}: {preview.school_year_label || preview.school_year || '-'}</Tag>
+                <Tag color={preview.data_school_year !== preview.target_school_year ? 'processing' : 'default'}>
+                  {t('syTargetLabel')}: {preview.target_school_year_label || '-'}
+                </Tag>
+                <Tag color="orange">{t('syGraduationLabel')}: {preview.graduation_year || '-'} 届</Tag>
+                <SchoolYearFixButton onSaved={() => void loadPreview()} />
+              </Space>
+            )}
+            {preview && (
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                {t('promoteSchoolYearLine', {
-                  label: preview.school_year_label || preview.school_year || '-',
-                  year: preview.graduation_year || '-',
-                })}
-                {' ｜ '}
                 {t('totalStudentsN', { count: preview.total_students ?? 0 })}
                 {!!preview.archived_students && ` ｜ ${t('promoteArchivedSkip', { n: preview.archived_students })}`}
+                {' ｜ '}
+                {t('syExplain')}
               </Typography.Text>
             )}
 
@@ -696,6 +754,16 @@ export const PromoteGradesModal: React.FC<PromoteProps> = ({ open, onClose, isAd
                     { title: t('promoteRunColTime'), dataIndex: 'created_at', key: 'created_at', width: 150 },
                     { title: t('promoteRunColOperator'), dataIndex: 'operator_username', key: 'operator', width: 90 },
                     {
+                      title: t('promoteRunColSchoolYear'), key: 'sy', width: 118,
+                      render: (_: unknown, r: usersApi.PromotionRun) => {
+                        const before = r.summary?.school_year_before
+                        const after = r.summary?.school_year_after
+                        return before && after
+                          ? <Typography.Text style={{ fontSize: 12 }}>{before} → {after}</Typography.Text>
+                          : <Typography.Text type="secondary" style={{ fontSize: 12 }}>—</Typography.Text>
+                      },
+                    },
+                    {
                       title: t('promoteRunColImpact'), key: 'impact',
                       render: (_: unknown, r: usersApi.PromotionRun) => (
                         <Typography.Text style={{ fontSize: 12 }}>
@@ -769,6 +837,12 @@ export const ClassMgmtPanel: React.FC = () => {
   const columns = [
     { title: t('cmGrade'), dataIndex: 'grade_name', key: 'grade', width: 100 },
     { title: t('cmClass'), dataIndex: 'display_name', key: 'class', width: 180 },
+    {
+      title: t('cmCohort'), dataIndex: 'cohort_label', key: 'cohort', width: 130,
+      render: (v: string) => v
+        ? <Tag color="purple">{v}</Tag>
+        : <span style={{ color: 'var(--text-tertiary)' }}>—</span>,
+    },
     { title: t('cmStudents'), dataIndex: 'students', key: 'students', width: 100 },
     { title: t('cmTeachers'), dataIndex: 'teachers', key: 'teachers', width: 90 },
     {

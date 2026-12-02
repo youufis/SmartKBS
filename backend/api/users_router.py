@@ -1835,6 +1835,69 @@ def reverse_promote_grades(req: GradePromotionRequest, request: Request):
     return result
 
 
+@router.get("/promote-grades/school-year", summary="数据学年（仅管理员）")
+def get_school_year_state(request: Request):
+    """系统数据实际停在哪个学年，以及按今天应该在哪个学年。
+
+    数据学年是状态量：9/1 起新学期、新的一届，升年级执行一次就 +1。
+    两者不一致 = 这一学年的升年级还没做（不是 bug，是事实）。
+    """
+    current_user = get_current_user(request)
+    _assert_promotion_admin(current_user, "查看学年状态")
+    from backend.school_year import (data_school_year, expected_school_year_by_date,
+                                     graduation_year, label_of, target_school_year)
+    data_year = data_school_year()
+    expected_year = expected_school_year_by_date()
+    return {
+        "data_school_year": data_year,
+        "data_school_year_label": label_of(data_year),
+        "expected_school_year": expected_year,
+        "expected_school_year_label": label_of(expected_year),
+        "target_school_year": target_school_year(),
+        "target_school_year_label": label_of(target_school_year()),
+        "graduation_year": graduation_year(),
+        "lagging": data_year < expected_year,
+    }
+
+
+class SchoolYearRequest(BaseModel):
+    school_year: int
+    confirm: bool = False
+
+
+@router.post("/promote-grades/school-year", summary="修正数据学年（仅管理员）")
+def set_school_year_state(req: SchoolYearRequest, request: Request):
+    """只改「数据停在哪个学年」这个状态量，不搬任何学生。
+
+    用途：学年标记被记错（例如误勾选再升一学年后已经回滚、或从别处导入的库
+    需要声明当前学年）。改完立刻重算班级 cohort（级）归属，保证级标签与学年自洽。
+    要真正移动学生，请用「执行升年级」。
+    """
+    current_user = get_current_user(request)
+    _assert_promotion_admin(current_user, "修正数据学年")
+    if not req.confirm:
+        raise HTTPException(status_code=400, detail="请先确认修正数据学年（confirm=true）")
+    year = int(req.school_year or 0)
+    if not (1990 <= year <= 2999):
+        raise HTTPException(status_code=400, detail="学年起始年要在 1990–2999 之间")
+
+    from backend.database import get_connection
+    from backend.school_year import label_of, write_data_school_year
+    with get_connection() as conn:
+        c = conn.cursor()
+        write_data_school_year(year, c)
+        try:
+            from backend.database import _sync_class_cohorts
+            synced = _sync_class_cohorts(c)
+        except Exception as e:
+            logger.warning(f"[学年] cohort 归属同步失败: {e}")
+            synced = 0
+        conn.commit()
+    logger.info(f"管理员 {current_user['username']} 修正数据学年为 {label_of(year)}（cohort 同步 {synced} 行）")
+    return {"message": f"数据学年已设为 {label_of(year)}，班级「级」归属已重算 {synced} 行",
+            "data_school_year": year, "cohorts_synced": synced}
+
+
 @router.get("/promote-grades/runs", summary="升/降级运行记录（仅管理员）")
 def list_promotion_runs(request: Request, limit: int = Query(20, ge=1, le=200)):
     current_user = get_current_user(request)
@@ -1908,20 +1971,24 @@ def class_mgmt_list(request: Request):
     _assert_admin_role(user, "查看班级维护")
     rows = execute_query(
         """SELECT c.id, c.grade_id, c.name, c.display_name, c.sort_order,
-                  g.name, g.is_active
+                  g.name, g.is_active, IFNULL(k.label, ''), IFNULL(k.entry_year, 0)
            FROM classes c JOIN grades g ON c.grade_id = g.id
+           LEFT JOIN class_cohorts k ON k.id = c.cohort_id
            ORDER BY g.sort_order, c.sort_order, c.id""")
     ta_counts = dict(execute_query(
         "SELECT class_id, COUNT(*) FROM teacher_assignments "
         "WHERE class_id IS NOT NULL GROUP BY class_id"))
     out = []
-    for cid, gid, cname, display, _sorder, gname, gactive in rows:
+    for (cid, gid, cname, display, _sorder, gname, gactive,
+         cohort_label, cohort_entry) in rows:
         n_students = _count_class_students(cid, gname, cname)
         n_teachers = ta_counts.get(cid, 0)
         out.append({
             "class_id": cid, "grade_id": gid,
             "grade_name": gname, "grade_active": gactive,
             "class_name": cname, "display_name": display or cname,
+            # V9.5 cohort：这一路孩子是几级（升年级后由系统按位置重算，不用手工维护）
+            "cohort_label": cohort_label or "", "entry_year": cohort_entry or 0,
             "students": n_students, "teachers": n_teachers,
             "deletable": n_students == 0 and n_teachers == 0,
         })

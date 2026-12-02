@@ -190,6 +190,26 @@ def init_db():
             except sqlite3.OperationalError:
                 pass
 
+            # ── 班级 cohort（「级 + 班号」，跨学年稳定的那群孩子）V9.5 ──
+            # 背景：classes 行是「某年级的某个班槽位」，升年级靠同名匹配延续，
+            # 班号一改/并班就静默错位，也回答不了「2025 级还有几个班在系统里」。
+            # cohort_id 把槽位与「级」绑定；归属是位置的纯函数（见 _sync_class_cohorts），
+            # 因此启动、升年级、回滚三处共用同一个幂等同步，不需要在执行时维护快照。
+            c.execute("""CREATE TABLE IF NOT EXISTS class_cohorts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                stage TEXT NOT NULL DEFAULT '',
+                entry_year INTEGER NOT NULL,      -- 入学年：2025 = 2025 级（2025-09 入学）
+                class_no TEXT NOT NULL,           -- 班号（"3"；无数字时存去「班」后的名）
+                label TEXT DEFAULT '',            -- "2025级3班"
+                created_at TEXT NOT NULL,
+                UNIQUE(stage, entry_year, class_no)
+            )""")
+            _ensure_column(c, "classes", "cohort_id", "INTEGER REFERENCES class_cohorts(id)")
+            try:
+                c.execute("CREATE INDEX IF NOT EXISTS idx_classes_cohort ON classes(cohort_id)")
+            except sqlite3.OperationalError:
+                pass
+
             # ── 教师任教关系表（核心：解耦多年级多班级）──
             c.execute("""CREATE TABLE IF NOT EXISTS teacher_assignments (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2898,6 +2918,15 @@ def init_db():
             # ── 自动回填存量数据的 grade_id/class_id ──
             _backfill_grade_class_ids(c)
 
+            # ── 班级 cohort（级）归属同步：幂等，只在真的改到数据时打日志 ──
+            try:
+                _n = _sync_class_cohorts(c)
+                if _n:
+                    conn.commit()
+                    logger.info(f"[db-selfcheck] 班级 cohort（级）归属同步 {_n} 行")
+            except Exception as e:
+                logger.warning(f"[db-fix] 班级 cohort 同步未完成，下次启动会重试: {e}")
+
             # ── 一次性修复：文件作业上线后补正对话作业的发布标记 ──
             try:
                 _backfill_hw_published(c)
@@ -3312,6 +3341,72 @@ def _drop_legacy_question_shell_tables(c) -> list[str]:
         )
     return dropped
 
+
+
+def _cohort_class_no(name: str) -> str:
+    """从班级名取稳定班号：有数字用数字，没有就用去掉「班」的名字。"""
+    import re as _re
+    raw = str(name or "").strip()
+    nums = _re.findall(r"\d+", raw)
+    if nums:
+        return nums[0]
+    return raw[:-1] if raw.endswith("班") else raw
+
+
+def _sync_class_cohorts(c) -> int:
+    """按「位置」重算每个班级槽位属于哪一届，幂等。
+
+    归属公式：entry_year = 数据学年 - 该年级在学段内的序号（9/1 起新学期、新的一届）。
+      数据停在 2025–2026 时：高一3班=2025级、高二3班=2024级、高三3班=2023级
+      执行升年级（数据学年 → 2026–2027）后：高一3班=2026级（9/1 新生）、
+        高二3班=2025级（刚升上来那批）、高三3班=2024级
+    因为是位置的纯函数，启动、升年级、回滚都只调它，不需要在执行前后另存快照。
+    """
+    from backend.school_year import read_data_school_year
+
+    # 锚点取「数据学年」，且优先用调用方事务里的值：升年级刚把它 +1，
+    # 用另开的连接读会拿到旧值，级标签就会整批算错一年
+    anchor = read_data_school_year(c)
+    if anchor is None:
+        from backend.school_year import cohort_anchor_year
+        anchor = cohort_anchor_year()
+    grades = c.execute(
+        "SELECT id, stage, sort_order FROM grades WHERE is_active=1 ORDER BY stage, sort_order"
+    ).fetchall()
+    idx: dict[int, tuple[str, int]] = {}
+    seen: dict[str, int] = {}
+    for gid, stage, _so in grades:
+        idx[int(gid)] = (stage, seen.get(stage, 0))
+        seen[stage] = seen.get(stage, 0) + 1
+
+    rows = c.execute(
+        "SELECT c2.id, c2.grade_id, c2.name, c2.display_name, c2.cohort_id "
+        "FROM classes c2").fetchall()
+    changed = 0
+    for cid, gid, cname, _disp, cur_cohort in rows:
+        meta = idx.get(int(gid)) if gid else None
+        if meta is None:
+            continue
+        stage, order = meta
+        entry_year = anchor - order
+        class_no = _cohort_class_no(cname)
+        if not class_no:
+            continue
+        label = f"{entry_year}级{class_no}班" if class_no.isdigit() else f"{entry_year}级{class_no}"
+        got = c.execute("SELECT id FROM class_cohorts WHERE stage=? AND entry_year=? AND class_no=?",
+                        (stage, entry_year, class_no)).fetchone()
+        if got:
+            cohort_id = int(got[0])
+        else:
+            ins = c.execute(
+                "INSERT INTO class_cohorts (stage, entry_year, class_no, label, created_at) "
+                "VALUES (?, ?, ?, ?, datetime('now','localtime'))",
+                (stage, entry_year, class_no, label))
+            cohort_id = int(ins.lastrowid)
+        if cur_cohort != cohort_id:
+            c.execute("UPDATE classes SET cohort_id=? WHERE id=?", (cohort_id, cid))
+            changed += 1
+    return changed
 
 
 def _backfill_grade_class_ids(c):

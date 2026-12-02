@@ -400,6 +400,32 @@ export interface PromotionMove {
   students: number;
 }
 
+export interface SchoolYearState {
+  data_school_year: number;
+  data_school_year_label: string;
+  expected_school_year: number;
+  expected_school_year_label: string;
+  target_school_year: number;
+  target_school_year_label: string;
+  graduation_year: string;
+  lagging: boolean;
+}
+
+export async function getSchoolYearState(): Promise<SchoolYearState> {
+  const { data } = await apiClient.get('/api/users/promote-grades/school-year');
+  return data;
+}
+
+/** 只改「数据停在哪个学年」这个状态量，不搬学生；级标签会随之重算 */
+export async function setSchoolYearState(schoolYear: number): Promise<{
+  message: string; data_school_year: number; cohorts_synced: number;
+}> {
+  const { data } = await apiClient.post('/api/users/promote-grades/school-year', {
+    school_year: schoolYear, confirm: true,
+  });
+  return data;
+}
+
 export interface PromotionRunBrief {
   id: number;
   operator_username: string;
@@ -432,6 +458,13 @@ export interface GradePromotionPreview {
   moves?: PromotionMove[];
   missing_classes?: PromotionMove[];
   classes_to_create?: Array<{ grade_id: number; grade: string; name: string; display_name: string; students: number }>;
+  /** 系统数据实际停在哪个学年（起始年） */
+  data_school_year?: number;
+  /** 按今天应该在哪个学年 */
+  expected_school_year?: number;
+  /** 本次执行会把数据推进到的学年 */
+  target_school_year?: number;
+  target_school_year_label?: string;
   /** 预计随迁的数据行数（按表） */
   data_rows?: Record<string, number>;
   teacher_rows?: number;
@@ -548,6 +581,9 @@ export interface ClassMgmtRow {
   grade_active: number
   class_name: string
   display_name: string
+  /** V9.5 cohort：这一路孩子是几级，如 "2025级3班" */
+  cohort_label?: string
+  entry_year?: number
   students: number
   teachers: number
   deletable: boolean
