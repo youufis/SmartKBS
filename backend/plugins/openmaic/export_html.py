@@ -216,9 +216,12 @@ def _kb_html(kb: Any) -> str:
                     f'<td>{_esc(r.get("title") or "—")}</td>'
                     f'<td>{_esc(r.get("score"))}</td>'
                     f'<td>{_esc(src_cn.get(str(r.get("source")), r.get("source")))}</td></tr>')
+    # chars 存的是整份资料包（含标题与使用约定）的长度；教案里说"正文约 N 字"要用各片段
+    # 字数之和，才和资料包自己那行"正文约 2674 字"对得上，不留两个数互相打架。
+    body_chars = sum(int(r.get("chars") or 0) for r in refs)
     return ('<h2>参考资料（知识库检索）</h2>'
             f'<p class="meta">共 {len(refs)} 条片段 · 来自 {int(kb.get("docs") or 0)} 篇文档 · '
-            f'约 {int(kb.get("chars") or 0)} 字，已作为素材随需求一起提交给云端'
+            f'正文约 {body_chars} 字，已作为素材随需求一起提交给云端'
             + ('；素材正文 <code>kb_material.md</code> 已随本课堂归档' if kb.get("has_file") else '')
             + '。</p>'
             '<table class="kb"><thead><tr><th>编号</th><th>文档</th><th>小节</th>'
