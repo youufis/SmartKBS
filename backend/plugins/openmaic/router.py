@@ -245,8 +245,10 @@ async def create_classroom(request: Request):
                                 node_id, mat_ids,
                                 pack if kb_on else {"state": kb_bridge.OFF})
     out_row = service.public_row(row, 1)
-    return {"status": "ok", "classroom": out_row,
-            "kb": {k: (pack or {}).get(k) for k in ("state", "chars", "docs", "ms", "query", "error")}}
+    out = {"status": "ok", "classroom": out_row}
+    if pack:
+        out["kb"] = {k: pack.get(k) for k in ("state", "chars", "docs", "ms", "query", "error")}
+    return out
 
 
 def _recent_duplicate(requirement: str, mat_ids: list[str], user: dict) -> dict | None:
