@@ -474,7 +474,15 @@ export interface GradePromotionPreview {
   /** 本届毕业年份 = 学年结束年 */
   graduation_year?: string;
   last_run?: PromotionRunBrief | null;
+  /** 升年级方向的拦下原因：数据已走到本次应有的学年 */
   already_run_this_year?: boolean;
+  /** 降级方向的拦下原因：数据并未超前于应有学年，没有东西可撤 */
+  demote_unneeded?: boolean;
+  /** 与当前方向无关的两个事实：界面据此分别控制两个按钮 */
+  up_blocked?: boolean;
+  down_blocked?: boolean;
+  /** 「强行继续」勾选框文案，与后端告警引用的同一串 */
+  force_continue_hint?: string;
 }
 
 export interface PromotionConflict {

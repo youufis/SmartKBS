@@ -1162,6 +1162,11 @@ def _grade_meta() -> tuple[dict[int, dict[str, Any]], dict[str, int], dict[int, 
         "SELECT id, grade_id, name, display_name, sort_order FROM classes")}
     return grades, grade_name_to_id, classes
 
+# 「强行继续」勾选框的文案。后端告警与前端控件都取这一个串，
+# 避免出现「提示让勾 A，界面上却写着 B」的死路（上一轮就踩过）。
+FORCE_CONTINUE_HINT = "我知道学年状态已到位，仍要强行执行"
+
+
 def _promotion_failure(direction: str, errors: list[str],
                         warnings: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """未执行的统一返回体：键必须与成功路径一致，否则前端逐字段取值会崩。"""
@@ -1372,7 +1377,13 @@ def plan_grade_promotion(
     target_year = target_school_year()
     school_year = f"{data_year}-{data_year + 1}"
     grad_year = str(data_year + 1)
-    already = direction == "up" and data_year >= target_year
+    # 两个方向的判据都是「与当前 direction 无关的事实」，一起报出去：
+    # 前端只取 up 的预检，若 demote 只在 down 时才算，降级按钮的禁用条件就永远是 False
+    up_blocked = data_year >= target_year
+    # 降级是「撤销推进」：只有数据超前于应有学年时才该做，否则一降就把所有学生打回落后一年
+    down_blocked = data_year <= expected_year
+    already = direction == "up" and up_blocked
+    demote_unneeded = direction == "down" and down_blocked
     if already:
         if last_run and last_run["direction"] == "up" and not last_run["rolled_back_at"]:
             who = (f"上次执行：#{last_run['id']} {last_run['created_at']} "
@@ -1381,9 +1392,16 @@ def plan_grade_promotion(
             who = ""
         warnings.append({"level": "blocking", "code": "already_run",
                          "text": (f"系统数据已在 {label_of(data_year)}，而按今天本次应有的学年是 "
-                                  f"{label_of(target_year)} —— 这一步已经做过（或时机未到）。"
+                                  f"{label_of(target_year)} —— 这一步已经做过（或时机未到：8 月起才该推进）。"
                                   f"再执行会把所有学生多升一个学年。{who}"
-                                  f"确需继续请勾选「我知道会再升一个学年」")})
+                                  f"确需继续请勾选「{FORCE_CONTINUE_HINT}」；"
+                                  f"若只是想撤掉上一次执行，请用下方「运行记录」里的回滚")})
+    elif demote_unneeded:
+        warnings.append({"level": "blocking", "code": "demote_unneeded",
+                         "text": (f"系统数据停在 {label_of(data_year)}，并未超前于按今天应有的 "
+                                  f"{label_of(expected_year)} —— 没有需要撤销的推进。"
+                                  f"此时降级会把所有学生打回落后一个学年。"
+                                  f"确需继续请勾选「{FORCE_CONTINUE_HINT}」")})
     elif data_year < expected_year:
         warnings.append({"level": "info", "code": "school_year_lagging",
                          "text": (f"系统数据仍停在 {label_of(data_year)}，按今天已是 {label_of(expected_year)}："
@@ -1398,7 +1416,10 @@ def plan_grade_promotion(
             "data_school_year": data_year, "expected_school_year": expected_year,
             "target_school_year": target_year,
             "target_school_year_label": label_of(target_year),
-            "last_run": last_run, "already_run_this_year": already}
+            "last_run": last_run, "already_run_this_year": already,
+            "demote_unneeded": demote_unneeded,
+            "up_blocked": up_blocked, "down_blocked": down_blocked,
+            "force_continue_hint": FORCE_CONTINUE_HINT}
 
 def _move_where_clauses(cols: set[str], mv: dict[str, Any]) -> list[tuple[str, list]]:
     """一个班级对 → 该表的两条定位语句：
@@ -1668,7 +1689,8 @@ def preview_grade_promotion() -> dict[str, Any]:
                                      "teacher_rows", "warnings", "school_year", "school_year_label",
                                      "graduation_year", "data_school_year", "expected_school_year",
                                      "target_school_year", "target_school_year_label",
-                                     "last_run", "already_run_this_year")},
+                                     "last_run", "already_run_this_year", "demote_unneeded",
+                                     "up_blocked", "down_blocked", "force_continue_hint")},
             "promotion_map": readable_map, "grade_details": grade_details,
             "total_students": plan["active_students"],
             "archived_students": plan["skipped_graduated"],
@@ -1818,7 +1840,7 @@ def execute_grade_promotion(
                 "moves": plan["moves"], "active_students": plan["active_students"]}
 
     blocking = [w for w in plan["warnings"] if w.get("level") == "blocking"
-                and not (w["code"] == "already_run" and allow_repeat_this_year)]
+                and not (w["code"] in ("already_run", "demote_unneeded") and allow_repeat_this_year)]
     if blocking:
         return _promotion_failure(direction, [w["text"] for w in blocking], plan["warnings"])
 
