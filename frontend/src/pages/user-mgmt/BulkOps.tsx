@@ -364,7 +364,7 @@ const WarningList: React.FC<{ items: PromotionWarning[]; kind: PromotionWarning[
       info: { type: 'info' as const, title: t('promoteInfoTitle') },
     }[kind]
     return (
-      <Alert type={map.type} showIcon message={map.title} style={{ marginBottom: 8 }}
+      <Alert type={map.type} showIcon title={map.title} style={{ marginBottom: 8 }}
         description={(
           <ul style={{ margin: 0, paddingLeft: 18, lineHeight: 1.9 }}>
             {items.map(w => <li key={w.code + w.text}>{w.text}</li>)}
@@ -667,7 +667,7 @@ export const PromoteGradesModal: React.FC<PromoteProps> = ({ open, onClose, isAd
                         </Typography.Text>
                       )}
                       {!!result.conflicts?.length && (
-                        <Alert type="warning" showIcon message={t('promoteConflictTitle')}
+                        <Alert type="warning" showIcon title={t('promoteConflictTitle')}
                           description={(
                             <ul style={{ margin: 0, paddingLeft: 18 }}>
                               {result.conflicts.map((c, i) => <li key={i}>{c.text || `${c.table} × ${c.count}`}</li>)}
