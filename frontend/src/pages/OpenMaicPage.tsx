@@ -318,6 +318,7 @@ export default function OpenMaicPage() {
         message.warning(t('dupToast', '这条需求刚刚已经提交过了，云端正在生成中，没有重复扣额度'))
         setReq('')
         setKbPrev(null)
+        setMatsSync([])   // 去重命中说明那批附件已经交上去了，输入区要一起收干净
         refresh()
         return
       }

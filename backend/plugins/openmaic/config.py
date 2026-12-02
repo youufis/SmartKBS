@@ -19,10 +19,11 @@ DEFAULTS: dict[str, Any] = {
     "OPENMAIC_MAX_CONCURRENT": 2,        # 对齐 ACTIVE_RUN_LIMIT
     "OPENMAIC_AUTO_ARCHIVE": True,       # 成功后自动回收课堂正文 JSON
     "OPENMAIC_POLL_SECONDS": 45,         # 轮询节奏（上游建议稀疏）
-    # ── 知识库素材增强：检索结果打包成"教材参考资料包"随任务提交（见 kb_bridge.py）──
-    # 默认开：老师有知识库就该用上；未就绪 / 没命中 / 超时都自动跳过，不影响生成。
-    # 开启后教材原文片段也会出网到 OPENMAIC_BASE_URL，界面两处明示，管理员可关。
-    "OPENMAIC_KB_ENHANCE": True,
+    # 知识库素材增强：检索结果打包成"教材参考资料包"随任务提交（见 kb_bridge.py）
+    # 默认关：开了就有教材原文片段出网到 OPENMAIC_BASE_URL，属于要管理员点头的对外行为。
+    # 管理员在「系统配置 → 外部引擎 · OpenMAIC」打开后，老师端默认跟着开、可逐次取消；
+    # 未就绪 / 没命中 / 超时都自动跳过，不影响生成。
+    "OPENMAIC_KB_ENHANCE": False,
     "OPENMAIC_KB_MAX_CHARS": 6000,          # 资料包正文字符预算
     "OPENMAIC_KB_MIN_SCORE": 0.55,          # 相关度下限（两条腿共用，另有 0.30 硬地板）
     "OPENMAIC_KB_MULTI_QUERY": 1,           # 检索路数；>1 按标点切句补召回，延迟叠加易撞超时

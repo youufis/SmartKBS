@@ -75,9 +75,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # ── 互动课堂 · 知识库素材增强（backend/plugins/openmaic/kb_bridge.py）──
     # 生成课堂时先检索教师知识库，把命中的教材原文打包成一份 Markdown 素材随任务提交，
     # 让云端的场景/例题/随堂题贴着老师自己用的书走，而不是模型的通用知识。
-    # 默认开：知识库未启用、没命中、检索超时都自动跳过，不影响生成（额度 10 次/天很贵）。
-    # 注意：开启后教材原文片段也会出网到 OPENMAIC_BASE_URL。
-    "OPENMAIC_KB_ENHANCE": True,
+    # 默认关：开启后教材原文片段会随任务出网到 OPENMAIC_BASE_URL，属要管理员点头的对外行为。
+    # 打开后老师端默认跟着开、可逐次取消；知识库未启用/没命中/超时都自动跳过，不影响生成。
+    "OPENMAIC_KB_ENHANCE": False,
     "OPENMAIC_KB_MAX_CHARS": 6000,          # 资料包正文字符预算
     "OPENMAIC_KB_MIN_SCORE": 0.55,          # 相关度下限（云端/本地两条腿共用）
     "OPENMAIC_KB_MULTI_QUERY": 1,           # 检索路数；>1 按标点切句补召回，延迟叠加易撞超时
