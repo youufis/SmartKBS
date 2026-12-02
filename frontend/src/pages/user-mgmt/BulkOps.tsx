@@ -433,8 +433,10 @@ export const PromoteGradesModal: React.FC<PromoteProps> = ({ open, onClose, isAd
   const [rollingBack, setRollingBack] = useState<number | null>(null)
   const [result, setResult] = useState<GradePromotionResult | null>(null)
   const [opts, setOpts] = useState({ ...DEFAULT_PROMOTE_OPTS })
+  const [refreshedAt, setRefreshedAt] = useState('')
 
-  const loadPreview = async () => {
+  /** fromClick：管理员主动点的「预览升年级」要给可见反馈（此前点了毫无动静） */
+  const loadPreview = async (fromClick = false) => {
     setLoading(true)
     try {
       const [p, r] = await Promise.all([
@@ -442,6 +444,9 @@ export const PromoteGradesModal: React.FC<PromoteProps> = ({ open, onClose, isAd
       ])
       setPreview(p)
       setRuns(r)
+      const stamp = new Date().toLocaleTimeString('zh-CN', { hour12: false })
+      setRefreshedAt(stamp)
+      if (fromClick) message.success(t('promotePreviewReady', { time: stamp }))
     } catch (err) {
       message.error(detailOf(err, t('promotePreviewFailed')))
     } finally {
@@ -455,11 +460,16 @@ export const PromoteGradesModal: React.FC<PromoteProps> = ({ open, onClose, isAd
 
   const warnings = preview?.warnings ?? []
   const blockers = warnings.filter(w => w.level === 'blocking')
-  // 勾了「自动建班」缺班就不再阻塞；勾了「再升一个学年」重复执行也不再阻塞
-  const unresolved = blockers.filter(w =>
-    !(w.code === 'missing_classes' && opts.auto_create_classes)
-    && !(w.code === 'already_run' && opts.allow_repeat_this_year))
-  const canRun = unresolved.length === 0 && !!preview
+  // 拦下判据按方向分开：升年级的「时机未到」不该把「反向降级」一起禁掉
+  const missingBlock = (preview?.missing_classes?.length ?? 0) > 0 && !opts.auto_create_classes
+  const upBlocked = !opts.allow_repeat_this_year
+    && (preview?.up_blocked ?? preview?.already_run_this_year ?? false)
+  const downBlocked = !opts.allow_repeat_this_year
+    && (preview?.down_blocked ?? preview?.demote_unneeded ?? false)
+  const canRunUp = !!preview && !upBlocked && !missingBlock
+  const canRunDown = !!preview && !downBlocked && !missingBlock
+  // 文案取后端给的那一串，保证告警里写的和界面上是同一个名字
+  const forceHint = preview?.force_continue_hint || t('optAllowRepeat')
 
   const setOpt = (k: keyof typeof DEFAULT_PROMOTE_OPTS, v: boolean) =>
     setOpts(prev => ({ ...prev, [k]: v }))
@@ -587,9 +597,14 @@ export const PromoteGradesModal: React.FC<PromoteProps> = ({ open, onClose, isAd
             )}
 
             <Space>
-              <Button icon={<ReloadOutlined />} onClick={() => void loadPreview()} loading={loading}>
+              <Button icon={<ReloadOutlined />} onClick={() => void loadPreview(true)} loading={loading}>
                 {t('previewUpgrade')}
               </Button>
+              {refreshedAt && (
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  {t('promoteRefreshedAt', { time: refreshedAt })}
+                </Typography.Text>
+              )}
               {preview?.last_run && (
                 <Typography.Text type={preview.already_run_this_year ? 'warning' : 'secondary'}
                   style={{ fontSize: 12 }}>
@@ -603,7 +618,7 @@ export const PromoteGradesModal: React.FC<PromoteProps> = ({ open, onClose, isAd
 
             {preview && (
               <>
-                <WarningList items={unresolved} kind="blocking" />
+                <WarningList items={blockers} kind="blocking" />
                 <WarningList items={warnings.filter(w => w.level === 'warn')} kind="warn" />
                 <WarningList items={warnings.filter(w => w.level === 'info')} kind="info" />
 
@@ -635,25 +650,27 @@ export const PromoteGradesModal: React.FC<PromoteProps> = ({ open, onClose, isAd
                         {o.label}
                       </Checkbox>
                     ))}
-                    {preview.already_run_this_year && (
+                    {/* 显示条件用「事实」而不是「已拦下」：勾上后 upBlocked 会变 false，
+                        用拦下值会让勾选框自己消失，管理员反而取消不了 */}
+                    {(preview.up_blocked || preview.down_blocked || !!preview.last_run) && (
                       <Checkbox checked={opts.allow_repeat_this_year}
                         onChange={e => setOpt('allow_repeat_this_year', e.target.checked)}>
-                        <Typography.Text type="danger">{t('optAllowRepeat')}</Typography.Text>
+                        <Typography.Text type="danger">{forceHint}</Typography.Text>
                       </Checkbox>
                     )}
                   </div>
                 </div>
 
                 <Space wrap style={{ marginTop: 8 }}>
-                  <Tooltip title={canRun ? '' : t('promoteBlockedTooltip')}>
+                  <Tooltip title={canRunUp ? '' : t('promoteBlockedTooltip')}>
                     <Button type="primary" icon={<RiseOutlined />} loading={executing === 'up'}
-                      disabled={!canRun} onClick={() => confirmRun('up')}>
+                      disabled={!canRunUp} onClick={() => confirmRun('up')}>
                       {t('executeUpgrade')}
                     </Button>
                   </Tooltip>
-                  <Tooltip title={canRun ? '' : t('promoteBlockedTooltip')}>
+                  <Tooltip title={canRunDown ? '' : t('promoteBlockedDownTooltip')}>
                     <Button icon={<RollbackOutlined />} loading={executing === 'down'}
-                      disabled={!canRun} onClick={() => confirmRun('down')}>
+                      disabled={!canRunDown} onClick={() => confirmRun('down')}>
                       {t('reverseDemote')}
                     </Button>
                   </Tooltip>
