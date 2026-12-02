@@ -8,10 +8,12 @@
 - 学生 (role=2): 查自身 grade_id/class_id 与教师匹配
 """
 import sqlite3
+from datetime import datetime
 from typing import Any, Optional
 
 from backend.database import execute_query, execute_insert_update, get_connection, execute_query_dict, DB_PATH
 from backend.logger import logger
+from backend.school_year import graduation_year, school_year_key, school_year_label
 from backend.auth import ROLE_ADMIN, ROLE_TEACHER, ROLE_STUDENT
 
 
@@ -1020,8 +1022,88 @@ def _match_grade_class(
 
 
 # ═══════════════════════════════════════════════════════════════
-# 批量升年级
+# 批量升年级（V9.4 重写：班级对整体随迁 + 运行留痕 + 按次回滚）
+#
+# 旧实现只做了一半：users 搬年级、scores/rollcall 搬 grade 字段，而
+# class_name / class_id 与 teacher_assignments 原地不动。下游一律按
+# (teacher, grade, class_name) 定位（score_utils / rollcall_router），
+# 于是「升完年级积分清零、点名权重复位、教师看不见自己学生」，
+# 下一次加分还会另起一行，把旧行变成孤儿。
+# 现在以「班级对」为迁移单位，一次执行 = 一条可回滚的运行记录。
 # ═══════════════════════════════════════════════════════════════
+
+# 随迁数据表登记。group 对应 API 开关：
+#   scores     —— sync_scores（课堂积分 + 积分流水）
+#   rollcall   —— sync_rollcall（点名权重/临时态/历史 + 抽问状态与台账）
+#   activities —— sync_activities（闯关/抢答/白板，默认不动，勾选才随迁）
+# 定位键优先 class_id（精确），无该列时退回 (grade, class_name) 文本键；
+# 列存在性运行时探测，schema 漂移不会静默漏迁。
+# 永不迁移：login_logs —— 它记录登录当时的年级，属于审计快照。
+_PROMOTION_DATA_TABLES: tuple[dict[str, str], ...] = (
+    {"table": "scores", "group": "scores"},
+    {"table": "score_logs", "group": "scores"},
+    {"table": "rollcall_weights", "group": "rollcall"},
+    {"table": "rollcall_meta", "group": "rollcall"},
+    {"table": "rollcall_history", "group": "rollcall"},
+    {"table": "pick_state", "group": "rollcall"},
+    {"table": "pick_ledger", "group": "rollcall"},
+    {"table": "class_drill_sessions", "group": "activities"},
+    {"table": "class_drill_records", "group": "activities"},
+    {"table": "class_ladder_sessions", "group": "activities"},
+    {"table": "quick_quiz_players", "group": "activities"},
+    {"table": "whiteboard_rooms", "group": "activities"},
+)
+
+_TABLE_COLS_CACHE: dict[str, set[str]] = {}
+
+
+def _table_columns(table: str, conn=None) -> set[str]:
+    """探测表的列名集合（conn 传入则在调用方事务里读，否则自开连接）。"""
+    cached = _TABLE_COLS_CACHE.get(table)
+    if cached:
+        return cached
+    if conn is not None:
+        rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+    else:
+        own = sqlite3.connect(str(DB_PATH), timeout=30)
+        try:
+            rows = own.execute(f"PRAGMA table_info({table})").fetchall()
+        finally:
+            own.close()
+    cols = {str(r[1]) for r in rows}
+    if cols:
+        _TABLE_COLS_CACHE[table] = cols
+    return cols
+
+
+def _class_name_variants(cls_val) -> list[str]:
+    """users.class 的历史写法归一：'3班' / '3' 都能对上 classes.name。"""
+    raw = str(cls_val or "").strip()
+    if not raw:
+        return []
+    out = [raw]
+    if raw.endswith("班"):
+        bare = raw[:-1].strip()
+        if bare:
+            out.append(bare)
+    else:
+        out.append(f"{raw}班")
+    return out
+
+
+def _class_key_variants(name: str, display: str) -> list[str]:
+    """课堂数据里的 class_name 有两种历史写法：班级名（'1班'）与显示名（'高一1班'）。
+
+    迁移定位必须同时覆盖两者 —— 只带班级名时，score_logs / pick_state / pick_ledger
+    这类「只有文本列、没有 class_id」的表会一条都匹配不上，静默漏迁。
+    """
+    out: list[str] = []
+    for v in (display, *_class_name_variants(name)):
+        v = str(v or "").strip()
+        if v and v not in out:
+            out.append(v)
+    return out
+
 
 def build_grade_promotion_map() -> dict[int, dict[str, Any] | None]:
     """构建年级升迁映射
@@ -1062,112 +1144,578 @@ def _resolve_grade_name(grade_id: int | None, grade_text: str | None) -> str:
     return "未知"
 
 
-def preview_grade_promotion() -> dict[str, Any]:
-    """预览升年级影响
+def _grade_meta() -> tuple[dict[int, dict[str, Any]], dict[str, int], dict[int, dict[str, Any]]]:
+    """(年级ID→行, 活跃年级名→ID, 班级ID→行) 三份主数据预加载"""
+    grades = {r["id"]: r for r in execute_query_dict(
+        "SELECT id, name, stage, sort_order FROM grades")}
+    grade_name_to_id = {r["name"]: r["id"] for r in execute_query_dict(
+        "SELECT id, name FROM grades WHERE is_active=1")}
+    classes = {r["id"]: r for r in execute_query_dict(
+        "SELECT id, grade_id, name, display_name, sort_order FROM classes")}
+    return grades, grade_name_to_id, classes
+
+def _promotion_failure(direction: str, errors: list[str],
+                        warnings: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """未执行的统一返回体：键必须与成功路径一致，否则前端逐字段取值会崩。"""
+    return {"success": False, "direction": direction, "dry_run": False, "run_id": None,
+            "school_year": "", "graduation_year": "",
+            "promoted": {}, "not_moved": {}, "graduated": {},
+            "updated_users": 0, "updated_scores": 0, "updated_rollcall": 0,
+            "data_rows": {}, "unmatched_class": 0, "classes_created": 0,
+            "skipped_graduated": 0, "restored": 0, "restore_mode": "",
+            "teacher_assignments_moved": 0, "teacher_assignments_merged": 0,
+            "conflicts": [], "warnings": warnings or [], "errors": errors}
+
+
+def plan_grade_promotion(
+    direction: str = "up",
+    prom_map: dict[int, dict[str, Any] | None] | None = None,
+    match_class: bool = True,
+    auto_create_classes: bool = True,
+    sync_scores: bool = True,
+    sync_rollcall: bool = True,
+    sync_activities: bool = False,
+    sync_teacher_scope: bool = True,
+) -> dict[str, Any]:
+    """把「每个学生往哪走」算成可执行计划（纯读，不写库）。
 
     返回:
-    {
-        "promotion_map": {grade_name: next_grade_name | "(毕业)"},
-        "grade_details": [{grade, count, classes, next_grade, next_grade_id}],
-        "total_students": int,
-    }
+        moves  —— 按 (旧年级, 旧班级) 归并的班级对位移，数据表随迁的单位。
+                  已按「先迁高年级」排序，避免同一事务里被二次迁移。
+        items  —— 逐生去向（写快照、算人数、报告用）
+        missing_classes / classes_to_create —— 目标年级缺同名班级的明细
+        data_rows / teacher_rows            —— 预计随迁的数据行数（确认弹窗用）
+        warnings                            —— 分级告警（blocking 时不允许执行）
     """
-    prom_map = build_grade_promotion_map()
+    if prom_map is None:
+        prom_map = (build_grade_promotion_map() if direction == "up"
+                    else build_reverse_grade_promotion_map())
 
-    # 查出所有学生（role=2），包括 grade_id 为 NULL 的
+    grades, grade_name_to_id, classes = _grade_meta()
+    groups = {"scores": sync_scores, "rollcall": sync_rollcall, "activities": sync_activities}
+
     students = execute_query_dict(
-        "SELECT u.grade_id, u.grade, u.class, COUNT(*) as cnt FROM users u WHERE u.role=2 GROUP BY u.grade_id, u.grade, u.class"
-    )
+        """SELECT u.username, u.name, u.grade, u.grade_id, u.class, u.class_id,
+                  IFNULL(u.status,'active') AS status
+           FROM users u WHERE u.role=2""")
 
-    # 按 grade_id 聚合（grade_id 为 NULL 的按 grade 文本聚合）
-    from collections import defaultdict
-    grade_agg: dict[str, dict[str, Any]] = {}
-    for s in students:
-        gid = s["grade_id"]
-        # 用 resolve 拿到统一的年级名
-        g_name = _resolve_grade_name(gid, s["grade"])
-        if g_name not in grade_agg:
-            grade_agg[g_name] = {
-                "grade": g_name,
-                "grade_id": gid,
-                "count": 0,
-                "classes": set(),
+    moves: dict[tuple[int, int | None], dict[str, Any]] = {}
+    items: list[dict[str, Any]] = []
+    skipped: list[str] = []
+    skipped_graduated = 0
+    active_total = 0
+
+    for stu in students:
+        if str(stu.get("status") or "active") == "graduated":
+            skipped_graduated += 1
+            continue
+        active_total += 1
+
+        gid = stu["grade_id"]
+        if not gid and stu.get("grade"):
+            gid = grade_name_to_id.get(str(stu["grade"]).strip())
+        if not gid:
+            skipped.append(stu["username"])
+            continue
+
+        g_row = grades.get(gid) or {"id": gid, "name": str(stu.get("grade") or "未知"),
+                                    "sort_order": 999}
+        next_info = prom_map.get(gid)
+
+        if next_info is None:
+            # 毕业年级（up）/ 最低年级（down）：原地不动
+            items.append({"username": stu["username"],
+                          "kind": "archive" if direction == "up" else "stay",
+                          "grade": g_row["name"], "grade_id": gid,
+                          "class_id": stu["class_id"], "class": stu["class"],
+                          "class_text": stu["class"], "status": stu["status"]})
+            continue
+
+        to_gid, to_name = next_info["id"], next_info["name"]
+        old_cid = stu["class_id"]
+        old_cls_row = classes.get(old_cid) if old_cid else None
+        if old_cls_row is not None and old_cls_row["grade_id"] != gid:
+            old_cls_row = None      # 班级行与年级对不上（历史脏数据）→ 退回文本键
+        variants = _class_name_variants(stu["class"])
+        cls_name = (old_cls_row["name"] if old_cls_row
+                    else (variants[0] if variants else ""))
+
+        mv_key = (gid, old_cid if old_cls_row else None)
+        mv = moves.get(mv_key)
+        if mv is None:
+            mv = {
+                "from_grade_id": gid, "from_grade": g_row["name"],
+                "from_grade_sort": g_row.get("sort_order", 999),
+                "from_class_id": old_cid if old_cls_row else None,
+                "from_class": cls_name,
+                "from_display": ((old_cls_row["display_name"] if old_cls_row else "")
+                                 or (f"{g_row['name']}{cls_name}" if cls_name else "")),
+                "from_names": _class_key_variants(cls_name, ""),
+                "to_grade_id": to_gid, "to_grade": to_name,
+                "to_class_id": None, "to_class": cls_name, "to_display": "",
+                "to_class_missing": False, "to_class_will_create": False,
+                "students": 0,
             }
-        grade_agg[g_name]["count"] += s["cnt"]
-        cls_val = s["class"]
-        if cls_val is not None and cls_val != "":
-            grade_agg[g_name]["classes"].add(str(cls_val))
+            moves[mv_key] = mv
+        mv["students"] += 1
+        if old_cls_row is not None:
+            mv["from_display"] = old_cls_row["display_name"] or mv["from_display"]
+            mv["from_names"] = _class_key_variants(mv["from_class"], mv["from_display"])
 
-    # 构建可读的映射
-    readable_map: dict[str, str | None] = {}
-    grade_details = []
-    for g_name, info in grade_agg.items():
-        gid = info["grade_id"]
-        next_info = prom_map.get(gid) if gid else None
-        if next_info is not None:
-            next_name = next_info["name"]
-            next_id = next_info["id"]
+        if not match_class:
+            mv["to_class_missing"] = True          # 一律置空，由管理员手动归班
         else:
-            next_name = None  # 毕业
-            next_id = None
-        readable_map[g_name] = next_name
+            hit = None
+            if cls_name:
+                for row in classes.values():
+                    if row["grade_id"] == to_gid and str(row["name"]) == str(cls_name):
+                        hit = row
+                        break
+            if hit is not None:
+                mv["to_class_id"] = hit["id"]
+                mv["to_display"] = hit["display_name"] or f"{to_name}{cls_name}"
+            else:
+                mv["to_class_missing"] = True
+                mv["to_display"] = f"{to_name}{cls_name}" if cls_name else ""
+                mv["to_class_will_create"] = bool(auto_create_classes and cls_name)
+
+        items.append({"username": stu["username"], "kind": "promote",
+                      "grade": g_row["name"], "grade_id": gid,
+                      "class_id": old_cid if old_cls_row else None,
+                      "class": stu["class"], "class_text": stu["class"],
+                      "to_grade": to_name, "to_grade_id": to_gid, "mv_key": mv_key})
+
+    # 「先迁高年级」：up 时高二先走，写进高二的行不会再被高二→高三搬第二次
+    move_list = sorted(moves.values(),
+                       key=lambda m: (m["from_grade_sort"], m["from_class_id"] or 0),
+                       reverse=(direction == "up"))
+
+    for it in items:
+        if it["kind"] != "promote":
+            continue
+        mv = moves[it["mv_key"]]
+        it["to_class_id"] = None if (mv["to_class_missing"] and not mv["to_class_will_create"]) else mv["to_class_id"]
+        it["to_class_missing"] = bool(mv["to_class_missing"] and not mv["to_class_will_create"])
+
+    missing = [m for m in move_list if m["to_class_missing"]]
+    to_create = [{"grade_id": m["to_grade_id"], "grade": m["to_grade"], "name": m["to_class"],
+                  "display_name": m["to_display"], "students": m["students"]}
+                 for m in missing if m["to_class"]]
+
+    data_rows: dict[str, int] = {}
+    for spec in _PROMOTION_DATA_TABLES:
+        if not groups.get(spec["group"]):
+            continue
+        n = _count_data_rows(spec["table"], move_list)
+        if n:
+            data_rows[spec["table"]] = n
+    teacher_rows = _count_teacher_rows(move_list) if sync_teacher_scope else 0
+
+    warnings: list[dict[str, str]] = []
+    if missing and not auto_create_classes:
+        warnings.append({"level": "blocking", "code": "missing_classes",
+                         "text": (f"{len(missing)} 个班级在目标年级不存在，涉及 "
+                                  f"{sum(m['students'] for m in missing)} 人；勾选「自动在新年级建同名班」"
+                                  f"或先手工建班，否则这些学生执行后将没有班级")})
+    elif missing:
+        warnings.append({"level": "info", "code": "will_create_classes",
+                         "text": (f"将在目标年级自动新建 {len(to_create)} 个同名班级"
+                                  f"（{sum(m['students'] for m in missing)} 人归班）")})
+    if skipped:
+        warnings.append({"level": "warn", "code": "no_grade",
+                         "text": (f"{len(skipped)} 个学生没有年级信息，本次跳过"
+                                  f"（账号：{', '.join(skipped[:5])}{'…' if len(skipped) > 5 else ''}）")})
+    if skipped_graduated:
+        warnings.append({"level": "info", "code": "graduated_excluded",
+                         "text": f"{skipped_graduated} 个已归档毕业生不参与本次位移（预览与执行同口径）"})
+    if sync_teacher_scope and teacher_rows:
+        warnings.append({"level": "info", "code": "teacher_scope",
+                         "text": f"{teacher_rows} 条任教范围将随班级一起迁移（教师无需重新排课）"})
+    if not sync_scores and any(t in data_rows for t in ("scores", "score_logs")):
+        warnings.append({"level": "warn", "code": "scores_off",
+                         "text": "未勾选同步课堂积分：升年级后教师端按新班级查不到旧积分"})
+    if not sync_rollcall:
+        warnings.append({"level": "warn", "code": "rollcall_off",
+                         "text": "未勾选同步点名/抽问数据：班级键与年级不一致时，启动清理会把这些行当脏数据删掉"})
+
+    last_run = _latest_promotion_run()
+    school_year = school_year_key()
+    already = bool(direction == "up" and last_run and last_run["direction"] == "up"
+                   and last_run["school_year"] == school_year and not last_run["rolled_back_at"])
+    if already:
+        warnings.append({"level": "blocking", "code": "already_run",
+                         "text": (f"本学年（{school_year}）已执行过批量升年级：#{last_run['id']} "
+                                  f"{last_run['created_at']} 由 {last_run['operator_username']} 执行，"
+                                  f"影响 {last_run['students_affected']} 人。再执行一次会把所有学生再升一个学年；"
+                                  f"如确需继续请勾选「我知道会再升一个学年」")})
+
+    return {"direction": direction, "moves": move_list, "items": items,
+            "missing_classes": missing, "classes_to_create": to_create,
+            "data_rows": data_rows, "teacher_rows": teacher_rows, "warnings": warnings,
+            "skipped": skipped, "skipped_graduated": skipped_graduated,
+            "active_students": active_total, "school_year": school_year,
+            "school_year_label": school_year_label(), "graduation_year": graduation_year(),
+            "last_run": last_run, "already_run_this_year": already}
+
+def _move_where_clauses(cols: set[str], mv: dict[str, Any]) -> list[tuple[str, list]]:
+    """一个班级对 → 该表的两条定位语句：
+       S1 精确按 class_id（带年级标记，保证幂等）
+       S2 文本按 (年级, class_name 变体)，兜住 class_id 为空的历史行
+       两条都没有时退回整年级定位。
+    """
+    has_gid, has_cid = "grade_id" in cols, "class_id" in cols
+    has_cname = "class_name" in cols
+    out: list[tuple[str, list]] = []
+
+    if has_cid and mv.get("from_class_id"):
+        if has_gid:
+            out.append(("class_id=? AND grade_id=?", [mv["from_class_id"], mv["from_grade_id"]]))
+        else:
+            out.append(("class_id=?", [mv["from_class_id"]]))
+    names = [n for n in (mv.get("from_names") or []) if n]
+    if has_cname and names:
+        ph = ",".join(["?"] * len(names))
+        if has_gid:
+            out.append((f"grade_id=? AND class_name IN ({ph})", [mv["from_grade_id"], *names]))
+        elif "grade" in cols:
+            out.append((f"grade=? AND class_name IN ({ph})", [mv["from_grade"], *names]))
+    if not out:
+        if has_gid:
+            out.append(("grade_id=?", [mv["from_grade_id"]]))
+        elif "grade" in cols:
+            out.append(("grade=?", [mv["from_grade"]]))
+    return out
+
+
+def _count_data_rows(table: str, move_list: list[dict[str, Any]]) -> int:
+    """按迁移定位键统计将被随迁的行数（预览用，只读）。"""
+    cols = _table_columns(table)
+    if not cols:
+        return 0
+    own = sqlite3.connect(str(DB_PATH), timeout=30)
+    total = 0
+    try:
+        for mv in move_list:
+            for where, params in _move_where_clauses(cols, mv):
+                total += own.execute(f"SELECT COUNT(*) FROM {table} WHERE {where}",
+                                     tuple(params)).fetchone()[0]
+    except sqlite3.OperationalError as e:
+        logger.warning(f"[升年级] 统计 {table} 随迁行数失败: {e}")
+    finally:
+        own.close()
+    return total
+
+
+def _migrate_data_tables(conn, move_list: list[dict[str, Any]], groups: dict[str, bool],
+                         stats: dict[str, Any], conflicts: list[dict[str, Any]]) -> None:
+    """把课堂数据表按「班级对」整体随迁：年级 + 班级文本键 + FK 列一次改齐。
+
+    用 UPDATE OR IGNORE：目标键已被同名学生占住时不整批失败，
+    把留在旧键上的行记进 conflicts 交给管理员，而不是静默覆盖分数。
+    """
+    for spec in _PROMOTION_DATA_TABLES:
+        table = spec["table"]
+        if not groups.get(spec["group"]):
+            continue
+        cols = _table_columns(table, conn)
+        if not cols:
+            continue
+        has_gid, has_cid = "grade_id" in cols, "class_id" in cols
+        has_cname = "class_name" in cols
+
+        sets: list[str] = []
+        if "grade" in cols:
+            sets.append("grade=?")
+        if has_gid:
+            sets.append("grade_id=?")
+        if has_cname:
+            sets.append("class_name=?")
+        if has_cid:
+            sets.append("class_id=?")
+        if not sets:
+            continue
+        set_sql = ", ".join(sets)
+
+        moved = 0
+        for mv in move_list:
+            set_vals = []
+            if "grade" in cols:
+                set_vals.append(mv["to_grade"])
+            if has_gid:
+                set_vals.append(mv["to_grade_id"])
+            if has_cname:
+                set_vals.append(mv["to_display"] or mv["to_grade"])
+            if has_cid:
+                set_vals.append(mv["to_class_id"])
+            for where, params in _move_where_clauses(cols, mv):
+                try:
+                    cur = conn.execute(f"UPDATE OR IGNORE {table} SET {set_sql} WHERE {where}",
+                                       tuple(set_vals) + tuple(params))
+                except sqlite3.OperationalError as e:
+                    logger.warning(f"[升年级] {table} 随迁跳过: {e}")
+                    break
+                moved += cur.rowcount
+                left = conn.execute(f"SELECT COUNT(*) FROM {table} WHERE {where}",
+                                    tuple(params)).fetchone()[0]
+                if left:
+                    conflicts.append({
+                        "table": table, "grade": mv["from_grade"],
+                        "cls": mv["from_display"] or mv["from_class"], "count": left,
+                        "text": (f"{table}：{mv['from_display'] or mv['from_class']} 有 {left} 行"
+                                 f"因目标班级已有同名记录未能并入，仍留在旧键上")})
+        if moved:
+            stats["data_rows"][table] = stats["data_rows"].get(table, 0) + moved
+
+
+def _count_teacher_rows(move_list: list[dict[str, Any]]) -> int:
+    own = sqlite3.connect(str(DB_PATH), timeout=30)
+    try:
+        total = 0
+        for mv in move_list:
+            if mv["from_class_id"]:
+                total += own.execute(
+                    "SELECT COUNT(*) FROM teacher_assignments WHERE grade_id=? AND class_id=?",
+                    (mv["from_grade_id"], mv["from_class_id"])).fetchone()[0]
+            else:
+                total += own.execute(
+                    "SELECT COUNT(*) FROM teacher_assignments WHERE grade_id=? AND class_id IS NULL",
+                    (mv["from_grade_id"],)).fetchone()[0]
+        return total
+    except sqlite3.OperationalError as e:
+        logger.warning(f"[升年级] 统计任教范围随迁行数失败: {e}")
+        return 0
+    finally:
+        own.close()
+
+
+def _migrate_teacher_scope(conn, move_list: list[dict[str, Any]], direction: str,
+                           stats: dict[str, Any], sync_legacy: bool = True) -> None:
+    """teacher_assignments 随迁 + 教师 legacy 文本年级同步。
+
+    UNIQUE(teacher_username, grade_id, class_id, subject)：目标行已存在时
+    删源留目标（并入），不留悬空授权。
+    遍历顺序同 moves（先高年级），否则会把「本该一起走」的行误判成冲突。
+    """
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='teacher_assignments'").fetchone():
+        return
+    pair_map = {(mv["from_grade_id"], mv["from_class_id"]): mv for mv in move_list}
+    # class_id IS NULL 表示「该年级全部班级」，它没有班级对可查，只能按年级随迁
+    grade_map: dict[int, dict[str, Any]] = {}
+    for mv in move_list:
+        grade_map.setdefault(mv["from_grade_id"], mv)
+    grade_sort = {mv["from_grade_id"]: mv["from_grade_sort"] for mv in move_list}
+    rows = conn.execute(
+        "SELECT id, grade_id, class_id, teacher_username, subject FROM teacher_assignments").fetchall()
+    rows.sort(key=lambda r: grade_sort.get(r[1], -1), reverse=(direction == "up"))
+
+    # 底稿 = 执行前的整表快照。不按行 id 记「变更清单」：连续两次升年级之间
+    # 若发生过合并（行被删、回滚重插会拿到新 id），按 id 还原就会错位
+    # （实测：某条授权停在高三回不来）。任教表只有几十到几百行，整表底稿最稳。
+    snapshot = [{"id": int(r[0]), "teacher_username": r[3], "grade_id": r[1],
+                 "class_id": r[2], "subject": r[4] or ""} for r in rows]
+    legacy_snapshot = [{"username": u, "grade": str(g or "")} for u, g in conn.execute(
+        "SELECT username, grade FROM users WHERE role IN (0,1)").fetchall()]
+
+    moved = merged = 0
+    for rid, gid, cid, tuser, subj in rows:
+        mv = pair_map.get((gid, cid))
+        if mv is None:
+            gm = grade_map.get(gid) if cid is None else None
+            if gm is None:
+                continue
+            target = (gm["to_grade_id"], None)
+        else:
+            target = (mv["to_grade_id"], mv["to_class_id"])
+        if target == (gid, cid):
+            continue
+        try:
+            conn.execute("UPDATE teacher_assignments SET grade_id=?, class_id=? WHERE id=?",
+                         (target[0], target[1], rid))
+            moved += 1
+        except sqlite3.IntegrityError:
+            # 目标键已存在同一 (教师, 年级, 班级, 学科)：并入目标行，删源不留悬空授权
+            conn.execute("DELETE FROM teacher_assignments WHERE id=?", (rid,))
+            merged += 1
+    stats["teacher_assignments_moved"] = moved
+    stats["teacher_assignments_merged"] = merged
+    stats["teacher_snapshot"] = snapshot
+    stats["legacy_snapshot"] = legacy_snapshot
+
+    # 教师 users.grade 的 legacy 文本（"高一|高二"）同步：映射不到（毕业年级）
+    # 的 token 原样保留，不把任教年级清空。
+    grade_pair = {mv["from_grade"]: mv["to_grade"] for mv in move_list}
+    legacy_changed = 0
+    if grade_pair and sync_legacy:
+        for uname, gtext in conn.execute(
+                "SELECT username, grade FROM users WHERE role IN (0,1) AND IFNULL(grade,'')<>''").fetchall():
+            tokens = [t.strip() for t in str(gtext or "").split("|") if t.strip()]
+            new_tokens: list[str] = []
+            for t in tokens:
+                nt = grade_pair.get(t, t)
+                if nt not in new_tokens:
+                    new_tokens.append(nt)
+            new_text = "|".join(new_tokens)
+            if new_text and new_text != str(gtext or ""):
+                conn.execute("UPDATE users SET grade=? WHERE username=?", (new_text, uname))
+                legacy_changed += 1
+    stats["teacher_legacy_updated"] = legacy_changed
+
+
+def _ensure_class_row(conn, grade_id: int, name: str, display_name: str) -> int:
+    """在调用方事务里查找/创建班级（不能用 upsert_class，它会另开连接自行提交）"""
+    row = conn.execute("SELECT id FROM classes WHERE grade_id=? AND name=?",
+                       (grade_id, name)).fetchone()
+    if row:
+        return int(row[0])
+    import re
+    nums = re.findall(r"\d+", name)
+    sort_order = int(nums[0]) * 2 if nums else 0
+    cur = conn.execute(
+        "INSERT INTO classes (grade_id, name, display_name, sort_order) VALUES (?, ?, ?, ?)",
+        (grade_id, name, display_name or name, sort_order))
+    return int(cur.lastrowid)
+
+def preview_grade_promotion() -> dict[str, Any]:
+    """预览升年级影响（前端表格与确认弹窗共用同一份计划，杜绝「预览一套、执行一套」）
+
+    保留旧字段 promotion_map / grade_details / total_students，新增 plan 的
+    moves / warnings / data_rows / last_run / already_run_this_year 等。
+    """
+    plan = plan_grade_promotion()
+    readable_map: dict[str, str | None] = {}
+    agg: dict[str, dict[str, Any]] = {}
+
+    for it in plan["items"]:
+        nxt = it["to_grade"] if it["kind"] == "promote" else None
+        bucket = agg.setdefault(it["grade"], {"grade": it["grade"], "grade_id": it["grade_id"],
+                                             "count": 0, "classes": set(), "next_grade": nxt})
+        bucket["count"] += 1
+        if it.get("class_text"):
+            bucket["classes"].add(str(it["class_text"]))
+
+    grade_details: list[dict[str, Any]] = []
+    for g_name, b in agg.items():
+        readable_map[g_name] = b["next_grade"]
+        try:
+            cls_sorted = sorted(b["classes"], key=_class_sort_key)
+        except Exception:
+            cls_sorted = sorted(b["classes"])
         grade_details.append({
-            "grade": g_name,
-            "grade_id": gid,
-            "count": info["count"],
-            "classes": sorted(info["classes"]),
-            "next_grade": next_name,
-            "next_grade_id": next_id,
+            "grade": g_name, "grade_id": b["grade_id"], "count": b["count"],
+            "classes": cls_sorted, "next_grade": b["next_grade"],
+            "next_grade_id": next((m["to_grade_id"] for m in plan["moves"]
+                                   if m["from_grade"] == g_name), None),
         })
 
-    # 排序：按 sort_order
-    grade_order = {
-        r["name"]: r["sort_order"]
-        for r in execute_query_dict("SELECT name, sort_order FROM grades")
-    }
-    grade_details.sort(key=lambda x: grade_order.get(x["grade"], 999))
+    grades, _n2i, _cls = _grade_meta()
+    grade_details.sort(key=lambda x: grades.get(x["grade_id"], {}).get("sort_order", 999))
 
-    total_students = sum(d["count"] for d in grade_details)
-
-    return {
-        "promotion_map": readable_map,
-        "grade_details": grade_details,
-        "total_students": total_students,
-    }
+    return {**{k: plan[k] for k in ("moves", "missing_classes", "classes_to_create", "data_rows",
+                                     "teacher_rows", "warnings", "school_year", "school_year_label",
+                                     "graduation_year", "last_run", "already_run_this_year")},
+            "promotion_map": readable_map, "grade_details": grade_details,
+            "total_students": plan["active_students"],
+            "archived_students": plan["skipped_graduated"],
+            "skipped": plan["skipped"]}
 
 
 def build_reverse_grade_promotion_map() -> dict[int, dict[str, Any] | None]:
     """构建降级映射（升级的逆操作）
 
     将 build_grade_promotion_map 的映射倒转，并补齐各学段最低年级（不可再降）：
-    - 原映射 {旧年级ID: 新年级信息}
-    - 反映射 {新年级ID: 旧年级信息}
+    - 原映射 {旧年级ID: 新年级信息} → 反映射 {新年级ID: 旧年级信息}
     - 毕业年级（原映射值为 None）不参与降级
     - 起点年级（无更低年级可降）映射为 None
     """
     forward = build_grade_promotion_map()
     reverse: dict[int, dict[str, Any] | None] = {}
 
-    # 第一步：翻转映射（新年级→旧年级）
     for old_gid, next_info in forward.items():
         if next_info is None:
             continue  # 毕业年级本身不可降
-        old_name = _resolve_grade_name(old_gid, None)
         reverse[next_info["id"]] = {
-            "id": old_gid,           # 降级后的目标 grade_id
-            "name": old_name,         # 降级后的目标年级名称
+            "id": old_gid,
+            "name": _resolve_grade_name(old_gid, None),
             "stage": next_info.get("stage", ""),
             "sort_order": next_info.get("sort_order", 0) - 2,
         }
 
-    # 第二步：补齐起点年级（不在 reverse keys 中且 forward 值非 None 的）→ None
-    # 这些年级（如一年级、初一、高一）无法再降
     for gid, next_info in forward.items():
         if next_info is not None and gid not in reverse:
             reverse[gid] = None  # 已是最低年级，不可再降
 
     return reverse
 
+
+_RUN_SELECT = """SELECT id, operator_username, direction, school_year, graduation_year,
+                         students_affected, archived_students, restored_students, classes_created,
+                         created_at, rolled_back_at, rolled_back_by
+                  FROM grade_promotion_runs"""
+
+
+def _latest_promotion_run() -> dict[str, Any] | None:
+    """最近一次未回滚的运行（防重复与回滚入口都用它）"""
+    try:
+        rows = execute_query_dict(_RUN_SELECT + " WHERE rolled_back_at IS NULL ORDER BY id DESC LIMIT 1")
+    except sqlite3.OperationalError:
+        return None  # 表还没建（首次启动前）
+    return rows[0] if rows else None
+
+
+def list_grade_promotion_runs(limit: int = 20) -> list[dict[str, Any]]:
+    import json as _json
+    try:
+        rows = execute_query_dict(_RUN_SELECT + " ORDER BY id DESC LIMIT ?", (int(limit),))
+    except sqlite3.OperationalError:
+        return []
+    out = []
+    for r in rows:
+        try:
+            r["options"] = _json.loads(r.get("options_json") or "{}")
+        except Exception:
+            r["options"] = {}
+        try:
+            r["summary"] = _json.loads(r.get("summary_json") or "{}")
+        except Exception:
+            r["summary"] = {}
+        r.pop("options_json", None)
+        r.pop("summary_json", None)
+        out.append(r)
+    return out
+
+
+def _restore_targets_for_reverse(conn, direction: str) -> tuple[list[str], bool]:
+    """反向降级要恢复哪些归档生。
+
+    旧实现是 `WHERE status='graduated'` 全表恢复 —— 会把往届毕业生一次性放回
+    在校并清空毕业年份。现在只恢复「最近一次升年级归档的那一批」；
+    历史数据没有 run 标记时退回旧行为（全量）并说明用了哪种口径。
+    """
+    if direction != "down":
+        return [], False
+    last_up = None
+    try:
+        row = conn.execute(
+            "SELECT id FROM grade_promotion_runs WHERE direction='up' AND rolled_back_at IS NULL "
+            "ORDER BY id DESC LIMIT 1").fetchone()
+        last_up = int(row[0]) if row else None
+    except sqlite3.OperationalError:
+        last_up = None
+
+    if last_up is not None:
+        ids = [r[0] for r in conn.execute(
+            "SELECT username FROM users WHERE role=2 AND IFNULL(status,'active')='graduated' "
+            "AND graduation_run_id=?", (last_up,))]
+        if ids:
+            return ids, False
+        legacy = [r[0] for r in conn.execute(
+            "SELECT username FROM users WHERE role=2 AND IFNULL(status,'active')='graduated' "
+            "AND graduation_run_id IS NULL")]
+        return legacy, bool(legacy)
+
+    ids = [r[0] for r in conn.execute(
+        "SELECT username FROM users WHERE role=2 AND IFNULL(status,'active')='graduated'")]
+    return ids, True
 
 def execute_grade_promotion(
     sync_scores: bool = True,
@@ -1176,257 +1724,369 @@ def execute_grade_promotion(
     dry_run: bool = False,
     prom_map: dict[int, dict[str, Any] | None] | None = None,
     direction: str = "up",
+    auto_create_classes: bool = True,
+    sync_activities: bool = False,
+    sync_teacher_scope: bool = True,
+    allow_repeat_this_year: bool = False,
+    operator: str = "",
 ) -> dict[str, Any]:
-    """执行批量升/降年级
+    """执行批量升/降年级（一次执行 = 一条可回滚的运行记录）
 
     参数:
-        sync_scores: 是否同步更新 scores 表
-        sync_rollcall: 是否同步更新 rollcall_weights/rollcall_meta 表
-        match_class: 是否按同名班级自动匹配新年级的 class_id
-        dry_run: 仅预览不执行
-        prom_map: 年级映射，None 则自动构建升年级映射（默认）；传入反向映射则为降级
-        direction: "up" 升年级 / "down" 降级（影响返回标签）
-
-    返回:
-        {
-            "success": bool,
-            "direction": "up" | "down",
-            "promoted": {grade_name: promoted_count},
-            "not_moved": {grade_name: not_moved_count},
-            "updated_users": int,
-            "updated_scores": int,
-            "updated_rollcall": int,
-            "errors": [str]
-        }
+        sync_scores / sync_rollcall: 同步课堂积分 / 点名抽问数据
+        sync_activities: 随迁闯关、抢答、白板（默认关）
+        sync_teacher_scope: 任教范围随迁（关掉后教师会看不到自己的学生）
+        match_class: 按同名班级归班；关闭则一律置空由管理员手动归班
+        auto_create_classes: 目标年级缺同名班级时自动建班（推荐开）
+        allow_repeat_this_year: 明知本学年已执行过，仍要再升一个学年
+        dry_run: 仅返回计划，不写库
+        operator: 执行人用户名，写进运行记录
     """
-    if prom_map is None:
-        prom_map = build_grade_promotion_map()
-    errors = []
+    plan = plan_grade_promotion(
+        direction=direction, prom_map=prom_map, match_class=match_class,
+        auto_create_classes=auto_create_classes, sync_scores=sync_scores,
+        sync_rollcall=sync_rollcall, sync_activities=sync_activities,
+        sync_teacher_scope=sync_teacher_scope)
 
-    # ── 查出所有学生（role=2）──
-    # 优先用 grade_id，若无则尝试通过 grade 名称反查
-    students = execute_query_dict(
-        """SELECT u.username, u.grade, u.grade_id, u.class, u.class_id,
-                  IFNULL(u.status,'active') AS status
-           FROM users u WHERE u.role=2"""
-    )
+    if dry_run:
+        return {"success": True, "direction": direction, "dry_run": True, "errors": [],
+                "promoted": {}, "not_moved": {}, "graduated": {}, "updated_users": 0,
+                "updated_scores": 0, "updated_rollcall": 0, "data_rows": plan["data_rows"],
+                "conflicts": [], "warnings": plan["warnings"],
+                "school_year": plan["school_year"], "graduation_year": plan["graduation_year"],
+                "moves": plan["moves"], "active_students": plan["active_students"]}
 
-    # 预加载 grade 名称→ID 映射（用于反查 grade_id 为 NULL 的学生）
-    grade_name_to_id = {
-        r["name"]: r["id"]
-        for r in execute_query_dict("SELECT id, name FROM grades WHERE is_active=1")
-    }
+    blocking = [w for w in plan["warnings"] if w.get("level") == "blocking"
+                and not (w["code"] == "already_run" and allow_repeat_this_year)]
+    if blocking:
+        return _promotion_failure(direction, [w["text"] for w in blocking], plan["warnings"])
 
-    # 分类统计
+    groups = {"scores": sync_scores, "rollcall": sync_rollcall, "activities": sync_activities}
+    stats: dict[str, Any] = {"data_rows": {}, "teacher_assignments_moved": 0,
+                             "teacher_assignments_merged": 0, "teacher_legacy_updated": 0}
+    conflicts: list[dict[str, Any]] = []
     promoted: dict[str, int] = {}
     not_moved: dict[str, int] = {}
-    graduated: dict[str, int] = {}   # V6.9 毕业归档统计（升年级时毕业年级自动归档）
-    unmatched_class = 0            # 同名班级匹配失败计数（新年级未建班）
-    skipped_graduated = 0            # 已归档毕业生跳过数
-    skipped: list[str] = []
-    from datetime import datetime as _dt
-    grad_year = str(_dt.now().year)
+    graduated: dict[str, int] = {}
+    unmatched_class = 0
+    classes_created = 0
+    now_text = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    grad_year = plan["graduation_year"]
+    move_map = {(m["from_grade_id"], m["from_class_id"]): m for m in plan["moves"]}
 
-    # ── 事务：所有 users 更新在一个事务中完成 ──
-    if not dry_run:
-        conn_outer = sqlite3.connect(str(DB_PATH), timeout=30)
-        conn_outer.execute("PRAGMA journal_mode=WAL")
-        conn_outer.execute("PRAGMA busy_timeout=30000")
-        conn_outer.execute("BEGIN IMMEDIATE")
-    else:
-        conn_outer = None
-
+    conn = sqlite3.connect(str(DB_PATH), timeout=30)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=30000")
+    run_id: int | None = None
+    promote_items: list[dict[str, Any]] = []
+    archive_items: list[dict[str, Any]] = []
+    restore_items: list[dict[str, Any]] = []
     try:
-        for stu in students:
-            username = stu["username"]
-            gid = stu["grade_id"]
-            g_name_text = stu["grade"]
+        conn.execute("BEGIN IMMEDIATE")
 
-            # V6.9 已归档毕业生不参与任何升/降级位移：
-            # 升级时他们本就该停在毕业年级；降级时只恢复状态、不搬年级，
-            # 否则会把「高三毕业生」错降回高二，破坏撤销语义。
-            if str(stu.get("status") or "active") == "graduated":
-                skipped_graduated += 1
+        # 1) 目标年级缺同名班级 → 先建班再归班（同一事务，失败一起回滚）
+        if match_class and auto_create_classes:
+            for mv in plan["moves"]:
+                if mv["to_class_missing"] and mv["to_class"]:
+                    mv["to_class_id"] = _ensure_class_row(
+                        conn, mv["to_grade_id"], mv["to_class"],
+                        mv["to_display"] or f"{mv['to_grade']}{mv['to_class']}")
+                    mv["to_class_will_create"] = True
+                    classes_created += 1
+
+        # 2) 逐生位移
+        for it in plan["items"]:
+            if it["kind"] != "promote":
                 continue
+            mv = move_map[(it["grade_id"], it["class_id"])]
+            to_cid = mv["to_class_id"]
+            if mv["to_class_missing"] and to_cid is None:
+                unmatched_class += 1
+            conn.execute("UPDATE users SET grade=?, grade_id=?, class_id=? WHERE username=?",
+                         (mv["to_grade"], mv["to_grade_id"], to_cid, it["username"]))
+            it["to_class_id"] = to_cid
+            promoted[it["grade"]] = promoted.get(it["grade"], 0) + 1
+            promote_items.append(it)
 
-            # 若 grade_id 为空，尝试通过 grade 名称反查
-            if not gid and g_name_text:
-                g_name_str = str(g_name_text).strip()
-                gid = grade_name_to_id.get(g_name_str)
-                # 更新 users.grade_id 以便后续关联
-                if gid and not dry_run:
-                    assert conn_outer is not None
-                    c = conn_outer.cursor()
-                    c.execute(
-                        "UPDATE users SET grade_id=? WHERE username=?",
-                        (gid, username),
-                    )
+        # 3) 毕业归档：状态 + 届 + 归档时间，数据零改动，并踢掉在线会话
+        for it in plan["items"]:
+            if it["kind"] == "archive":
+                not_moved[it["grade"]] = not_moved.get(it["grade"], 0) + 1
+                graduated[it["grade"]] = graduated.get(it["grade"], 0) + 1
+                conn.execute(
+                    "UPDATE users SET status='graduated', graduated_year=?, graduated_at=?, "
+                    "token_version=token_version+1 WHERE username=?",
+                    (grad_year, now_text, it["username"]))
+                archive_items.append(it)
+            elif it["kind"] == "stay":
+                not_moved[it["grade"]] = not_moved.get(it["grade"], 0) + 1
 
-            # 仍然没有 grade_id → 无法处理
-            if not gid:
-                skipped.append(username)
-                continue
+        # 4) 反向降级：只恢复「最近一次升年级归档的那一批」
+        restore_ids, legacy_mode = _restore_targets_for_reverse(conn, direction)
+        for uname in restore_ids:
+            row = conn.execute("SELECT graduated_year FROM users WHERE username=?", (uname,)).fetchone()
+            conn.execute("UPDATE users SET status='active', graduated_year=NULL, graduated_at=NULL, "
+                         "graduation_run_id=NULL WHERE username=?", (uname,))
+            restore_items.append({"username": uname,
+                                  "old_graduated_year": (row[0] if row else None)})
 
-            next_info = prom_map.get(gid)
-            if next_info is None:
-                # 不可移动：升年级时是毕业年级，降级时是最低年级
-                display_name = _resolve_grade_name(gid, g_name_text)
-                not_moved[display_name] = not_moved.get(display_name, 0) + 1
-                # V6.9 毕业自动跟随升年级执行：归档状态 + 踢出在线会话，数据零改动
-                if direction == "up":
-                    graduated[display_name] = graduated.get(display_name, 0) + 1
-                    if not dry_run:
-                        assert conn_outer is not None
-                        conn_outer.execute(
-                            "UPDATE users SET status='graduated', graduated_year=?, "
-                            "token_version=token_version+1 WHERE username=?",
-                            (grad_year, username),
-                        )
-                continue
+        # 5) 课堂数据按班级对整体随迁（先高年级，避免二次搬运）
+        _migrate_data_tables(conn, plan["moves"], groups, stats, conflicts)
 
-            next_name = next_info["name"]
-            next_id = next_info["id"]
-            display_name = _resolve_grade_name(gid, g_name_text)
-            promoted[display_name] = promoted.get(display_name, 0) + 1
+        # 6) 任教范围随迁
+        if sync_teacher_scope:
+            _migrate_teacher_scope(conn, plan["moves"], direction, stats)
 
-            if dry_run:
-                continue
-
-            # 计算新班级 ID
-            new_class_id = stu["class_id"]
-            if match_class and stu["class"]:
-                cls_name = str(stu["class"])
-                if "班" not in cls_name:
-                    cls_name = f"{cls_name}班"
-                c = conn_outer.cursor()
-                c.execute(
-                    "SELECT id FROM classes WHERE grade_id=? AND name=?",
-                    (next_id, cls_name),
-                )
-                row = c.fetchone()
-                if row:
-                    new_class_id = row[0]
-                else:
-                    new_class_id = None  # 新年级无同名班级
-                    unmatched_class += 1
-            elif not match_class:
-                new_class_id = stu["class_id"]  # 保留原值
-
-            c = conn_outer.cursor()
-            c.execute(
-                "UPDATE users SET grade=?, grade_id=?, class_id=? WHERE username=?",
-                (next_name, next_id, new_class_id, username),
-            )
-
-        # V6.9 降级是升年级的逆操作：批量恢复毕业归档账号（毕业只是升级的副作用）
-        restored = 0
-        if direction == "down" and not dry_run:
-            assert conn_outer is not None
-            restored = conn_outer.execute(
-                "UPDATE users SET status='active', graduated_year=NULL "
-                "WHERE IFNULL(status,'active')='graduated' AND role=2"
-            ).rowcount
-
-        # 同步更新 scores
-        updated_scores = 0
-        if sync_scores and not dry_run:
-            assert conn_outer is not None
-            c = conn_outer.cursor()
-            for old_gid, next_info in prom_map.items():
-                if next_info is None:
-                    continue
-                next_name = next_info["name"]
-                next_id = next_info["id"]
-                # 通过 grade_id 匹配
-                c.execute(
-                    "SELECT COUNT(*) FROM scores WHERE grade_id=? AND grade_id IS NOT NULL",
-                    (old_gid,),
-                )
-                updated_scores += c.fetchone()[0]
-                c.execute(
-                    "UPDATE scores SET grade=?, grade_id=? WHERE grade_id=? AND grade_id IS NOT NULL",
-                    (next_name, next_id, old_gid),
-                )
-                # 兼容：grade 名称匹配（grade_id 为 NULL 的旧数据）
-                old_name_row = c.execute(
-                    "SELECT name FROM grades WHERE id=?", (old_gid,)
-                ).fetchone()
-                if old_name_row:
-                    old_name = old_name_row[0]
-                    c.execute(
-                        "SELECT COUNT(*) FROM scores WHERE grade=? AND (grade_id IS NULL OR grade_id='')",
-                        (old_name,),
-                    )
-                    updated_scores += c.fetchone()[0]
-                    c.execute(
-                        "UPDATE scores SET grade=? WHERE grade=? AND (grade_id IS NULL OR grade_id='')",
-                        (next_name, old_name),
-                    )
-
-        # 同步更新 rollcall
-        updated_rollcall = 0
-        if sync_rollcall and not dry_run:
-            assert conn_outer is not None
-            c = conn_outer.cursor()
-            for table in ["rollcall_weights", "rollcall_meta"]:
-                for old_gid, next_info in prom_map.items():
-                    if next_info is None:
-                        continue
-                    next_name = next_info["name"]
-                    next_id = next_info["id"]
-                    c.execute(
-                        f"SELECT COUNT(*) FROM {table} WHERE grade_id=? AND grade_id IS NOT NULL",
-                        (old_gid,),
-                    )
-                    updated_rollcall += c.fetchone()[0]
-                    c.execute(
-                        f"UPDATE {table} SET grade=?, grade_id=? WHERE grade_id=? AND grade_id IS NOT NULL",
-                        (next_name, next_id, old_gid),
-                    )
-
-        # 提交事务
-        if not dry_run:
-            assert conn_outer is not None
-            conn_outer.commit()
-
-    except Exception as e:
-        if conn_outer:
-            conn_outer.rollback()
-        logger.error(f"升年级事务失败，已回滚: {e}")
-        return {
-            "success": False,
-            "direction": direction,
-            "promoted": {},
-            "not_moved": {},
-            "updated_users": 0,
-            "updated_scores": 0,
-            "updated_rollcall": 0,
-            "errors": [f"升年级失败，已全部回滚: {str(e)}"],
+        # 7) 运行留痕 + 逐生前后快照
+        import json as _json
+        summary = {
+            "promoted": promoted, "not_moved": not_moved, "graduated": graduated,
+            "unmatched_class": unmatched_class, "classes_created": classes_created,
+            "skipped": len(plan["skipped"]), "skipped_graduated": plan["skipped_graduated"],
+            "data_rows": stats["data_rows"],
+            "teacher_assignments_moved": stats["teacher_assignments_moved"],
+            "teacher_assignments_merged": stats["teacher_assignments_merged"],
+            "conflicts": len(conflicts),
+            "warnings": [w["code"] for w in plan["warnings"]],
         }
+        options = {"sync_scores": sync_scores, "sync_rollcall": sync_rollcall,
+                   "sync_activities": sync_activities, "sync_teacher_scope": sync_teacher_scope,
+                   "match_class": match_class, "auto_create_classes": auto_create_classes,
+                   "allow_repeat_this_year": allow_repeat_this_year}
+        cur = conn.execute(
+            """INSERT INTO grade_promotion_runs
+               (operator_username, direction, school_year, graduation_year, options_json,
+                summary_json, students_affected, archived_students, restored_students,
+                classes_created, teacher_json, legacy_json, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (operator or "", direction, plan["school_year"], grad_year,
+             _json.dumps(options, ensure_ascii=False), _json.dumps(summary, ensure_ascii=False),
+             len(promote_items), len(archive_items), len(restore_items), classes_created,
+             _json.dumps(stats.get("teacher_snapshot") or [], ensure_ascii=False),
+             _json.dumps(stats.get("legacy_snapshot") or [], ensure_ascii=False), now_text))
+        run_id = int(cur.lastrowid)
+
+        snap: list[tuple] = []
+        for it in promote_items:
+            snap.append((run_id, it["username"], "promote",
+                         it["grade"], it["grade_id"], it["class_id"],
+                         it["to_grade"], it["to_grade_id"], it["to_class_id"],
+                         "active", "active", None, None))
+        for it in archive_items:
+            snap.append((run_id, it["username"], "archive",
+                         it["grade"], it["grade_id"], it["class_id"],
+                         it["grade"], it["grade_id"], it["class_id"],
+                         "active", "graduated", None, grad_year))
+        for it in restore_items:
+            snap.append((run_id, it["username"], "restore",
+                         None, None, None, None, None, None,
+                         "graduated", "active", it["old_graduated_year"], None))
+
+        if snap:
+            conn.executemany(
+                """INSERT INTO grade_promotion_run_items
+                   (run_id, username, kind, old_grade, old_grade_id, old_class_id,
+                    new_grade, new_grade_id, new_class_id, old_status, new_status,
+                    old_graduated_year, new_graduated_year)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", snap)
+        if archive_items:
+            ph = ",".join(["?"] * len(archive_items))
+            conn.execute(f"UPDATE users SET graduation_run_id=? WHERE username IN ({ph})",
+                         (run_id, *[it["username"] for it in archive_items]))
+
+        conn.commit()
+    except Exception as e:
+        conn.rollback()
+        logger.error(f"升年级事务失败，已回滚: {e}", exc_info=True)
+        return _promotion_failure(direction, [f"升年级失败，已全部回滚: {str(e)}"], plan["warnings"])
     finally:
-        if conn_outer:
-            conn_outer.close()
+        conn.close()
 
-    promoted_count = sum(promoted.values())
-
+    dr = stats["data_rows"]
     result = {
-        "success": True,
-        "direction": direction,
-        "promoted": promoted,
-        "not_moved": not_moved,
-        "updated_users": promoted_count,
-        "updated_scores": updated_scores if sync_scores and not dry_run else 0,
-        "updated_rollcall": updated_rollcall if sync_rollcall and not dry_run else 0,
-        "graduated": graduated,
-        "unmatched_class": unmatched_class,
-        "skipped_graduated": skipped_graduated,
-        "restored": restored if direction == "down" and not dry_run else 0,
-        "errors": errors,
+        "success": True, "direction": direction, "dry_run": False, "run_id": run_id,
+        "school_year": plan["school_year"], "graduation_year": grad_year,
+        "promoted": promoted, "not_moved": not_moved,
+        "updated_users": sum(promoted.values()),
+        "updated_scores": dr.get("scores", 0) + dr.get("score_logs", 0),
+        "updated_rollcall": sum(v for k, v in dr.items()
+                                if k in ("rollcall_weights", "rollcall_meta", "rollcall_history",
+                                         "pick_state", "pick_ledger")),
+        "data_rows": dr, "graduated": graduated,
+        "unmatched_class": unmatched_class, "classes_created": classes_created,
+        "skipped_graduated": plan["skipped_graduated"], "restored": len(restore_items),
+        "restore_mode": (("legacy_all" if legacy_mode else "last_run")
+                         if direction == "down" else ""),
+        "teacher_assignments_moved": stats["teacher_assignments_moved"],
+        "teacher_assignments_merged": stats["teacher_assignments_merged"],
+        "conflicts": conflicts, "warnings": plan["warnings"], "errors": [],
     }
-    if skipped:
-        result["skipped"] = skipped
-        logger.warning(f"升年级跳过 {len(skipped)} 个无年级信息的学生: {skipped[:10]}...")
+    if plan["skipped"]:
+        result["skipped"] = plan["skipped"]
+        logger.warning(f"升年级跳过 {len(plan['skipped'])} 个无年级信息的学生: {plan['skipped'][:10]}...")
+    logger.info(f"批量升/降年级完成 run=#{run_id} direction={direction} "
+                f"promoted={sum(promoted.values())} archived={len(archive_items)} "
+                f"restored={len(restore_items)} data_rows={dr}")
     return result
+
+def rollback_grade_promotion(run_id: int, operator: str = "") -> dict[str, Any]:
+    """按次回滚：只把这一次运行影响的学生与数据键退回原位。
+
+    只允许回滚「最近一次未回滚的运行」—— 多次位移叠加后单独回退中间某次，
+    会把年级体系搅乱（先升后降再撤销更早那次 = 不可名状的中间态）。
+    """
+    rows = execute_query_dict("SELECT * FROM grade_promotion_runs WHERE id=?", (int(run_id),))
+    if not rows:
+        raise ValueError(f"查不到运行记录 #{run_id}")
+    run = rows[0]
+    if run.get("rolled_back_at"):
+        raise ValueError(f"运行 #{run_id} 已在 {run['rolled_back_at']} "
+                         f"由 {run.get('rolled_back_by') or '—'} 回滚过")
+    latest = _latest_promotion_run()
+    if not latest or int(latest["id"]) != int(run_id):
+        raise ValueError(f"只能回滚最近一次未回滚的批量升/降级"
+                         f"（当前最近为 #{latest['id'] if latest else '—'}）")
+
+    items = execute_query_dict(
+        "SELECT * FROM grade_promotion_run_items WHERE run_id=? ORDER BY id", (int(run_id),))
+    if not items:
+        raise ValueError(f"运行 #{run_id} 没有逐生快照，无法精确回滚"
+                         f"（旧版本执行的记录请用数据库备份恢复）")
+
+    grades, _n2i, classes = _grade_meta()
+    rev: dict[tuple, dict[str, Any]] = {}
+    unplaceable = 0
+    for it in items:
+        if it["kind"] != "promote":
+            continue
+        new_cid = it["new_class_id"]
+        new_cls = classes.get(new_cid) if new_cid else None
+        old_cls = classes.get(it["old_class_id"]) if it["old_class_id"] else None
+        old_grade = grades.get(it["old_grade_id"], {}).get("name") or it["old_grade"] or "未知"
+        new_grade = grades.get(it["new_grade_id"], {}).get("name") or it["new_grade"] or old_grade
+        if new_cls is None:
+            # 目标班级行已不存在（多为「清理空壳班级」），数据键无从反查
+            unplaceable += 1
+            continue
+        key = (it["new_grade_id"], new_cid)
+        if key in rev:
+            rev[key]["students"] += 1
+            continue
+        rev[key] = {
+            "from_grade_id": it["new_grade_id"], "from_grade": new_grade,
+            "from_grade_sort": grades.get(it["new_grade_id"], {}).get("sort_order", 999),
+            "from_class_id": new_cid,
+            "from_class": new_cls["name"],
+            "from_display": new_cls["display_name"] or f"{new_grade}{new_cls['name']}",
+            "from_names": _class_key_variants(new_cls["name"],
+                                              new_cls["display_name"] or ""),
+            "to_grade_id": it["old_grade_id"], "to_grade": old_grade,
+            "to_class_id": it["old_class_id"],
+            "to_class": (old_cls["name"] if old_cls else ""),
+            "to_display": (old_cls["display_name"] if old_cls else ""),
+            "students": 1,
+        }
+    move_list = sorted(rev.values(),
+                       key=lambda m: (m["from_grade_sort"], m["from_class_id"] or 0),
+                       reverse=True)  # 回滚是反向位移，同样先处理高年级
+
+    import json as _json
+    try:
+        opts = _json.loads(run.get("options_json") or "{}")
+    except Exception:
+        opts = {}
+    groups = {"scores": bool(opts.get("sync_scores", True)),
+              "rollcall": bool(opts.get("sync_rollcall", True)),
+              "activities": bool(opts.get("sync_activities", False))}
+
+    stats: dict[str, Any] = {"data_rows": {}, "teacher_assignments_moved": 0,
+                             "teacher_assignments_merged": 0, "teacher_legacy_updated": 0}
+    conflicts: list[dict[str, Any]] = []
+    now_text = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    conn = sqlite3.connect(str(DB_PATH), timeout=30)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=30000")
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        users_restored = 0
+        legacy_restored = 0
+        for it in items:
+            if it["kind"] == "promote":
+                conn.execute("UPDATE users SET grade=?, grade_id=?, class_id=? WHERE username=?",
+                             (it["old_grade"], it["old_grade_id"], it["old_class_id"], it["username"]))
+                users_restored += 1
+            elif it["kind"] == "archive":
+                conn.execute(
+                    "UPDATE users SET status=?, graduated_year=?, graduated_at=NULL, "
+                    "graduation_run_id=NULL WHERE username=?",
+                    (it["old_status"] or "active", it["old_graduated_year"], it["username"]))
+                users_restored += 1
+            elif it["kind"] == "restore":
+                conn.execute(
+                    "UPDATE users SET status='graduated', graduated_year=?, graduated_at=?, "
+                    "graduation_run_id=?, token_version=token_version+1 WHERE username=?",
+                    (it["old_graduated_year"], now_text, int(run_id), it["username"]))
+                users_restored += 1
+            elif it["kind"] == "teacher":
+                # 兼容早期把 legacy 变更塞进逐生快照的记录
+                cur = conn.execute("UPDATE users SET grade=? WHERE username=? AND grade=?",
+                                   (it["old_grade"], it["username"], it["new_grade"]))
+                legacy_restored += cur.rowcount
+
+        _migrate_data_tables(conn, move_list, groups, stats, conflicts)
+
+        # 任教范围与教师 legacy 年级：按执行前底稿整体还原。
+        # 不靠「反向位移表」重算 —— class_id IS NULL 的整年级授权会在两个年级之间
+        # 互相认领，重算会把本该留在高二的行再降回高一（实测踩过）。
+        # 代价：回滚之后手工改过的任教安排会被覆盖，前端要写清楚。
+        try:
+            ta_snapshot = _json.loads(run.get("teacher_json") or "[]")
+        except Exception:
+            ta_snapshot = []
+        if ta_snapshot:
+            conn.execute("DELETE FROM teacher_assignments")
+            conn.executemany(
+                "INSERT INTO teacher_assignments (id, teacher_username, grade_id, class_id, subject) "
+                "VALUES (?, ?, ?, ?, ?)",
+                [(r["id"], r["teacher_username"], r["grade_id"], r["class_id"], r.get("subject") or "")
+                 for r in ta_snapshot])
+        try:
+            legacy_snapshot = _json.loads(run.get("legacy_json") or "[]")
+        except Exception:
+            legacy_snapshot = []
+        for ch in legacy_snapshot:
+            cur = conn.execute("UPDATE users SET grade=? WHERE username=?",
+                               (ch.get("grade") or "", ch.get("username")))
+            legacy_restored += cur.rowcount
+
+        conn.execute("UPDATE grade_promotion_runs SET rolled_back_at=?, rolled_back_by=? WHERE id=?",
+                     (now_text, operator or "", int(run_id)))
+        conn.commit()
+    except Exception as e:
+        conn.rollback()
+        logger.error(f"升年级回滚失败，已回滚: {e}", exc_info=True)
+        raise ValueError(f"回滚失败，已全部回滚: {e}")
+    finally:
+        conn.close()
+
+    moved_rows = sum(stats["data_rows"].values())
+    logger.info(f"批量升/降级回滚完成 run=#{run_id} users={users_restored} data_rows={stats['data_rows']}")
+    notes = []
+    if unplaceable:
+        notes.append(f"{unplaceable} 个班级对的课堂数据无法自动回位（目标班级记录已被删除），"
+                     f"这部分请用执行前的备份恢复")
+    if conflicts:
+        notes.append(f"{len(conflicts)} 处键位冲突未并入，详见 conflicts")
+    if ta_snapshot:
+        notes.append("任教范围与教师任教文本按执行前底稿整体还原，"
+                     "回滚之后手工改过的任教安排需要重做")
+    return {"success": True, "run_id": int(run_id), "users_restored": users_restored,
+            "teacher_legacy_restored": legacy_restored,
+            "data_rows": stats["data_rows"],
+            "teacher_assignments_restored": bool(ta_snapshot),
+            "unplaceable_moves": unplaceable, "conflicts": conflicts,
+            "notes": notes,
+            "message": f"运行 #{run_id} 已回滚（{users_restored} 个账号、{moved_rows} 行课堂数据回到原位）"}
 
 
 def parse_legacy_teacher_grade_class(grade: str, class_str: str) -> dict[str, list[str]]:

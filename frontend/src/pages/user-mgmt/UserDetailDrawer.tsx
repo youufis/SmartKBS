@@ -26,6 +26,7 @@ interface UserDetail {
   subjects: string[]
   status?: string
   graduated_year?: string
+  graduated_at?: string
 }
 
 interface Props {
@@ -212,9 +213,19 @@ const UserDetailDrawer: React.FC<Props> = ({
           <Tag color={detail.role === ROLE_ADMIN ? 'red' : detail.role === ROLE_TEACHER ? 'blue' : 'default'}>
             {detail.role_name}
           </Tag>
-          {isGraduated && <Tag color="orange">{t('graduateTag')}</Tag>}
+          {isGraduated && (
+            <Tag color="orange">
+              {t('graduateTag')}
+              {detail.graduated_year ? ` · ${t('graduatedYearLabel', { year: detail.graduated_year })}` : ''}
+            </Tag>
+          )}
         </Space>
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>{detail.username}</Typography.Text>
+        {isGraduated && (
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {t('graduatedAtLine', { time: detail.graduated_at || '-' })}
+          </Typography.Text>
+        )}
       </Space>
     )
     : (username || '')

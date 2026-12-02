@@ -67,6 +67,11 @@ def init_db():
             # 兼容旧表：毕业归档 status（active/graduated）与毕业学年（V6.9）
             _ensure_column(c, "users", "status", "TEXT DEFAULT 'active'")
             _ensure_column(c, "users", "graduated_year", "TEXT")
+            # V9.4 毕业归档补全：归档时间 + 归档批次。
+            # graduated_year 口径同时从「执行那天的自然年」改为「届 = 学年结束年」
+            # （见 backend/school_year.py）；存量值不动，由下一次升年级覆盖。
+            _ensure_column(c, "users", "graduated_at", "TEXT")
+            _ensure_column(c, "users", "graduation_run_id", "INTEGER")
 
             # 兼容旧表：添加 token_version 列（单点登录用）
             try:
@@ -85,6 +90,12 @@ def init_db():
             # 用户姓名搜索索引
             try:
                 c.execute("CREATE INDEX IF NOT EXISTS idx_users_name ON users(name)")
+            except sqlite3.OperationalError:
+                pass
+            # 毕业归档按届筛选（用户管理「毕业归档」页签）
+            try:
+                c.execute("CREATE INDEX IF NOT EXISTS idx_users_graduated "
+                          "ON users(role, status, graduated_year)")
             except sqlite3.OperationalError:
                 pass
 
@@ -2839,6 +2850,47 @@ def init_db():
                 value TEXT NOT NULL DEFAULT '',
                 updated_at TEXT NOT NULL
             )""")
+
+            # ── 批量升年级运行留痕（V9.4）──
+            # 升/降级是「一个学年的位移」，重复点击会再位移一个学年，且历史上无法回退。
+            # 每次执行落成一条运行记录 + 逐生前后快照，用于：
+            #   1) 审计：谁在什么时候按什么选项执行；
+            #   2) 按次回滚：只回退这一次影响的学生，不误伤往届毕业生；
+            #   3) 防重复：同一 school_year 已有 up 记录时前端红字确认。
+            c.execute("""CREATE TABLE IF NOT EXISTS grade_promotion_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                operator_username TEXT NOT NULL,
+                direction TEXT NOT NULL DEFAULT 'up',      -- up|down
+                school_year TEXT NOT NULL DEFAULT '',      -- 2025-2026
+                graduation_year TEXT NOT NULL DEFAULT '',  -- 2026（本届）
+                options_json TEXT DEFAULT '{}',
+                summary_json TEXT DEFAULT '{}',
+                students_affected INTEGER DEFAULT 0,
+                archived_students INTEGER DEFAULT 0,
+                restored_students INTEGER DEFAULT 0,
+                classes_created INTEGER DEFAULT 0,
+                teacher_json TEXT DEFAULT '[]',    -- 任教范围逐行变更底稿（回滚按此还原）
+                legacy_json TEXT DEFAULT '[]',     -- 教师 legacy 文本年级变更底稿
+                rolled_back_at TEXT,
+                rolled_back_by TEXT,
+                created_at TEXT NOT NULL
+            )""")
+            _ensure_column(c, "grade_promotion_runs", "teacher_json", "TEXT DEFAULT '[]'")
+            _ensure_column(c, "grade_promotion_runs", "legacy_json", "TEXT DEFAULT '[]'")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_gpr_year "
+                      "ON grade_promotion_runs(school_year, direction, id)")
+            c.execute("""CREATE TABLE IF NOT EXISTS grade_promotion_run_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                run_id INTEGER NOT NULL REFERENCES grade_promotion_runs(id) ON DELETE CASCADE,
+                username TEXT NOT NULL,
+                kind TEXT NOT NULL DEFAULT 'promote',      -- promote|archive|restore
+                old_grade TEXT, old_grade_id INTEGER, old_class_id INTEGER,
+                new_grade TEXT, new_grade_id INTEGER, new_class_id INTEGER,
+                old_status TEXT, new_status TEXT,
+                old_graduated_year TEXT, new_graduated_year TEXT
+            )""")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_gpri_run ON grade_promotion_run_items(run_id)")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_gpri_user ON grade_promotion_run_items(username)")
 
             conn.commit()
             logger.debug("数据库初始化完成")
