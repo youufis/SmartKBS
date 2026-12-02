@@ -234,13 +234,49 @@ async def create_classroom(request: Request):
     slot = _kb_slot_left(int(caps["maxCount"]), kb_on)
     if len(mat_ids) > slot:
         raise HTTPException(status_code=400, detail=_slot_error(kb_on, slot, int(caps["maxCount"])))
+    dup = _recent_duplicate(requirement, mat_ids, user)
+    if dup:
+        # 别在这里再烧一次额度：直接把已有任务回给前端，由它提示"刚刚已提交"
+        return {"status": "ok", "classroom": service.public_row(dup, service.queue_position(dup["id"])),
+                "deduped": True}
     pack = await asyncio.to_thread(kb_bridge.build, requirement) if kb_on else None
     row = await service.enqueue(requirement, user.get("username", ""),
                                 user.get("name") or user.get("username", ""),
-                                node_id, mat_ids, pack)
+                                node_id, mat_ids,
+                                pack if kb_on else {"state": kb_bridge.OFF})
     out_row = service.public_row(row, 1)
     return {"status": "ok", "classroom": out_row,
             "kb": {k: (pack or {}).get(k) for k in ("state", "chars", "docs", "ms", "query", "error")}}
+
+
+def _recent_duplicate(requirement: str, mat_ids: list[str], user: dict) -> dict | None:
+    """同一老师 90 秒内提交完全相同的需求 + 同样的附件、且那条还在排队/生成中 → 当重复点击。
+
+    为什么必须有：提交链路最坏要等 capabilities 探测（20s）+ 知识库打包（配置可到 30s），
+    而前端 axios 默认 30s 就断了。断的是客户端，服务端照样入库并开始生成 —— 老师看到
+    "提交失败"再点一次，就白烧一次日额度（一共才 10 次）。
+
+    附件也要比：只比需求文字的话，老师换了一批附件再提交会被当成重复、附件被静默丢掉。
+    知识库增强开不开不作为区分条件 —— 那只是同一条需求的取材方式，重复提交照样烧额度。
+    """
+    want = (requirement or "").strip()
+    if len(want) < 4:
+        return None
+    try:
+        mine = db.list_rows(user.get("username"), limit=5, status="active")
+    except Exception:
+        return None
+    now = db.now_ms()
+    for row in mine:
+        if (row.get("requirement") or "").strip() != want:
+            continue
+        if (now - int(row.get("created_at") or 0)) >= 90000:
+            continue
+        if service._material_ids(row) != list(mat_ids or []):
+            continue
+        logger.info(f"[openmaic] 重复提交已合并 {row['id']} by {user.get('username')}")
+        return row
+    return None
 
 
 def _kb_choice(body: dict) -> bool:
@@ -274,12 +310,21 @@ def _slot_error(kb_on: bool, slot: int, max_count: int) -> str:
     return f"附件最多 {slot} 个，请减少后再提交"
 
 
+_preview_last: dict[str, float] = {}
+_PREVIEW_MIN_GAP = 2.0   # 秒；本地腿每次还会发一发 query embedding，不能让人当免费接口刷
+
+
 @router.post("/kb-preview")
 async def kb_preview(request: Request):
-    """只检索 + 渲染，不上传、不入库、不占额度：让老师先看会喂给云端什么教材原文。"""
+    """只检索 + 渲染，不上传、不入库、不占生成额度：让老师先看会喂给云端什么教材原文。"""
     user = _user(request)
     _need_editor(user)
     _guard_enabled()
+    who = str(user.get("username") or "?")
+    now = time.time()
+    if now - _preview_last.get(who, 0.0) < _PREVIEW_MIN_GAP:
+        raise HTTPException(status_code=429, detail="预览太快了，请等两秒再看")
+    _preview_last[who] = now
     body = await request.json()
     requirement = str((body or {}).get("requirement") or "").strip()
     if len(requirement) < 4:

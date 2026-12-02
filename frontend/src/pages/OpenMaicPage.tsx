@@ -169,6 +169,7 @@ export default function OpenMaicPage() {
     setTplKey(tp.key)
     const text = t(`tpl.${tp.key}`, '主题：') + tp.suffix
     setReq(text)
+    dropKbPreview()   // 换了主题就是换了检索对象，旧资料包不能再挂着
     setTimeout(() => {
       const el = taRef.current?.resizableTextArea?.textArea as HTMLTextAreaElement | undefined
       if (!el) return
@@ -312,6 +313,14 @@ export default function OpenMaicPage() {
       // 必须显式传布尔：省略键会被后端当成"跟随系统默认（开）"，取消勾选就白取消了
       const resp = await openmaicApi.create(text, undefined, ids, kbOn)
       const row = resp.classroom
+      if (resp.deduped) {
+        // 上一次提交其实成功了（多半是网络抖动或超时假报错），别再烧一次日额度
+        message.warning(t('dupToast', '这条需求刚刚已经提交过了，云端正在生成中，没有重复扣额度'))
+        setReq('')
+        setKbPrev(null)
+        refresh()
+        return
+      }
       setReq('')
       if (ids.length) setMatsSync([])
       setKbPrev(null)
@@ -466,7 +475,17 @@ export default function OpenMaicPage() {
                   ? t('kbOffTip', '知识库还没就绪：需要「系统配置 → 知识库」里开启云端检索或上传本地文库。知识库里的教材原文会打包成素材随任务提交给云端，不额外占用生成额度')
                   : t('kbOnTip', '提交时先检索教师知识库，把命中的教材原文打包成一份素材随任务提交，让场景、例题、随堂题贴着你自己的书；占用 1 个素材槽，不额外消耗生成额度。注意教材原文会出网到 open.maic.chat')}>
                   <Checkbox checked={kbOn} disabled={!kbInfo?.ready}
-                    onChange={e => { kbTouched.current = true; setKbOn(e.target.checked); setKbPrev(null) }}>
+                    onChange={e => {
+                      kbTouched.current = true
+                      setKbOn(e.target.checked)
+                      setKbPrev(null)
+                      // 勾选会把附件上限降到 4：已经挂了 5 个的话当场说清，别等点"生成"才被拦
+                      const cap = Math.max(0, (matCaps?.maxCount ?? 5) - (e.target.checked && kbInfo?.slot_reserve ? 1 : 0))
+                      if (matsRef.current.length > cap) {
+                        message.warning(t('matOverCap', '附件已有 {{n}} 个，开启增强后最多带 {{cap}} 个（资料包占 1 槽），请先去掉 {{drop}} 个',
+                          { n: matsRef.current.length, cap, drop: matsRef.current.length - cap }))
+                      }
+                    }}>
                     <span style={{ fontSize: 13 }}><BookOutlined /> {t('kbBtn', '知识库增强')}</span>
                   </Checkbox>
                 </Tooltip>
@@ -766,7 +785,7 @@ export default function OpenMaicPage() {
       </Drawer>
 
       <RequirementAssistModal open={assistOpen} seed={req} template={tplKey}
-        onClose={() => setAssistOpen(false)} onUse={text => setReq(text)} />
+        onClose={() => setAssistOpen(false)} onUse={text => { setReq(text); dropKbPreview() }} />
 
       {/* 知识库资料包预览：正文就是提交时挂给云端的那份素材，逐字对着看 */}
       <Drawer open={kbDrawer} onClose={() => setKbDrawer(false)} width={720}

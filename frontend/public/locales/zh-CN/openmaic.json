@@ -235,6 +235,8 @@
   "kbStDisabled": "知识库未启用",
   "kbStFailed": "资料包生成失败",
   "kbStUploadFailed": "素材上传失败",
-  "kbStOff": "未启用增强",
-  "kbPrevDocs": "《{{first}}》等 {{n}} 篇"
+  "kbPrevDocs": "《{{first}}》等 {{n}} 篇",
+  "dupToast": "这条需求刚刚已经提交过了，云端正在生成中，没有重复扣额度",
+  "matOverCap": "附件已有 {{n}} 个，开启增强后最多带 {{cap}} 个（资料包占 1 槽），请先去掉 {{drop}} 个",
+  "kbStOff": "未启用增强"
 }

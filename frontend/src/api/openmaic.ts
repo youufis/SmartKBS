@@ -177,9 +177,12 @@ export const openmaicApi = {
   /** kb_enhance：true/false 显式覆盖，undefined=跟随系统配置 */
   create: (requirement: string, course_node_id?: number | null, material_ids?: string[],
            kb_enhance?: boolean) =>
-    apiClient.post<{ status: string; classroom: OpenmaicClassroom; kb?: OpenmaicKbSummary }>(
+    // 120s：提交链路最坏要等云端 capabilities 探测（20s）+ 知识库打包（配置上限 30s），
+    // 全局默认 30s 会在服务端已经入库之后才断——界面报"提交失败"、额度却已经花了，
+    // 老师再点一次就是双份。超时放宽 + 后端重复提交护栏，两头都堵上。
+    apiClient.post<{ status: string; classroom: OpenmaicClassroom; kb?: OpenmaicKbSummary; deduped?: boolean }>(
       '/api/openmaic/classrooms',
-      { requirement, course_node_id, material_ids, kb_enhance }).then(r => r.data),
+      { requirement, course_node_id, material_ids, kb_enhance }, { timeout: 120000 }).then(r => r.data),
 
   /** 预览知识库资料包：看会喂给云端哪些教材原文（不占生成额度，本地腿冷启动可能十几秒） */
   kbPreview: (requirement: string) =>

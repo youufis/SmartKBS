@@ -235,6 +235,8 @@
   "kbStDisabled": "Knowledge base off",
   "kbStFailed": "Digest build failed",
   "kbStUploadFailed": "Material upload failed",
-  "kbStOff": "Enhancement off",
-  "kbPrevDocs": "{{first}}… and {{n}} docs"
+  "kbPrevDocs": "{{first}}… and {{n}} docs",
+  "dupToast": "This requirement was just submitted and is generating — no extra daily quota was used",
+  "matOverCap": "{{n}} attachments already queued; with enhancement on the cap is {{cap}} (the digest takes 1 slot). Remove {{drop}} first",
+  "kbStOff": "Enhancement off"
 }
