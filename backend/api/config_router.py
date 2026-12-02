@@ -72,6 +72,18 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "OPENMAIC_MAX_CONCURRENT": 2,
     "OPENMAIC_AUTO_ARCHIVE": True,
     "OPENMAIC_POLL_SECONDS": 45,
+    # ── 互动课堂 · 知识库素材增强（backend/plugins/openmaic/kb_bridge.py）──
+    # 生成课堂时先检索教师知识库，把命中的教材原文打包成一份 Markdown 素材随任务提交，
+    # 让云端的场景/例题/随堂题贴着老师自己用的书走，而不是模型的通用知识。
+    # 默认开：知识库未启用、没命中、检索超时都自动跳过，不影响生成（额度 10 次/天很贵）。
+    # 注意：开启后教材原文片段也会出网到 OPENMAIC_BASE_URL。
+    "OPENMAIC_KB_ENHANCE": True,
+    "OPENMAIC_KB_MAX_CHARS": 6000,          # 资料包正文字符预算
+    "OPENMAIC_KB_MIN_SCORE": 0.55,          # 相关度下限（云端/本地两条腿共用）
+    "OPENMAIC_KB_MULTI_QUERY": 1,           # 检索路数；>1 按标点切句补召回，延迟叠加易撞超时
+    "OPENMAIC_KB_TIMEOUT_MS": 8000,         # 打包总超时，超时=不增强
+    "OPENMAIC_KB_SLOT_RESERVE": True,       # 预留 1 个素材槽（云端单任务上限 5 个素材）
+    "OPENMAIC_KB_MATERIAL_ORDER": "first",  # 资料包在 materialIds 里的位置 first|last
     # 模型与应用配置
     "QWEN_OPENAI_API_BASE": "https://dashscope.aliyuncs.com/compatible-mode/v1",
     # ── 本地引擎（Ollama，OpenAI 兼容端点）──
@@ -708,6 +720,9 @@ _NUM_RANGES: dict[str, tuple[float, float]] = {
     "OPENMAIC_DAILY_LIMIT": (0, 10),
     "OPENMAIC_MAX_CONCURRENT": (1, 2),
     "OPENMAIC_POLL_SECONDS": (15, 300),
+    "OPENMAIC_KB_MAX_CHARS": (800, 30000),
+    "OPENMAIC_KB_MULTI_QUERY": (1, 4),
+    "OPENMAIC_KB_TIMEOUT_MS": (2000, 30000),
     # 探索画布（配额与素材清理，见 personal_canvas_router / explore_asset_sweeper）
     "EXPLORE_CHAT_QUOTA": (0, 999), "EXPLORE_IMAGE_QUOTA": (0, 999), "EXPLORE_TTS_QUOTA": (0, 999),
     "EXPLORE_CANVAS_MAX": (0, 500),
@@ -825,10 +840,11 @@ _FLOAT_RANGES: dict[str, tuple[float, float]] = {
     "LOCAL_KB_MIN_SCORE": (0.0, 1.00),
     "LOCAL_KB_REL_GAP": (0.0, 1.00),
     "LOCAL_KB_RRF_W": (0.0, 1.00),
+    "OPENMAIC_KB_MIN_SCORE": (0.0, 1.00),
     "TTS_SPEECH_RATE": (0.5, 2.00),
 }
 _BOOL_KEYS = {
-    "OPENMAIC_ENABLED", "OPENMAIC_AUTO_ARCHIVE",
+    "OPENMAIC_ENABLED", "OPENMAIC_AUTO_ARCHIVE", "OPENMAIC_KB_ENHANCE", "OPENMAIC_KB_SLOT_RESERVE",
     "EXPLORE_CANVAS_ENABLED", "EXPLORE_ASR_ENABLED", "EXPLORE_SWEEP_DRY",
     "EXPLORE_LOG_RAW_PROMPT",
     "ENABLE_REQUEST_LIMIT", "IMAGE_GEN_ENABLED",
@@ -854,7 +870,7 @@ _BOOL_KEYS = {
     "USER_IMPORT_PWD_DEDUP",
 }
 _STR_LIMITS: dict[str, int] = {
-    "OPENMAIC_API_KEY": 200, "OPENMAIC_BASE_URL": 300,
+    "OPENMAIC_API_KEY": 200, "OPENMAIC_BASE_URL": 300, "OPENMAIC_KB_MATERIAL_ORDER": 8,
     "EXPLORE_ASR_MODEL": 60,
     "AGENT_EDITION": 64, "ORG_NAME": 100, "QWEN_OPENAI_API_BASE": 300,
     "MODEL_LONG_NAME": 80, "MODEL_VL_NAME": 80, "MODEL_NAME": 80,

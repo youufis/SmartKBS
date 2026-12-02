@@ -13,10 +13,11 @@ import { authedFileUrl } from '../api/client'
 import {
   BulbOutlined, CloseOutlined, CloudDownloadOutlined, CopyOutlined, DeleteOutlined, DownloadOutlined,
   ExportOutlined, EyeOutlined,
-  InfoCircleOutlined, PaperClipOutlined, ReloadOutlined, RobotOutlined, SyncOutlined, ThunderboltOutlined,
+  BookOutlined, InfoCircleOutlined, LoadingOutlined, PaperClipOutlined, ReloadOutlined, RobotOutlined,
+  SyncOutlined, ThunderboltOutlined,
 } from '@ant-design/icons'
 import { openmaicApi } from '../api/openmaic'
-import type { OpenmaicClassroom, OpenmaicMaterialCaps, OpenmaicStatus } from '../api/openmaic'
+import type { OpenmaicClassroom, OpenmaicKbInfo, OpenmaicKbPreview, OpenmaicMaterialCaps, OpenmaicStatus } from '../api/openmaic'
 import ArchiveReader from '../components/openmaic/ArchiveReader'
 import RequirementAssistModal from '../components/openmaic/RequirementAssistModal'
 import ImportCloudModal from '../components/openmaic/ImportCloudModal'
@@ -53,6 +54,12 @@ const rawPreStyle: CSSProperties = {
   maxHeight: '78vh', overflow: 'auto', background: 'rgba(0,0,0,.04)', padding: 12, borderRadius: 8, fontSize: 12,
 }
 
+/** 知识库素材增强状态 → 界面文案键（与后端 kb_bridge.py 的取值一一对应） */
+const KB_STATE_KEYS: Record<string, string> = {
+  ready: 'kbStReady', no_hits: 'kbStNoHits', timeout: 'kbStTimeout', disabled: 'kbStDisabled',
+  failed: 'kbStFailed', upload_failed: 'kbStUploadFailed', off: 'kbStOff',
+}
+
 const fmtTime = (ms?: number) => (ms ? new Date(ms).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '')
 
 const STEP_KEYS: Record<string, string> = {
@@ -83,6 +90,13 @@ export default function OpenMaicPage() {
   const [mats, setMats] = useState<MatItem[]>([])
   // 队列以 ref 为准：一次多选时 antd 会对每个文件连续调 beforeUpload，闭包里的 mats 还是同一帧快照，
   // 只用 state 判"最多 5 个"和合计体积会一起失效，6 个文件全挤进上传队列。
+  // 知识库素材增强：开关默认值跟随系统配置（老师手动改过之后就不再被轮询覆盖）
+  const [kbInfo, setKbInfo] = useState<OpenmaicKbInfo | null>(null)
+  const [kbOn, setKbOn] = useState(false)
+  const kbTouched = useRef(false)
+  const [kbPrev, setKbPrev] = useState<OpenmaicKbPreview | null>(null)
+  const [kbPrevBusy, setKbPrevBusy] = useState(false)
+  const [kbDrawer, setKbDrawer] = useState(false)
   const matsRef = useRef<MatItem[]>([])
   const setMatsSync = (next: MatItem[]) => { matsRef.current = next; setMats(next) }
   const patchMat = (uid: string, patch: Partial<MatItem>) =>
@@ -102,6 +116,8 @@ export default function OpenMaicPage() {
         openmaicApi.list(listPage, 10, listStatus),
       ])
       setStatus(st)
+      setKbInfo(st.kb ?? null)
+      if (!kbTouched.current) setKbOn(!!st.kb?.enhance_default)
       setRows(list.classrooms)
       setTotal(list.total)
     } catch (e: any) {
@@ -153,11 +169,17 @@ export default function OpenMaicPage() {
     }, 0)
   }
 
+  /** 附件可用槽位：知识库增强开着时预留 1 个给资料包（与后端 _kb_slot_left 同口径） */
+  const attachCap = Math.max(0, (matCaps?.maxCount ?? 5) - (kbOn && kbInfo?.slot_reserve ? 1 : 0))
+
   const addMaterial = async (file: File) => {
     const queue = matsRef.current
-    const maxCount = matCaps?.maxCount ?? 5
+    const maxCount = attachCap
     if (queue.length >= maxCount) {
-      message.warning(t('matMax', '附件最多 {{n}} 个', { n: maxCount })); return false
+      message.warning(kbOn && kbInfo?.slot_reserve
+        ? t('matMaxKb', '附件最多 {{n}} 个：知识库增强占用 1 个素材槽（云端上限 {{cap}} 个）',
+            { n: maxCount, cap: matCaps?.maxCount ?? 5 })
+        : t('matMax', '附件最多 {{n}} 个', { n: maxCount })); return false
     }
     const lower = file.name.toLowerCase()
     const exts = (matCaps?.accept || '').split(',').map(x => x.trim()).filter(Boolean)
@@ -236,6 +258,24 @@ export default function OpenMaicPage() {
       : t('arExHtmlSent', '教案 HTML 正在下载，双击即可打开'))
   }
 
+  const kbStateText = (s?: string) => (s && KB_STATE_KEYS[s] ? t(KB_STATE_KEYS[s]) : (s || ''))
+
+  /** 预览知识库资料包：只检索+渲染，不上传、不入库、不占生成额度 */
+  const runKbPreview = async () => {
+    const text = req.trim()
+    if (text.length < 4) { message.warning(t('needLonger', '请至少写 4 个字：讲什么、给谁上、讲到什么程度')); return }
+    setKbPrevBusy(true)
+    try {
+      setKbPrev(await openmaicApi.kbPreview(text))
+    } catch (e: any) {
+      setKbPrev(null)
+      message.error(e?.response?.data?.detail || t('kbPrevFail', '知识库预览失败'))
+    } finally { setKbPrevBusy(false) }
+  }
+
+  /** 需求一改，之前的预览就过期了，别让老师看着旧正文提交新需求 */
+  const dropKbPreview = () => { if (kbPrev || kbPrevBusy) { setKbPrev(null); setKbPrevBusy(false) } }
+
   const submit = async () => {
     const text = req.trim()
     if (text.length < 4) { message.warning(t('needLonger', '请至少写 4 个字：讲什么、给谁上、讲到什么程度')); return }
@@ -259,12 +299,23 @@ export default function OpenMaicPage() {
     try {
       const ids = matsRef.current
         .filter(m => m.state === 'ready' && m.materialId).map(m => m.materialId as string)
-      const row = await openmaicApi.create(text, undefined, ids)
+      const resp = await openmaicApi.create(text, undefined, ids, kbOn ? true : undefined)
+      const row = resp.classroom
       setReq('')
       if (ids.length) setMatsSync([])
+      setKbPrev(null)
       if (listPage === 1 && !listStatus) setRows(prev => [row, ...prev])
       refresh()
-      message.success(t('queuedToast', '已排队，云端开始生成后会分步推进（约 5~15 分钟）'))
+      const st = resp.kb?.state ?? ''
+      if (st === 'ready') {
+        message.success(t('kbQueuedToast',
+          '已排队：挂上 {{docs}} 篇教材的 {{refs}} 条原文（{{chars}} 字），云端生成时会当源文档参考',
+          { docs: row.kb_docs ?? 0, refs: (row.kb_refs || []).length, chars: row.kb_chars ?? 0 }))
+      } else if (st && st !== 'off') {
+        message.info(t('kbSkipToast', '知识库这次没帮上（{{why}}），仍按原需求生成', { why: kbStateText(st) }))
+      } else {
+        message.success(t('queuedToast', '已排队，云端开始生成后会分步推进（约 5~15 分钟）'))
+      }
     } catch (e: any) {
       message.error(e?.response?.data?.detail || t('submitFail', '提交失败'))
     } finally { setSubmitting(false) }
@@ -386,7 +437,7 @@ export default function OpenMaicPage() {
                 ))}
               </Space>
               <Input.TextArea rows={6} value={req} maxLength={2000} showCount
-                onChange={e => setReq(e.target.value)}
+                onChange={e => { setReq(e.target.value); dropKbPreview() }}
                 placeholder={t('reqPh', '例：为高一学生制作一节《牛顿运动定律》单元导学互动课，3~5 个场景，含随堂小测与一个生活情境仿真')} />
               <Space wrap size={6} style={{ marginTop: -2 }}>
                 <Tooltip title={t('assistTip', '写一句想法就行，AI 帮你扩成云端看得懂的需求。走系统配置的大模型，不占 OpenMAIC 额度')}>
@@ -396,11 +447,57 @@ export default function OpenMaicPage() {
                 <Upload multiple showUploadList={false}
                   accept={matCaps?.accept || '.pdf,.docx,.pptx,.xlsx,.txt,.md,.png,.jpg,.jpeg,.webp,.mp3,.wav,.m4a,.aac,.mp4,.mov,.webm'}
                   beforeUpload={file => addMaterial(file as File)}>
-                  <Tooltip title={t('matTip', '上传课件、讲义、教材片段、图片音视频，云端生成时会参考（最多 {{n}} 个）', { n: matCaps?.maxCount ?? 5 })}>
+                  <Tooltip title={t('matTip2', '上传课件、讲义、教材片段、图片音视频，云端生成时会参考（本次最多 {{n}} 个）', { n: attachCap })}>
                     <Button size="small" type="text" icon={<PaperClipOutlined />}>{t('matBtn', '添加素材')}</Button>
                   </Tooltip>
                 </Upload>
+                <Tooltip title={!kbInfo?.ready
+                  ? t('kbOffTip', '知识库还没就绪：需要「系统配置 → 知识库」里开启云端检索或上传本地文库。知识库里的教材原文会打包成素材随任务提交给云端，不额外占用生成额度')
+                  : t('kbOnTip', '提交时先检索教师知识库，把命中的教材原文打包成一份素材随任务提交，让场景、例题、随堂题贴着你自己的书；占用 1 个素材槽，不额外消耗生成额度。注意教材原文会出网到 open.maic.chat')}>
+                  <Checkbox checked={kbOn} disabled={!kbInfo?.ready}
+                    onChange={e => { kbTouched.current = true; setKbOn(e.target.checked); setKbPrev(null) }}>
+                    <span style={{ fontSize: 13 }}><BookOutlined /> {t('kbBtn', '知识库增强')}</span>
+                  </Checkbox>
+                </Tooltip>
               </Space>
+              {kbOn && (
+                <div style={{ fontSize: 12, lineHeight: '20px', color: '#7a869a', marginTop: -4 }}>
+                  {kbPrevBusy ? (
+                    <span><LoadingOutlined spin /> {t('kbPrevBusy', '正在检索知识库，稍等…')}</span>
+                  ) : kbPrev ? (
+                    <Space wrap size={4}>
+                      <Tag color={kbPrev.state === 'ready' ? 'green' : 'orange'} style={{ marginInlineEnd: 0 }}>
+                        {kbStateText(kbPrev.state)}
+                      </Tag>
+                      {kbPrev.refs.length > 0 && (
+                        <Text type="secondary" style={{ fontSize: 12 }}>
+                          {t('kbPrevSum', '{{docs}} 篇 · {{n}} 条 · {{chars}} 字',
+                            { docs: kbPrev.docs, n: kbPrev.refs.length, chars: kbPrev.chars })}
+                        </Text>
+                      )}
+                      {kbPrev.refs.length > 0 && (
+                        <Button size="small" type="link" style={{ paddingInline: 2 }}
+                          onClick={() => setKbDrawer(true)}>{t('kbView', '看原文')}</Button>
+                      )}
+                      <Button size="small" type="link" style={{ paddingInline: 2 }}
+                        onClick={runKbPreview}>{t('kbRetry', '重新检索')}</Button>
+                      {kbPrev.refs.length > 0 && (
+                        <Text type="secondary" style={{ fontSize: 12 }} ellipsis={{ tooltip: kbPrev.refs
+                          .map(x => '〔资料' + x.no + '〕《' + x.doc_name + '》' + (x.title || '')).join('；') }}>
+                          {kbPrev.refs.slice(0, 2).map(x => x.doc_name).filter((v, i, a) => a.indexOf(v) === i).join('、')}
+                          {kbPrev.docs > 1 ? ' …' : ''}
+                        </Text>
+                      )}
+                    </Space>
+                  ) : (
+                    <span>
+                      {t('kbIdleHint', '提交时自动检索教材原文，打包成一份素材一起发给云端。')}
+                      <Button size="small" type="link" style={{ paddingInline: 2 }}
+                        onClick={runKbPreview}>{t('kbPreviewBtn', '先看看检索到什么')}</Button>
+                    </span>
+                  )}
+                </div>
+              )}
               {mats.length > 0 && (
                 <Space direction="vertical" size={2} style={{ width: '100%' }}>
                   {mats.map(m => (
@@ -486,6 +583,19 @@ export default function OpenMaicPage() {
                           <Text type="secondary" style={{ fontSize: 12 }}><EyeOutlined /> {r.view_count} 次 · {r.viewer_count ?? 0} 人</Text>
                         </Tooltip>
                       )}
+                      {r.kb_state === 'ready' ? (
+                        <Tooltip title={t('kbTagTip', '本课依据的教材原文：{{list}}',
+                          { list: (r.kb_refs || []).slice(0, 3).map(x => '《' + x.doc_name + '》' + (x.title || '')).join('；') })}>
+                          <Text type="secondary" style={{ fontSize: 12 }}>
+                            <BookOutlined /> {t('kbTag', '知识库 {{docs}} 篇/{{n}} 条',
+                              { docs: r.kb_docs ?? 0, n: (r.kb_refs || []).length })}
+                          </Text>
+                        </Tooltip>
+                      ) : r.kb_state && r.kb_state !== 'off' ? (
+                        <Tooltip title={t('kbTagSkipTip', '知识库增强已开启但这次没挂上素材：{{why}}', { why: kbStateText(r.kb_state) })}>
+                          <Text type="secondary" style={{ fontSize: 12 }}><BookOutlined /> {kbStateText(r.kb_state)}</Text>
+                        </Tooltip>
+                      ) : null}
                       <Text type="secondary" style={{ fontSize: 12 }}>{r.owner_name} · {fmtTime(r.created_at)}</Text>
                     </Space>
                   }>
@@ -635,6 +745,31 @@ export default function OpenMaicPage() {
 
       <RequirementAssistModal open={assistOpen} seed={req} template={tplKey}
         onClose={() => setAssistOpen(false)} onUse={text => setReq(text)} />
+
+      {/* 知识库资料包预览：正文就是提交时挂给云端的那份素材，逐字对着看 */}
+      <Drawer open={kbDrawer} onClose={() => setKbDrawer(false)} width={720}
+        title={t('kbDrawerTitle', '知识库资料包（将作为素材提交给云端）')}
+        extra={kbPrev ? <Text type="secondary" style={{ fontSize: 12 }}>
+          {t('kbDrawerMeta', '{{n}} 条 · {{docs}} 篇 · {{chars}} 字 · 检索 {{ms}} 毫秒',
+            { n: kbPrev.refs.length, docs: kbPrev.docs, chars: kbPrev.chars, ms: kbPrev.ms })}
+        </Text> : null}>
+        {kbPrev && kbPrev.refs.length > 0 && (
+          <Space direction="vertical" size={2} style={{ marginBottom: 12 }}>
+            {kbPrev.refs.map(x => (
+              <Text key={x.no} type="secondary" style={{ fontSize: 12 }}>
+                〔资料{x.no}〕《{x.doc_name}》{x.title ? ' · ' + x.title : ''} · {x.score} · {x.source}
+              </Text>
+            ))}
+          </Space>
+        )}
+        {kbPrev?.error && (
+          <Alert type="warning" showIcon style={{ marginBottom: 12 }}
+            message={t('kbLegWarn', '部分检索腿没跑成：{{err}}', { err: kbPrev.error })} />
+        )}
+        <pre style={{ ...rawPreStyle, whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 13 }}>
+          {kbPrev?.markdown || t('kbEmpty', '（没有检索到内容）')}
+        </pre>
+      </Drawer>
 
       <ImportCloudModal open={importOpen} onClose={() => setImportOpen(false)}
         onImported={() => { setImportOpen(false); refresh() }} />
