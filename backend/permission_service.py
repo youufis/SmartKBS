@@ -13,7 +13,9 @@ from typing import Any, Optional
 
 from backend.database import execute_query, execute_insert_update, get_connection, execute_query_dict, DB_PATH
 from backend.logger import logger
-from backend.school_year import graduation_year, school_year_key, school_year_label
+from backend.school_year import (expected_school_year_by_date, graduation_year, label_of,
+                                 read_data_school_year, school_year_label, target_school_year,
+                                 write_data_school_year)
 from backend.auth import ROLE_ADMIN, ROLE_TEACHER, ROLE_STUDENT
 
 
@@ -157,6 +159,13 @@ def upsert_class(grade_id: int, name: str, display_name: str = "") -> int:
             "INSERT INTO classes (grade_id, name, display_name, sort_order) VALUES (?, ?, ?, ?)",
             (grade_id, name, display_name, sort_order),
         )
+        # 建班当场就把「级」归属写上：否则新班要等下次启动的同步才有标签，
+        # 期间导入/升年级看到的都是空级（CSV 导入建班是常见路径）
+        try:
+            from backend.database import _sync_class_cohorts
+            _sync_class_cohorts(c)
+        except Exception as e:
+            logger.warning(f"[班级] cohort（级）归属同步失败（班级已建好）: {e}")
         conn.commit()
         assert c.lastrowid is not None
         return c.lastrowid
@@ -1167,6 +1176,20 @@ def _promotion_failure(direction: str, errors: list[str],
             "conflicts": [], "warnings": warnings or [], "errors": errors}
 
 
+def _cohort_labels(conn=None) -> dict[int, str]:
+    """{class_id: "2025级3班"}。cohort 是可选增强，表/列缺失时返回空字典。"""
+    try:
+        if conn is not None:
+            rows = conn.execute(
+                "SELECT c.id, k.label FROM classes c JOIN class_cohorts k ON k.id=c.cohort_id").fetchall()
+        else:
+            rows = execute_query(
+                "SELECT c.id, k.label FROM classes c JOIN class_cohorts k ON k.id=c.cohort_id")
+    except sqlite3.OperationalError:
+        return {}
+    return {int(r[0]): str(r[1] or "") for r in rows}
+
+
 def plan_grade_promotion(
     direction: str = "up",
     prom_map: dict[int, dict[str, Any] | None] | None = None,
@@ -1192,6 +1215,7 @@ def plan_grade_promotion(
                     else build_reverse_grade_promotion_map())
 
     grades, grade_name_to_id, classes = _grade_meta()
+    cohort_of = _cohort_labels()
     groups = {"scores": sync_scores, "rollcall": sync_rollcall, "activities": sync_activities}
 
     students = execute_query_dict(
@@ -1254,6 +1278,8 @@ def plan_grade_promotion(
                 "to_grade_id": to_gid, "to_grade": to_name,
                 "to_class_id": None, "to_class": cls_name, "to_display": "",
                 "to_class_missing": False, "to_class_will_create": False,
+                "from_cohort": cohort_of.get(old_cid, "") if old_cid else "",
+                "to_cohort_now": "",
                 "students": 0,
             }
             moves[mv_key] = mv
@@ -1274,6 +1300,7 @@ def plan_grade_promotion(
             if hit is not None:
                 mv["to_class_id"] = hit["id"]
                 mv["to_display"] = hit["display_name"] or f"{to_name}{cls_name}"
+                mv["to_cohort_now"] = cohort_of.get(hit["id"], "")
             else:
                 mv["to_class_missing"] = True
                 mv["to_display"] = f"{to_name}{cls_name}" if cls_name else ""
@@ -1339,22 +1366,39 @@ def plan_grade_promotion(
                          "text": "未勾选同步点名/抽问数据：班级键与年级不一致时，启动清理会把这些行当脏数据删掉"})
 
     last_run = _latest_promotion_run()
-    school_year = school_year_key()
-    already = bool(direction == "up" and last_run and last_run["direction"] == "up"
-                   and last_run["school_year"] == school_year and not last_run["rolled_back_at"])
+    # 数据学年是状态量：9/1 起新学期、新的一届。执行一次就推进一格，
+    # 所以「能不能再执行」不看日期也不看届，只看数据已经走到哪一格。
+    data_year = read_data_school_year() or expected_school_year_by_date()
+    expected_year = expected_school_year_by_date()
+    target_year = target_school_year()
+    school_year = f"{data_year}-{data_year + 1}"
+    grad_year = str(data_year + 1)
+    already = direction == "up" and data_year >= target_year
     if already:
+        if last_run and last_run["direction"] == "up" and not last_run["rolled_back_at"]:
+            who = (f"上次执行：#{last_run['id']} {last_run['created_at']} "
+                   f"由 {last_run['operator_username']} 完成，影响 {last_run['students_affected']} 人。")
+        else:
+            who = ""
         warnings.append({"level": "blocking", "code": "already_run",
-                         "text": (f"本学年（{school_year}）已执行过批量升年级：#{last_run['id']} "
-                                  f"{last_run['created_at']} 由 {last_run['operator_username']} 执行，"
-                                  f"影响 {last_run['students_affected']} 人。再执行一次会把所有学生再升一个学年；"
-                                  f"如确需继续请勾选「我知道会再升一个学年」")})
+                         "text": (f"系统数据已在 {label_of(data_year)}，而按今天本次应有的学年是 "
+                                  f"{label_of(target_year)} —— 这一步已经做过（或时机未到）。"
+                                  f"再执行会把所有学生多升一个学年。{who}"
+                                  f"确需继续请勾选「我知道会再升一个学年」")})
+    elif data_year < expected_year:
+        warnings.append({"level": "info", "code": "school_year_lagging",
+                         "text": (f"系统数据仍停在 {label_of(data_year)}，按今天已是 {label_of(expected_year)}："
+                                  f"这一学年的升年级还没做，本次会把它补上（本届毕业年份记为 {grad_year} 届）")})
 
     return {"direction": direction, "moves": move_list, "items": items,
             "missing_classes": missing, "classes_to_create": to_create,
             "data_rows": data_rows, "teacher_rows": teacher_rows, "warnings": warnings,
             "skipped": skipped, "skipped_graduated": skipped_graduated,
             "active_students": active_total, "school_year": school_year,
-            "school_year_label": school_year_label(), "graduation_year": graduation_year(),
+            "school_year_label": label_of(data_year), "graduation_year": grad_year,
+            "data_school_year": data_year, "expected_school_year": expected_year,
+            "target_school_year": target_year,
+            "target_school_year_label": label_of(target_year),
             "last_run": last_run, "already_run_this_year": already}
 
 def _move_where_clauses(cols: set[str], mv: dict[str, Any]) -> list[tuple[str, list]]:
@@ -1623,7 +1667,9 @@ def preview_grade_promotion() -> dict[str, Any]:
 
     return {**{k: plan[k] for k in ("moves", "missing_classes", "classes_to_create", "data_rows",
                                      "teacher_rows", "warnings", "school_year", "school_year_label",
-                                     "graduation_year", "last_run", "already_run_this_year")},
+                                     "graduation_year", "data_school_year", "expected_school_year",
+                                     "target_school_year", "target_school_year_label",
+                                     "last_run", "already_run_this_year")},
             "promotion_map": readable_map, "grade_details": grade_details,
             "total_students": plan["active_students"],
             "archived_students": plan["skipped_graduated"],
@@ -1674,7 +1720,7 @@ def _latest_promotion_run() -> dict[str, Any] | None:
 
 
 def list_grade_promotion_runs(limit: int = 20) -> list[dict[str, Any]]:
-    import json as _json
+    import json
     try:
         rows = execute_query_dict(_RUN_SELECT + " ORDER BY id DESC LIMIT ?", (int(limit),))
     except sqlite3.OperationalError:
@@ -1682,11 +1728,16 @@ def list_grade_promotion_runs(limit: int = 20) -> list[dict[str, Any]]:
     out = []
     for r in rows:
         try:
-            r["options"] = _json.loads(r.get("options_json") or "{}")
+            r["school_year_before"] = (json.loads(r.get("summary_json") or "{}")
+                                       .get("school_year_before"))
+        except Exception:
+            r["school_year_before"] = None
+        try:
+            r["options"] = json.loads(r.get("options_json") or "{}")
         except Exception:
             r["options"] = {}
         try:
-            r["summary"] = _json.loads(r.get("summary_json") or "{}")
+            r["summary"] = json.loads(r.get("summary_json") or "{}")
         except Exception:
             r["summary"] = {}
         r.pop("options_json", None)
@@ -1749,7 +1800,7 @@ def execute_grade_promotion(
         sync_teacher_scope: 任教范围随迁（关掉后教师会看不到自己的学生）
         match_class: 按同名班级归班；关闭则一律置空由管理员手动归班
         auto_create_classes: 目标年级缺同名班级时自动建班（推荐开）
-        allow_repeat_this_year: 明知本学年已执行过，仍要再升一个学年
+        allow_repeat_this_year: 数据已走到本次应有的学年，仍强行再推进一格
         dry_run: 仅返回计划，不写库
         operator: 执行人用户名，写进运行记录
     """
@@ -1784,6 +1835,7 @@ def execute_grade_promotion(
     now_text = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     grad_year = plan["graduation_year"]
     move_map = {(m["from_grade_id"], m["from_class_id"]): m for m in plan["moves"]}
+    cohort_rows_synced = 0
 
     conn = sqlite3.connect(str(DB_PATH), timeout=30)
     conn.execute("PRAGMA journal_mode=WAL")
@@ -1841,6 +1893,16 @@ def execute_grade_promotion(
             restore_items.append({"username": uname,
                                   "old_graduated_year": (row[0] if row else None)})
 
+        # 4.5) 推进数据学年（9/1 新学期、新的一届），再按新学年重算 cohort（级）归属。
+        # 顺序不能反：级标签由数据学年决定，先写状态后同步才不会整批算错一年。
+        new_data_year = plan["data_school_year"] + (1 if direction == "up" else -1)
+        write_data_school_year(new_data_year, conn)
+        try:
+            from backend.database import _sync_class_cohorts
+            cohort_rows_synced = _sync_class_cohorts(conn)
+        except sqlite3.OperationalError as e:
+            logger.warning(f"[升年级] cohort 归属同步跳过: {e}")
+
         # 5) 课堂数据按班级对整体随迁（先高年级，避免二次搬运）
         _migrate_data_tables(conn, plan["moves"], groups, stats, conflicts)
 
@@ -1858,6 +1920,9 @@ def execute_grade_promotion(
             "teacher_assignments_moved": stats["teacher_assignments_moved"],
             "teacher_assignments_merged": stats["teacher_assignments_merged"],
             "conflicts": len(conflicts),
+            "cohort_rows_synced": cohort_rows_synced,
+            "school_year_before": plan["data_school_year"],
+            "school_year_after": new_data_year,
             "warnings": [w["code"] for w in plan["warnings"]],
         }
         options = {"sync_scores": sync_scores, "sync_rollcall": sync_rollcall,
@@ -1917,6 +1982,7 @@ def execute_grade_promotion(
     result = {
         "success": True, "direction": direction, "dry_run": False, "run_id": run_id,
         "school_year": plan["school_year"], "graduation_year": grad_year,
+        "data_school_year_after": new_data_year,
         "promoted": promoted, "not_moved": not_moved,
         "updated_users": sum(promoted.values()),
         "updated_scores": dr.get("scores", 0) + dr.get("score_logs", 0),
@@ -1930,6 +1996,7 @@ def execute_grade_promotion(
                          if direction == "down" else ""),
         "teacher_assignments_moved": stats["teacher_assignments_moved"],
         "teacher_assignments_merged": stats["teacher_assignments_merged"],
+        "cohort_rows_synced": cohort_rows_synced,
         "conflicts": conflicts, "warnings": plan["warnings"], "errors": [],
     }
     if plan["skipped"]:
@@ -2013,6 +2080,8 @@ def rollback_grade_promotion(run_id: int, operator: str = "") -> dict[str, Any]:
     stats: dict[str, Any] = {"data_rows": {}, "teacher_assignments_moved": 0,
                              "teacher_assignments_merged": 0, "teacher_legacy_updated": 0}
     conflicts: list[dict[str, Any]] = []
+    cohort_rows_synced = 0
+    school_year_restored = None
     now_text = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     conn = sqlite3.connect(str(DB_PATH), timeout=30)
     conn.execute("PRAGMA journal_mode=WAL")
@@ -2045,6 +2114,21 @@ def rollback_grade_promotion(run_id: int, operator: str = "") -> dict[str, Any]:
                 legacy_restored += cur.rowcount
 
         _migrate_data_tables(conn, move_list, groups, stats, conflicts)
+
+        # 学年状态退回执行前，再重算 cohort（级）归属 —— 顺序反了级标签会按新学年算
+        try:
+            run_summary = _json.loads(run.get("summary_json") or "{}")
+        except Exception:
+            run_summary = {}
+        year_before = run_summary.get("school_year_before")
+        if isinstance(year_before, int) and 1990 <= year_before <= 2999:
+            write_data_school_year(year_before, conn)
+            school_year_restored = year_before
+        try:
+            from backend.database import _sync_class_cohorts
+            cohort_rows_synced = _sync_class_cohorts(conn)
+        except sqlite3.OperationalError as e:
+            logger.warning(f"[升年级回滚] cohort 归属同步跳过: {e}")
 
         # 任教范围与教师 legacy 年级：按执行前底稿整体还原。
         # 不靠「反向位移表」重算 —— class_id IS NULL 的整年级授权会在两个年级之间
@@ -2083,6 +2167,8 @@ def rollback_grade_promotion(run_id: int, operator: str = "") -> dict[str, Any]:
     moved_rows = sum(stats["data_rows"].values())
     logger.info(f"批量升/降级回滚完成 run=#{run_id} users={users_restored} data_rows={stats['data_rows']}")
     notes = []
+    if school_year_restored is None:
+        notes.append("这次运行没有记录执行前的数据学年，学年状态未回退（级标签可能仍偏一年）")
     if unplaceable:
         notes.append(f"{unplaceable} 个班级对的课堂数据无法自动回位（目标班级记录已被删除），"
                      f"这部分请用执行前的备份恢复")
@@ -2092,6 +2178,8 @@ def rollback_grade_promotion(run_id: int, operator: str = "") -> dict[str, Any]:
         notes.append("任教范围与教师任教文本按执行前底稿整体还原，"
                      "回滚之后手工改过的任教安排需要重做")
     return {"success": True, "run_id": int(run_id), "users_restored": users_restored,
+            "cohort_rows_synced": cohort_rows_synced,
+            "school_year_restored": school_year_restored,
             "teacher_legacy_restored": legacy_restored,
             "data_rows": stats["data_rows"],
             "teacher_assignments_restored": bool(ta_snapshot),
