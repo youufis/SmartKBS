@@ -98,14 +98,18 @@ def write_data_school_year(year: int, c=None) -> None:
 def target_school_year(today=None) -> int:
     """这一次升年级要把数据推进到哪个学年（起始年）。
 
-    7 月及以后算「即将开始 / 已经开始的那个学年」，1–6 月算「正在进行的学年」：
-      2026-07/08（暑假，毕业已发生、新学期未到）→ 2026（推进到 2026–2027）
-      2026-09/12（新学期已开始）                → 2026（同上）
-      2027-02（学年进行中）                    → 2026（不该再推进了 → 拦下）
-    执行条件就是 data_school_year() < target_school_year()。
+    分界取 **8 月**：7 月春季学期还没收尾（期末考试、成绩、结业都在 7 月上旬），
+    这时把数据推到新学年为时过早；8 月暑期过半、新生月底入校，升年级在这一步做才合理。
+
+      2026-07（学期未结束）    → 2025 → 数据已在 2025 就拦下（时机未到）
+      2026-08（暑假，毕业已发生）→ 2026 → 允许，推进到 2026–2027
+      2026-09/12（新学期已开始） → 2026 → 允许（忘了做也能补）
+      2027-02（学年进行中）      → 2026 → 数据已在 2026 就拦下
+
+    执行条件始终是：data_school_year() < target_school_year()。
     """
     d = _today_of(today)
-    return d.year if d.month >= 7 else d.year - 1
+    return d.year if d.month >= 8 else d.year - 1
 
 
 def school_year_key(today=None) -> str:

@@ -13,9 +13,8 @@ from typing import Any, Optional
 
 from backend.database import execute_query, execute_insert_update, get_connection, execute_query_dict, DB_PATH
 from backend.logger import logger
-from backend.school_year import (expected_school_year_by_date, graduation_year, label_of,
-                                 read_data_school_year, school_year_label, target_school_year,
-                                 write_data_school_year)
+from backend.school_year import (expected_school_year_by_date, label_of, read_data_school_year,
+                                 target_school_year, write_data_school_year)
 from backend.auth import ROLE_ADMIN, ROLE_TEACHER, ROLE_STUDENT
 
 
