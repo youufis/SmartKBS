@@ -52,17 +52,28 @@ const KbRefSources: React.FC<{ refs: Message['references'] }> = ({ refs }) => {
   return (
     <div style={{ marginTop: 8, paddingTop: 6, borderTop: '1px dashed var(--border-color-secondary)', fontSize: 12, color: 'var(--text-tertiary)', lineHeight: 1.8 }}>
       📖 {t('refSources')}：
-      {refs.map((r, i) => (
-        <span key={i} style={{ marginRight: 10 }}>
-          [{i + 1}] <span style={{
-            fontSize: 11, padding: '0 4px', borderRadius: 3, marginRight: 4,
-            background: r.source === 'local' ? '#e6fffb' : '#f9f0ff',
-            color: r.source === 'local' ? '#13a8a8' : '#722ed1',
-            border: '1px solid', borderColor: r.source === 'local' ? '#87e8de' : '#d3adf7',
-          }}>{r.source === 'local' ? t('refLocal') : t('refCloud')}</span>{r.doc_name}
-          {typeof r.score === 'number' ? ` (${r.score.toFixed(2)})` : ''}
-        </span>
-      ))}
+      {refs.map((r, i) => {
+        const isWeb = r.source === 'web'
+        const badge = isWeb ? t('refWeb') : r.source === 'local' ? t('refLocal') : t('refCloud')
+        const c = isWeb ? ['#e6f4ff', '#1677ff', '#91caff']
+          : r.source === 'local' ? ['#e6fffb', '#13a8a8', '#87e8de'] : ['#f9f0ff', '#722ed1', '#d3adf7']
+        return (
+          <span key={i} style={{ marginRight: 10 }}>
+            [{isWeb && typeof r.index === 'number' ? r.index : i + 1}] <span style={{
+              fontSize: 11, padding: '0 4px', borderRadius: 3, marginRight: 4,
+              background: c[0], color: c[1], border: '1px solid', borderColor: c[2],
+            }}>{badge}</span>
+            {isWeb && r.url ? (
+              <a href={r.url} target="_blank" rel="noopener noreferrer" title={r.title || r.url}
+                style={{ color: 'inherit', textDecoration: 'underline', textUnderlineOffset: 2 }}>
+                {(r.title || r.doc_name || r.url).slice(0, 40)}
+              </a>
+            ) : (
+              <>{r.doc_name}{typeof r.score === 'number' ? ` (${r.score.toFixed(2)})` : ''}</>
+            )}
+          </span>
+        )
+      })}
     </div>
   )
 }
@@ -74,9 +85,11 @@ const MessageBubble: React.FC<{
   companionMode?: boolean
   companionName?: string
   companionPersonality?: string
-  /** 是否渲染知识库引用来源（P0 仅教师/管理员） */
+  /** 是否渲染引用来源（KB 摘录 P0 仅教师/管理员；联网来源全员可见） */
   showRefs?: boolean
-}> = ({ msg, isStreaming, onPreviewHtml, companionMode, companionName, companionPersonality, showRefs }) => {
+  /** 实际渲染的引用列表（学生端过滤为仅 web 来源，避免 KB 文档名泄露） */
+  visibleRefs?: Message['references']
+}> = ({ msg, isStreaming, onPreviewHtml, companionMode, companionName, companionPersonality, showRefs, visibleRefs }) => {
   const { t } = useTranslation('chat')
   const { token } = theme.useToken()
   const isUser = msg.role === 'user'
@@ -156,7 +169,7 @@ const MessageBubble: React.FC<{
               ))}
             </div>
             <AttachmentStrip items={msg.attachments} />
-            {!isUser && showRefs && <KbRefSources refs={msg.references} />}
+            {!isUser && showRefs && <KbRefSources refs={visibleRefs ?? msg.references} />}
           </div>
         </div>
       </div>
@@ -189,7 +202,7 @@ const MessageBubble: React.FC<{
               ))}
           </div>
         )}
-        {!isUser && showRefs && <KbRefSources refs={msg.references} />}
+        {!isUser && showRefs && <KbRefSources refs={visibleRefs ?? msg.references} />}
       </div>
     </div>
   )
@@ -261,7 +274,7 @@ const ChatPage: React.FC = () => {
   const {
     messages, isStreaming, currentText, filePaths,
     contextEnhance, sendMessage, stopStreaming, newTopic,
-    setFilePaths, setContextEnhance,
+    setFilePaths, setContextEnhance, webSearch, setWebSearch,
     historyTree, historyLoading,
     loadHistoryTree,
   } = useChatStore()
@@ -1679,7 +1692,11 @@ const ChatPage: React.FC = () => {
                 companionMode={companionMode}
                 companionName={curRole === 'teacher' || curRole === 'admin' ? t('assistant') : (companionConfig?.companion_name || t('companionName'))}
                 companionPersonality={companionConfig?.personality}
-                showRefs={curRole === 'teacher' || curRole === 'admin'}
+                showRefs={curRole === 'teacher' || curRole === 'admin'
+                  || (msg as Message).references?.some((r) => r.source === 'web')}
+                visibleRefs={(curRole === 'teacher' || curRole === 'admin')
+                  ? (msg as Message).references
+                  : (msg as Message).references?.filter((r) => r.source === 'web')}
               />
               {isLastAssistant && (
                 <div style={{ display: 'flex', gap: 6, margin: '-8px 0 14px 46px', flexWrap: 'wrap' }}>
@@ -2011,6 +2028,18 @@ const ChatPage: React.FC = () => {
                 {t('summary')}
               </Checkbox>
             </Tooltip>
+            {usage?.web_search_enabled && usage?.engine === 'cloud' && (
+              <Tooltip title={
+                <span style={{ fontSize: 12, lineHeight: 1.6 }}>
+                  {filePaths.length > 0 ? t('webSearchFileTip') : t('webSearchTip')}
+                </span>
+              }>
+                <Checkbox checked={webSearch} disabled={filePaths.length > 0}
+                  onChange={(e) => setWebSearch(e.target.checked)}>
+                  {t('webSearch')}
+                </Checkbox>
+              </Tooltip>
+            )}
             {hasHtmlInResponse && (
               <Button size="small" icon={<EyeOutlined />} onClick={extractHtmlPreview}>
                 {t('previewHtml')}
