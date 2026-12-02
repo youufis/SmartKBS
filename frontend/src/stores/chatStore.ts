@@ -46,6 +46,7 @@ interface ChatStore {
   currentText: string;
   filePaths: string[];
   contextEnhance: boolean;
+  webSearch: boolean;
   historyTree: TreeNode[];
   historyLoading: boolean;
   historyContent: string;
@@ -57,6 +58,7 @@ interface ChatStore {
   newTopic: () => void;
   setFilePaths: (paths: string[]) => void;
   setContextEnhance: (v: boolean) => void;
+  setWebSearch: (v: boolean) => void;
   addSystemMessage: (content: string) => void;
   loadHistoryTree: (silent?: boolean) => Promise<void>;
   loadHistoryFile: (path: string) => Promise<void>;
@@ -72,13 +74,14 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
   currentText: '',
   filePaths: [],
   contextEnhance: false,
+  webSearch: false,
   historyTree: [],
   historyLoading: false,
   historyContent: '',
   historyFilename: null,
 
   sendMessage: async (prompt: string) => {
-    const { sessionId, filePaths, contextEnhance, messages } = get();
+    const { sessionId, filePaths, contextEnhance, webSearch, messages } = get();
     if (!prompt.trim() && filePaths.length === 0) return;
 
     const userMsg: Message = {
@@ -164,7 +167,7 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
     };
 
     await chatStream(
-      { prompt, file_paths: serverFilePaths, session_id: sessionId, context_enhance: contextEnhance },
+      { prompt, file_paths: serverFilePaths, session_id: sessionId, context_enhance: contextEnhance, web_search: webSearch },
       (inc: string) => {
         acc += inc;
         scheduleFlush();
@@ -203,6 +206,7 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
 
   setFilePaths: (paths: string[]) => set({ filePaths: paths }),
   setContextEnhance: (v: boolean) => set({ contextEnhance: v }),
+  setWebSearch: (v: boolean) => set({ webSearch: v }),
 
   addSystemMessage: (content: string) => {
     const msg: Message = {

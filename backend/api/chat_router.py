@@ -48,6 +48,7 @@ class ChatRequest(BaseModel):
     context_enhance: bool = False
     use_agent: bool = False  # 已废弃（智能体链路已移除）；保留字段仅为兼容旧前端
     rag_enabled: bool = False  # 「知识」开关：开启后从试题库/课程大纲检索相关知识辅助回答
+    web_search: bool = False  # 「联网」开关：需管理端 AI_WEB_SEARCH_ENABLED 打开才生效；生效时走 DashScope 联网检索并回传来源
 
 
 # ── 附件路径白名单（C2）──
@@ -331,6 +332,9 @@ async def get_usage(request: Request):
     model_name = (llm_provider.ollama_model_for("chat") if _gen_local
                   else get_config_value("MODEL_NAME", DEFAULT_CHAT_MODEL))
 
+    # 联网问答总闸（前端据此决定「联网」开关是否出现）
+    web_search_enabled = bool(get_config_value("AI_WEB_SEARCH_ENABLED", False))
+
     if role_val == 0:
         multimodal_enabled = True   # 对话模型按约定必须支持图片（不支持时由路由回落视觉模型）
         return {
@@ -338,6 +342,7 @@ async def get_usage(request: Request):
             "multimodal_enabled": multimodal_enabled,
             "model_name": model_name, "engine": engine,
             "kb_ready": kb_ready_flag, "kb_reason": kb_reason, "chat_mode": chat_mode,
+            "web_search_enabled": web_search_enabled,
         }
 
     multimodal_enabled = True   # 同上：不再提供开关
@@ -350,6 +355,7 @@ async def get_usage(request: Request):
         "multimodal_enabled": multimodal_enabled,
         "model_name": model_name, "engine": engine,
         "kb_ready": kb_ready_flag, "kb_reason": kb_reason, "chat_mode": chat_mode,
+        "web_search_enabled": web_search_enabled,
     }
 
 
@@ -409,6 +415,7 @@ async def chat_stream(req: ChatRequest, request: Request):
             context_enhance=req.context_enhance,
             use_agent=req.use_agent,
             rag_enabled=req.rag_enabled,
+            web_search=req.web_search,
             memory_prompt=req.prompt,
             award_chat_title="AI 对话",
         ),
@@ -422,6 +429,7 @@ def _chat_event_generator(
     dashscope_api_key: str, context_enhance: bool,
     use_agent: bool = True,
     rag_enabled: bool = False,
+    web_search: bool = False,
     memory_prompt: Optional[str] = None,
     scene: str = "chat",
     award_chat_title: str = "",
@@ -451,6 +459,8 @@ def _chat_event_generator(
     _mode = _mode_cfg()["mode"]
     use_agent = False  # 智能体链路已移除：对话生成直连，检索由下方 RAG 段完成
     rag_enabled = (_mode in ("kb_direct", "kb_local"))
+    # 联网开关：客户端可带，但只有管理端总闸打开才生效（关闭态零足迹：不改请求、不出增量）
+    web_search = bool(web_search) and bool(get_config_value("AI_WEB_SEARCH_ENABLED", False))
 
     try:
         # ── V8.6.1 对话分层组稿 ──
@@ -670,7 +680,12 @@ def _chat_event_generator(
                                                 # 元问题与知识库接管都关思考链：闲聊不必烧 2000 隐藏 token
                                                 enable_thinking=False if (chat_kb_takeover or meta_reason) else None,
                                                 system=system_text or None,
-                                                max_tokens=_meta_max_tokens(meta_reason)):
+                                                max_tokens=_meta_max_tokens(meta_reason),
+                                                web_search=web_search and not meta_reason):
+                    # 联网来源（原生 SSE 末帧携带）：复用 references 事件协议下发
+                    _srcs = chunk.get("sources")
+                    if _srcs:
+                        yield f"data: {json.dumps({'type': 'references', 'items': _srcs}, ensure_ascii=False)}\n\n"
                     _full = chunk["text"]
                     # 增量推送：仅发送相对上一帧的新增片段（回退切换等场景下前缀不匹配时整段补发）
                     inc = _full[len(_prev):] if _full.startswith(_prev) else _full
@@ -769,7 +784,8 @@ def _agent_chat_stream(prompt: str, session_id: Optional[str], api_key: str, use
                         use_agent: bool = True, history: Optional[list] = None,
                         enable_thinking: Optional[bool] = None,
                         system: Optional[str] = None, max_tokens: Optional[int] = None,
-                        use_kb: bool = True, kb_query: str = ""):
+                        use_kb: bool = True, kb_query: str = "",
+                        web_search: bool = False):
     """AI 流式对话（同步生成器）- 检索增强 + 直连生成（history 仅直连生效）
 
     system: V8.6.1 身份/规则段，直连生成走独立 system 角色；检索模式由
@@ -785,7 +801,8 @@ def _agent_chat_stream(prompt: str, session_id: Optional[str], api_key: str, use
         for chunk in call_ai_stream(prompt, api_key, session_id, use_agent=use_agent, history=history,
                                     enable_thinking=enable_thinking,
                                     system=system, max_tokens=max_tokens,
-                                    use_kb=use_kb, kb_query=kb_query):
+                                    use_kb=use_kb, kb_query=kb_query,
+                                    web_search=web_search):
             yield chunk
     except Exception as e:
         logger.error(f"AI chat error: {e}")

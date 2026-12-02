@@ -28,8 +28,12 @@ export interface KbReference {
   doc_name: string;
   score?: number;
   title?: string;
-  /** cloud=百炼云端知识库；local=本地文库 */
-  source?: 'cloud' | 'local';
+  /** cloud=百炼云端知识库；local=本地文库；web=联网检索来源 */
+  source?: 'cloud' | 'local' | 'web';
+  /** 联网来源直达链接（source=web 时携带） */
+  url?: string;
+  /** 联网检索序号：正文 [n] 角标与此对应（source=web 时携带） */
+  index?: number;
 }
 
 // 聊天消息

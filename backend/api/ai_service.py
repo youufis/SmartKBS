@@ -729,13 +729,176 @@ def call_ai_sync_direct(prompt: str, api_key: str,
     return _call_model_sync(prompt, api_key, model, api_base, enable_thinking=enable_thinking, json_mode=json_mode)
 
 
+# ── 联网搜索（DashScope 原生 SSE · 批次1：AI 联网问答）──────────────────
+# 为什么不走 /chat/completions：兼容模式开启 enable_search 后模型确实会检索
+# （正文 [1] 角标可证），但 search_info 在流式与非流式响应里都不返回（实测）——
+# 拿不到结构化来源列表，引用只能"看得到编号点不进链接"。原生 SSE 端点每帧带
+# output.search_info.search_results（index 与正文 [n] 角标对应），两端都通。
+# qwen3.7-flash 这类 VL 形态的新模型在 text-generation 上报 400 "url error"，
+# 必须走 multimodal-generation —— 按模型名记住首次成功的那条端点，避免每次撞墙。
+_WS_ACTION_PATHS = ("multimodal-generation", "text-generation")
+_ws_action_cache: dict[str, str] = {}
+
+
+def _ws_native_origin(api_base: str) -> Optional[str]:
+    """兼容模式地址 → 原生 API 同源地址；非百炼域名（DeepSeek 等）返回 None。"""
+    try:
+        from urllib.parse import urlparse
+        u = urlparse(str(api_base or ""))
+        host = (u.hostname or "").lower()
+        if u.scheme in ("http", "https") and (
+            host.endswith("dashscope.aliyuncs.com") or host.endswith("maas.aliyuncs.com")
+        ):
+            return f"{u.scheme}://{u.netloc}"
+    except Exception:
+        pass
+    return None
+
+
+def _ws_map_sources(results: list) -> list[dict]:
+    """search_results -> references 条目（doc_name/title/url/source=web），按 URL 去重、上限 8 条。"""
+    from urllib.parse import urlparse
+    out, seen = [], set()
+    for r in results or []:
+        if not isinstance(r, dict):
+            continue
+        url = str(r.get("url") or "").strip()
+        # 协议白名单：来源 URL 直接渲染成链接，只放行 http(s)，挡掉 javascript: 等注入面
+        if not url or not url.lower().startswith(("http://", "https://")) or url in seen:
+            continue
+        seen.add(url)
+        site = str(r.get("site_name") or "").strip()
+        if site in ("", "无"):
+            site = (urlparse(url).hostname or "").lower().removeprefix("www.") or url
+        try:
+            idx = int(r.get("index"))
+        except (TypeError, ValueError):
+            idx = len(out) + 1
+        out.append({
+            "doc_name": site[:40],
+            "title": str(r.get("title") or "").strip()[:120],
+            "url": url,
+            "source": "web",
+            "index": idx,
+        })
+        if len(out) >= 8:
+            break
+    return out
+
+
+def _ws_native_stream(prompt, api_key, model, api_base, *, history=None, system=None,
+                      max_tokens=None, enable_thinking=None):
+    """尝试建立原生 SSE 联网通道；成功返回生成器，失败返回 None（调用方走普通链路）。
+
+    yield 协议与 _call_model_stream 完全一致：{"text": 累计全文, "session_id": None}，
+    末帧额外带 {"sources": [...]}（映射后的引用列表）。
+    """
+    import requests as sync_requests
+    # 本地/混合引擎（Ollama 分流开启）绝不因联网而出网：离线部署是硬承诺。
+    if llm_provider.ollama_active():
+        return None
+    origin = _ws_native_origin(api_base)
+    if not origin:
+        return None
+    messages = []
+    if system:
+        messages.append({"role": "system", "content": str(system)})
+    for h in (history or []):
+        if isinstance(h, dict) and h.get("role") in ("user", "assistant") and h.get("content"):
+            messages.append({"role": h["role"], "content": str(h["content"])})
+    messages.append({"role": "user", "content": prompt or ""})
+    params: dict[str, Any] = {
+        "incremental_output": True,
+        "enable_search": True,
+        "search_options": {
+            "forced_search": True,
+            "enable_source": True,
+            "enable_citation": True,
+            "citation_format": "[<number>]",
+        },
+    }
+    _mt = _resolve_max_tokens(max_tokens)
+    if _mt:
+        params["max_tokens"] = int(_mt)
+    if enable_thinking is not None and "qwen" in str(model).lower():
+        params["enable_thinking"] = bool(enable_thinking)
+
+    order = []
+    cached = _ws_action_cache.get(str(model))
+    if cached:
+        order.append(cached)
+    for p in _WS_ACTION_PATHS:
+        if p not in order:
+            order.append(p)
+
+    resp, action = None, ""
+    for p in order:
+        url = f"{origin}/api/v1/services/aigc/{p}/generation"
+        try:
+            r = sync_requests.post(
+                url,
+                json={"model": model, "input": {"messages": messages}, "parameters": params},
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json",
+                         "X-DashScope-SSE": "enable"},
+                stream=True, timeout=_ai_read_timeout(),
+            )
+        except Exception as e:
+            logger.warning(f"[联网] 原生 {p} 请求异常 model={model}: {e}")
+            continue
+        if r.status_code == 200:
+            resp, action = r, p
+            break
+        logger.warning(f"[联网] 原生 {p} HTTP {r.status_code} model={model}: {r.text[:180]}")
+        try:
+            r.close()
+        except Exception:
+            pass
+    if resp is None:
+        return None
+    _ws_action_cache[str(model)] = action
+
+    def _gen():
+        acc, sources = "", []
+        with resp:
+            for raw in resp.iter_lines():
+                if not raw:
+                    continue
+                line = raw.decode("utf-8", "ignore").strip()
+                if not line.startswith("data:"):
+                    continue
+                try:
+                    d = json.loads(line[5:].strip())
+                except Exception:
+                    continue
+                out = d.get("output") if isinstance(d, dict) else None
+                if not isinstance(out, dict):
+                    continue
+                si = out.get("search_info")
+                if isinstance(si, dict) and si.get("search_results"):
+                    sources = si["search_results"]
+                chs = out.get("choices") or []
+                msg = (chs[0].get("message") or {}) if chs else {}
+                content = msg.get("content")
+                if isinstance(content, str):
+                    acc += content
+                elif isinstance(content, list):
+                    acc += "".join(str(c.get("text") or "") for c in content if isinstance(c, dict))
+                if msg.get("finish_reason") not in (None, "", "null"):
+                    break
+                yield {"text": acc, "session_id": None}
+        yield {"text": acc, "session_id": None, "sources": _ws_map_sources(sources)}
+
+    return _gen()
+
+
 # ── 流式调用（返回事件生成器） ──
 
 def call_ai_stream(prompt: str, api_key: str, session_id: Optional[str] = None,
                    use_agent: bool = True, history: Optional[list] = None,
                    enable_thinking: Optional[bool] = None,
                    use_kb: bool = True, kb_query: str = "",
-                   system: Optional[str] = None, max_tokens: Optional[int] = None):
+                   system: Optional[str] = None, max_tokens: Optional[int] = None,
+                   web_search: bool = False):
     """流式调用 AI，返回 (text_generator, get_session_id)
 
     Args:
@@ -752,17 +915,17 @@ def call_ai_stream(prompt: str, api_key: str, session_id: Optional[str] = None,
         d = get_ai_config(use_agent=False)
         return _call_model_stream(prompt, api_key, d["model"], d["api_base"], history=history,
                                   enable_thinking=False if enable_thinking is None else enable_thinking,
-                                  system=system, max_tokens=max_tokens)
+                                  system=system, max_tokens=max_tokens, web_search=web_search)
     elif cfg["mode"] == "kb_direct":
         prompt = _augment_with_kb(prompt, kb_query)
         d = get_ai_config(use_agent=False)
         return _call_model_stream(prompt, api_key, d["model"], d["api_base"], history=history,
                                   enable_thinking=False if enable_thinking is None else enable_thinking,
-                                  system=system, max_tokens=max_tokens)
+                                  system=system, max_tokens=max_tokens, web_search=web_search)
     else:
         return _call_model_stream(prompt, api_key, cfg["model"], cfg["api_base"], history=history,
                                   enable_thinking=False if not use_kb else enable_thinking,
-                                  system=system, max_tokens=max_tokens)
+                                  system=system, max_tokens=max_tokens, web_search=web_search)
 
 
 
@@ -771,7 +934,8 @@ def _call_model_stream(prompt: str, api_key: str, model: str, api_base: str,
                        enable_thinking: Optional[bool] = None,
                        system: Optional[str] = None,
                        max_tokens: Optional[int] = None,
-                       json_mode: bool = False):
+                       json_mode: bool = False,
+                       web_search: bool = False):
     """直接调用大模型（流式，OpenAI 兼容接口），yield {"text": str, "session_id": None}
 
     system：服务端注入的身份/规则段，走独立 system 角色而不是混进用户正文。
@@ -779,6 +943,15 @@ def _call_model_stream(prompt: str, api_key: str, model: str, api_base: str,
     不存在的 json_mode/max_tokens，任何一次 HTTP 400 都会先 NameError 再报"调用失败"。
     """
     import requests as sync_requests
+    # 联网开关：优先走原生 SSE 联网通道（带结构化来源）；打不通就按普通链路回答
+    if web_search:
+        _ws = _ws_native_stream(prompt, api_key, model, api_base, history=history,
+                                system=system, max_tokens=max_tokens,
+                                enable_thinking=enable_thinking)
+        if _ws is not None:
+            yield from _ws
+            return
+        logger.warning("[联网] 原生联网通道不可用，降级兼容模式（若地址链全为百炼域名则仍联网检索，仅无来源引用）")
     content = prompt if prompt else ""
     # 带历史时直接走多轮 messages；否则先试字符串格式，失败再降级数组格式
     fmts = ["hist"] if history else ["str", "array"]
@@ -802,6 +975,13 @@ def _call_model_stream(prompt: str, api_key: str, model: str, api_base: str,
                 # 仅 qwen 系列支持 enable_thinking；其他模型传了会被网关拒 400
                 payload["enable_thinking"] = bool(enable_thinking)
             _chain, _provider = llm_provider.route(api_base, payload, _base_chain(api_base))
+            # 联网降级兜底：兼容模式拿不到 search_info，但 enable_search 本身可用（实测）——
+            # 整条地址链都在阿里云域内才注入，避免 DeepSeek 等备用 base 被未知参数 400。
+            if (web_search and _provider == llm_provider.PROVIDER_CLOUD
+                    and not llm_provider.ollama_active() and _chain and all(
+                    "aliyuncs.com" in (b or "") for b in _chain)):
+                payload["enable_search"] = True
+                payload["search_options"] = {"forced_search": True}
             _base, resp = _post_model(
                 _chain, payload,
                 {"Authorization": f"Bearer {llm_provider.effective_key(api_key, _provider)}",
