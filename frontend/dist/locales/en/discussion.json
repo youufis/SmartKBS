@@ -466,6 +466,6 @@
   "aiCircleFilled": "Text inside your circle is now in the input: send as is, or edit it",
   "aiSampleMore": "Shuffle",
   "aiSampleTip": "Tap an example to fill the input; after selecting or circling, only that content is sent",
-  "aiTodayUsed": "{{n} asked today · Class AI is unlimited",
-  "aiTodayUsedStudent": "{{n} asked today · shares the daily AI quota with Q&A"
+  "aiTodayUsed": "{{n}} asked today · Class AI is unlimited",
+  "aiTodayUsedStudent": "{{n}} asked today · shares the daily AI quota with Q&A"
 }

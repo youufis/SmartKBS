@@ -323,6 +323,11 @@ const OLLAMA_THINKING_OPTIONS: FieldOption[] = [
   { value: 'off', labelKey: 'optOllamaThinkingOff' },
   { value: 'on', labelKey: 'optOllamaThinkingOn' },
 ]
+// 互动课堂 · 知识库资料包在 materialIds 里的位置（云端按给定顺序把素材当源文档）
+const OMAI_KB_ORDER_OPTIONS: FieldOption[] = [
+  { value: 'first', labelKey: 'optOmaiKbOrderFirst' },
+  { value: 'last', labelKey: 'optOmaiKbOrderLast' },
+]
 const OLLAMA_ENDPOINT_PRESETS = ['http://localhost:11434/v1', 'http://127.0.0.1:11434/v1']
 
 // 后端下发的校验元数据（GET /api/config/meta），前端不再自己复制一份取值范围
@@ -682,6 +687,14 @@ const GLOBAL_CONFIG_FIELDS: ConfigField[] = [
 { key: 'OPENMAIC_MAX_CONCURRENT', labelKey: 'field_OPENMAIC_MAX_CONCURRENT', descKey: 'field_OPENMAIC_MAX_CONCURRENT_desc', type: 'number', group: 'openmaic', level: 'advanced', required: false },
 { key: 'OPENMAIC_POLL_SECONDS', labelKey: 'field_OPENMAIC_POLL_SECONDS', descKey: 'field_OPENMAIC_POLL_SECONDS_desc', type: 'number', group: 'openmaic', level: 'advanced', unitKey: 'unitSecond', required: false },
 { key: 'OPENMAIC_BASE_URL', labelKey: 'field_OPENMAIC_BASE_URL', descKey: 'field_OPENMAIC_BASE_URL_desc', type: 'text', group: 'openmaic', level: 'advanced', required: false },
+  // ── 知识库素材增强：检索教材原文 → 打包成素材随任务提交（backend/plugins/openmaic/kb_bridge.py）──
+  { key: 'OPENMAIC_KB_ENHANCE', labelKey: 'field_OPENMAIC_KB_ENHANCE', descKey: 'field_OPENMAIC_KB_ENHANCE_desc', longDescKey: 'field_OPENMAIC_KB_ENHANCE_tip', type: 'boolean', group: 'openmaic', level: 'basic', required: false },
+  { key: 'OPENMAIC_KB_MAX_CHARS', labelKey: 'field_OPENMAIC_KB_MAX_CHARS', descKey: 'field_OPENMAIC_KB_MAX_CHARS_desc', type: 'number', group: 'openmaic', level: 'basic', required: false, unitKey: 'unitChar' },
+  { key: 'OPENMAIC_KB_MIN_SCORE', labelKey: 'field_OPENMAIC_KB_MIN_SCORE', descKey: 'field_OPENMAIC_KB_MIN_SCORE_desc', type: 'float', group: 'openmaic', level: 'advanced', required: false },
+  { key: 'OPENMAIC_KB_MULTI_QUERY', labelKey: 'field_OPENMAIC_KB_MULTI_QUERY', descKey: 'field_OPENMAIC_KB_MULTI_QUERY_desc', type: 'number', group: 'openmaic', level: 'advanced', required: false },
+  { key: 'OPENMAIC_KB_TIMEOUT_MS', labelKey: 'field_OPENMAIC_KB_TIMEOUT_MS', descKey: 'field_OPENMAIC_KB_TIMEOUT_MS_desc', type: 'number', group: 'openmaic', level: 'advanced', required: false, unitKey: 'unitMilliSecond' },
+  { key: 'OPENMAIC_KB_SLOT_RESERVE', labelKey: 'field_OPENMAIC_KB_SLOT_RESERVE', descKey: 'field_OPENMAIC_KB_SLOT_RESERVE_desc', type: 'boolean', group: 'openmaic', level: 'advanced', required: false },
+  { key: 'OPENMAIC_KB_MATERIAL_ORDER', labelKey: 'field_OPENMAIC_KB_MATERIAL_ORDER', descKey: 'field_OPENMAIC_KB_MATERIAL_ORDER_desc', type: 'select', options: OMAI_KB_ORDER_OPTIONS, group: 'openmaic', level: 'advanced', required: false },
 
 ]
 
