@@ -9,7 +9,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Alert, Button, Card, Dropdown, Form, Input, Modal, Select, Space, Table, Tag, Typography } from 'antd'
-import { message } from '../utils/feedback'
+import { message, modalApi } from '../utils/feedback'
 import {
   CloudUploadOutlined, LockOutlined, MoreOutlined, PlusOutlined, ReloadOutlined,
   UserOutlined,
@@ -41,6 +41,8 @@ type StatusFilter = 'active' | 'graduated' | 'all'
 interface Filters {
   keyword: string
   status: StatusFilter
+  /** V9.4 毕业归档按届筛选：''=全部届，'__none__'=无届标记，其余为年份 */
+  graduatedYear: string
   grade: string
   classId?: number
   role?: number
@@ -49,8 +51,13 @@ interface Filters {
 // 默认视图 = 在校学生：台账最常见的用途是找人，教师只有几个人，顶部卡片一点就切过去。
 // 这样初始高亮的统计卡与列表内容、条数三者一致（旧实现默认"在校生"却把教师也算进去）。
 const EMPTY_FILTERS: Filters = {
-  keyword: '', status: 'active', grade: '', classId: undefined, role: ROLE_STUDENT,
+  keyword: '', status: 'active', graduatedYear: '', grade: '', classId: undefined, role: ROLE_STUDENT,
 }
+
+// 后端用空串表示「没有毕业年份标记」的历史归档生，前端用一个不会撞车的哨兵
+const NO_YEAR_SENTINEL = '__none__'
+const yearParamOf = (y: string): string | undefined =>
+  y === '' ? undefined : (y === NO_YEAR_SENTINEL ? '' : y)
 
 /** 学生/普通用户：这一页只剩自助改密，不再伪装成「用户管理」 */
 const SelfPasswordCard: React.FC = () => {
@@ -139,6 +146,7 @@ const UserLedger: React.FC<{ isAdmin: boolean }> = ({ isAdmin }) => {
       const { users, total: n } = await usersApi.queryUsers({
         keyword: filters.keyword,
         status: filters.status,
+        graduated_year: filters.status === 'graduated' ? yearParamOf(filters.graduatedYear) : undefined,
         grade: filters.grade || undefined,
         class_id: filters.classId,
         role: filters.role,
@@ -180,7 +188,8 @@ const UserLedger: React.FC<{ isAdmin: boolean }> = ({ isAdmin }) => {
   }
 
   const dirty = filters.keyword !== '' || filters.status !== EMPTY_FILTERS.status
-    || !!filters.grade || filters.classId !== undefined || filters.role !== EMPTY_FILTERS.role
+    || !!filters.graduatedYear || !!filters.grade || filters.classId !== undefined
+    || filters.role !== EMPTY_FILTERS.role
 
   const gradeOptions = useMemo(
     () => (stats?.grades || []).map(g => ({ value: g.grade, label: `${g.grade}（${g.count}）` })),
@@ -213,6 +222,50 @@ const UserLedger: React.FC<{ isAdmin: boolean }> = ({ isAdmin }) => {
       refreshAll()
     } catch (err) {
       message.error((err as ApiError)?.response?.data?.detail || t('restoreFailed'))
+    }
+  }
+
+  const years = useMemo(() => {
+    const list = (stats?.graduated_by_year ?? []).slice()
+    list.sort((a, b) => (b.graduated_year || '').localeCompare(a.graduated_year || ''))
+    return list
+  }, [stats])
+
+  const restoreYear = () => {
+    const y = filters.graduatedYear
+    if (!y) {
+      message.warning(t('restoreYearPickFirst'))
+      return
+    }
+    const label = y === NO_YEAR_SENTINEL ? t('graduatedYearUnmarked') : t('graduatedYearLabel', { year: y })
+    modalApi.confirm({
+      title: t('restoreYearConfirmTitle', { label }),
+      content: t('restoreYearConfirmDesc'),
+      okText: t('confirm'), cancelText: t('cancel'), okButtonProps: { danger: true },
+      onOk: async () => {
+        try {
+          const res = await usersApi.restoreGraduatedBulk({ graduated_year: yearParamOf(y) })
+          message.success(res.message || t('restoreSuccess'))
+          refreshAll()
+        } catch (err) {
+          message.error((err as ApiError)?.response?.data?.detail || t('restoreFailed'))
+        }
+      },
+    })
+  }
+
+  const exportYear = async () => {
+    const hide = message.loading(t('exporting'), 0)
+    try {
+      await usersApi.exportUsersCsv(undefined, {
+        status: 'graduated',
+        graduated_year: yearParamOf(filters.graduatedYear) ?? '',
+      })
+      hide()
+      message.success(t('exportSuccess'))
+    } catch (err) {
+      hide()
+      message.error((err as ApiError)?.response?.data?.detail || t('exportFailed'))
     }
   }
 
@@ -259,7 +312,12 @@ const UserLedger: React.FC<{ isAdmin: boolean }> = ({ isAdmin }) => {
       render: (_: unknown, r: UserItem) => {
         if (roleToNumber(r.role) !== ROLE_STUDENT) return <span style={{ color: 'var(--text-tertiary)' }}>—</span>
         return r.status === 'graduated'
-          ? <Tag color="orange">{t('graduateTag')}{r.graduated_year ? `·${r.graduated_year}` : ''}</Tag>
+          ? (
+            <Tag color="orange">
+              {t('graduateTag')}
+              {r.graduated_year ? `·${t('graduatedYearLabel', { year: r.graduated_year })}` : ''}
+            </Tag>
+          )
           : <Tag color="green">{t('enrolledTag')}</Tag>
       },
     },
@@ -391,6 +449,29 @@ const UserLedger: React.FC<{ isAdmin: boolean }> = ({ isAdmin }) => {
             active: filters.status === 'graduated',
           },
       ]} />
+
+      {filters.status === 'graduated' && (
+        <Space wrap size={8} style={{ marginBottom: 8 }}>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('graduatedYearFilter')}</Typography.Text>
+          <Select
+            size="small" style={{ width: 168 }}
+            value={filters.graduatedYear || undefined}
+            placeholder={t('graduatedYearAll')}
+            onChange={(v) => patch({ graduatedYear: v || '' })}
+            options={[
+              ...years.map(y => ({
+                value: y.graduated_year || NO_YEAR_SENTINEL,
+                label: (y.graduated_year ? t('graduatedYearLabel', { year: y.graduated_year })
+                  : t('graduatedYearUnmarked')) + ` · ${y.count}`,
+              })),
+              ...(years.length === 0 ? [{ value: NO_YEAR_SENTINEL, label: t('graduatedYearUnmarked') }] : []),
+            ]}
+          />
+          <Button size="small" onClick={() => void exportYear()}>{t('exportYearBtn')}</Button>
+          <Button size="small" danger onClick={restoreYear}>{t('restoreYearBtn')}</Button>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('graduatedYearHint')}</Typography.Text>
+        </Space>
+      )}
 
       {total > 0 && (
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>

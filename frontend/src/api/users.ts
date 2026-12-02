@@ -64,6 +64,8 @@ export interface UserQuery {
   keyword?: string;
   /** 学生状态：不传=仅在校生；graduated=仅毕业归档；all=全部 */
   status?: 'active' | 'graduated' | 'all';
+  /** V9.4 按毕业届筛选（如 '2026'）；传空串=无届标记的归档生 */
+  graduated_year?: string;
   grade?: string;
   class_id?: number;
   /** 0=管理员 1=教师 2=学生 */
@@ -80,6 +82,7 @@ export async function queryUsers(q: UserQuery = {}): Promise<{ users: UserItem[]
   const params: Record<string, string | number> = {};
   if (q.keyword?.trim()) params.keyword = q.keyword.trim();
   if (q.status) params.status = q.status;
+  if (q.graduated_year !== undefined) params.graduated_year = q.graduated_year;
   if (q.grade) params.grade = q.grade;
   if (q.class_id) params.class_id = q.class_id;
   if (q.role !== undefined && q.role !== null) params.role = q.role;
@@ -99,6 +102,8 @@ export interface UserStats {
   students: number;
   active_students: number;
   graduated: number;
+  /** V9.4 毕业归档按届分布（届=学年结束年） */
+  graduated_by_year?: Array<{ graduated_year: string; count: number }>;
   grades: Array<{ grade: string; count: number }>;
   classes: Array<{ class_id: number; grade: string; display_name: string; students: number }>;
 }
@@ -119,6 +124,19 @@ export async function updateUserRole(
 /** 恢复毕业归档账号为在校（仅管理员） */
 export async function restoreGraduatedUser(username: string): Promise<{ message: string }> {
   const { data } = await apiClient.post(`/api/users/${encodeURIComponent(username)}/restore`);
+  return data;
+}
+
+/** 按届（或按勾选账号）批量恢复毕业归档账号（仅管理员） */
+export async function restoreGraduatedBulk(params: {
+  graduated_year?: string;
+  usernames?: string[];
+  confirm?: boolean;
+}): Promise<{ message: string; restored: number }> {
+  const { data } = await apiClient.post('/api/users/graduated/restore-bulk', {
+    confirm: true,
+    ...params,
+  });
   return data;
 }
 
@@ -336,9 +354,15 @@ export async function importUsersStream(
   return readStream();
 }
 
-/** 导出用户为 CSV 文件 */
-export async function exportUsersCsv(keyword?: string): Promise<void> {
-  const params = keyword ? `?keyword=${encodeURIComponent(keyword)}` : '';
+/** 导出用户为 CSV 文件（可按毕业归档届别导出） */
+export async function exportUsersCsv(
+  keyword?: string, opts: { status?: string; graduated_year?: string } = {},
+): Promise<void> {
+  const sp = new URLSearchParams();
+  if (keyword) sp.set('keyword', keyword);
+  if (opts.status) sp.set('status', opts.status);
+  if (opts.graduated_year !== undefined) sp.set('graduated_year', opts.graduated_year);
+  const params = sp.toString() ? `?${sp.toString()}` : '';
   // 先用默认 responseType 请求，成功再转 blob 下载
   const response = await apiClient.get(`/api/users/export${params}`, {
     responseType: 'arraybuffer',
@@ -350,7 +374,46 @@ export async function exportUsersCsv(keyword?: string): Promise<void> {
   downloadBlob(blob, filename);
 }
 
-// ── 批量升年级 ──
+// ── 批量升年级（V9.4：预检计划 / 执行 / 运行记录 / 按次回滚）──
+
+/** 预检告警：blocking 必须处理，warn 需确认，info 仅说明 */
+export interface PromotionWarning {
+  level: 'blocking' | 'warn' | 'info';
+  code: string;
+  text: string;
+}
+
+/** 班级对位移（数据表随迁的单位） */
+export interface PromotionMove {
+  from_grade: string;
+  from_grade_id: number;
+  from_class: string;
+  from_class_id: number | null;
+  from_display: string;
+  to_grade: string;
+  to_grade_id: number;
+  to_class: string;
+  to_class_id: number | null;
+  to_display: string;
+  to_class_missing: boolean;
+  to_class_will_create: boolean;
+  students: number;
+}
+
+export interface PromotionRunBrief {
+  id: number;
+  operator_username: string;
+  direction: 'up' | 'down';
+  school_year: string;
+  graduation_year: string;
+  students_affected: number;
+  archived_students: number;
+  restored_students: number;
+  classes_created: number;
+  created_at: string;
+  rolled_back_at?: string | null;
+  rolled_back_by?: string | null;
+}
 
 export interface GradePromotionPreview {
   promotion_map: Record<string, string | null>;
@@ -362,52 +425,117 @@ export interface GradePromotionPreview {
     next_grade: string | null;
     next_grade_id: number | null;
   }>;
+  /** 仅在校生（已归档毕业生不再混入计数） */
   total_students: number;
+  archived_students?: number;
+  skipped?: string[];
+  moves?: PromotionMove[];
+  missing_classes?: PromotionMove[];
+  classes_to_create?: Array<{ grade_id: number; grade: string; name: string; display_name: string; students: number }>;
+  /** 预计随迁的数据行数（按表） */
+  data_rows?: Record<string, number>;
+  teacher_rows?: number;
+  warnings?: PromotionWarning[];
+  school_year?: string;
+  school_year_label?: string;
+  /** 本届毕业年份 = 学年结束年 */
+  graduation_year?: string;
+  last_run?: PromotionRunBrief | null;
+  already_run_this_year?: boolean;
+}
+
+export interface PromotionConflict {
+  table: string;
+  grade?: string;
+  cls?: string;
+  count: number;
+  text?: string;
 }
 
 export interface GradePromotionResult {
   success: boolean;
   direction: 'up' | 'down';
+  dry_run?: boolean;
+  run_id?: number | null;
+  school_year?: string;
+  graduation_year?: string;
   promoted: Record<string, number>;
   not_moved: Record<string, number>;
   updated_users: number;
   updated_scores: number;
   updated_rollcall: number;
+  data_rows?: Record<string, number>;
   errors: string[];
   skipped?: string[];
-  /** 毕业归档统计（direction=up 时毕业年级自动归档） */
+  /** 毕业年级自动归档统计 */
   graduated?: Record<string, number>;
   /** 降级时恢复的毕业归档账号数 */
   restored?: number;
-  /** 同名班级匹配失败人数（新年级未建班，class_id 已置空待归班） */
+  /** 恢复口径：last_run=只恢复最近一批；legacy_all=旧数据退回全量 */
+  restore_mode?: string;
+  /** 同名班级匹配失败且未自动建班的人数（class_id 已置空待归班） */
   unmatched_class?: number;
+  classes_created?: number;
+  teacher_assignments_moved?: number;
+  teacher_assignments_merged?: number;
+  conflicts?: PromotionConflict[];
+  warnings?: PromotionWarning[];
 }
 
-/** 预览升年级影响范围 */
-export async function previewPromoteGrades(): Promise<GradePromotionPreview> {
-  const { data } = await apiClient.get('/api/users/promote-grades/preview');
+export interface PromotionOptions {
+  sync_scores?: boolean;
+  sync_rollcall?: boolean;
+  sync_activities?: boolean;
+  sync_teacher_scope?: boolean;
+  match_class?: boolean;
+  auto_create_classes?: boolean;
+  allow_repeat_this_year?: boolean;
+  dry_run?: boolean;
+}
+
+/** 升/降级预检（只读）：返回的就是后端将要做的 */
+export async function previewPromoteGrades(direction: 'up' | 'down' = 'up'): Promise<GradePromotionPreview> {
+  const { data } = await apiClient.get('/api/users/promote-grades/preview', { params: { direction } });
   return data;
 }
 
 /** 执行批量升年级 */
-export async function executePromoteGrades(params: {
-  sync_scores?: boolean;
-  sync_rollcall?: boolean;
-  match_class?: boolean;
-  confirm: boolean;
-}): Promise<GradePromotionResult> {
-  const { data } = await apiClient.post('/api/users/promote-grades', params);
+export async function executePromoteGrades(
+  options: PromotionOptions & { confirm: boolean },
+): Promise<GradePromotionResult> {
+  const { data } = await apiClient.post('/api/users/promote-grades', options);
   return data;
 }
 
 /** 反向降级（升年级的逆操作） */
-export async function reversePromoteGrades(params: {
-  sync_scores?: boolean;
-  sync_rollcall?: boolean;
-  match_class?: boolean;
-  confirm: boolean;
-}): Promise<GradePromotionResult> {
-  const { data } = await apiClient.post('/api/users/promote-grades/reverse', params);
+export async function reversePromoteGrades(
+  options: PromotionOptions & { confirm: boolean },
+): Promise<GradePromotionResult> {
+  const { data } = await apiClient.post('/api/users/promote-grades/reverse', options);
+  return data;
+}
+
+export interface PromotionRun extends PromotionRunBrief {
+  options?: PromotionOptions;
+  summary?: Record<string, any>;
+}
+
+/** 升/降级运行记录（审计 + 回滚入口） */
+export async function listPromotionRuns(limit = 20): Promise<PromotionRun[]> {
+  const { data } = await apiClient.get<{ runs: PromotionRun[] }>('/api/users/promote-grades/runs', {
+    params: { limit },
+  });
+  return data.runs || [];
+}
+
+/** 按次回滚：只撤销这一次运行 */
+export async function rollbackPromotionRun(runId: number): Promise<{
+  success: boolean; run_id: number; users_restored: number;
+  teacher_legacy_restored?: number; data_rows?: Record<string, number>;
+  teacher_assignments_restored?: boolean; unplaceable_moves?: number;
+  conflicts?: PromotionConflict[]; notes?: string[]; message: string;
+}> {
+  const { data } = await apiClient.post(`/api/users/promote-grades/${runId}/rollback`, { confirm: true });
   return data;
 }
 
