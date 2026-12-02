@@ -1375,8 +1375,19 @@ def _move_where_clauses(cols: set[str], mv: dict[str, Any]) -> list[tuple[str, l
     names = [n for n in (mv.get("from_names") or []) if n]
     if has_cname and names:
         ph = ",".join(["?"] * len(names))
-        if has_gid:
-            out.append((f"grade_id=? AND class_name IN ({ph})", [mv["from_grade_id"], *names]))
+        if has_cid:
+            # S2 只兜 class_id 为空的历史行：不加这个条件会与 S1 命中同一批行，
+            # 既重复计数（预览里 scores 会显示成两倍），也可能把已归位的行再搬一次
+            if has_gid:
+                out.append((f"grade_id=? AND class_id IS NULL AND class_name IN ({ph})",
+                            [mv["from_grade_id"], *names]))
+            else:
+                out.append((f"class_id IS NULL AND class_name IN ({ph})", names))
+        elif has_gid and "grade" in cols:
+            out.append((f"grade=? AND class_name IN ({ph})", [mv["from_grade"], *names]))
+            # 年级 FK 与班级 FK 同时缺失的更老数据，靠文本键兜住
+            out.append((f"grade_id IS NULL AND grade=? AND class_name IN ({ph})",
+                        [mv["from_grade"], *names]))
         elif "grade" in cols:
             out.append((f"grade=? AND class_name IN ({ph})", [mv["from_grade"], *names]))
     if not out:
