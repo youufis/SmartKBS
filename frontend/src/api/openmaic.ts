@@ -29,9 +29,65 @@ export interface OpenmaicClassroom {
   last_error?: string;
   queue_position?: number;
   material_count?: number;
+  /** 知识库素材增强：'' | ready | no_hits | timeout | disabled | failed | upload_failed | off */
+  kb_state?: string;
+  kb_chars?: number;
+  kb_docs?: number;
+  kb_refs?: OpenmaicKbRef[];
   created_at?: number;
   updated_at?: number;
   finished_at?: number;
+}
+
+/** 知识库资料包里的一条出处（〔资料n〕编号与素材正文、教案导出三处一致） */
+export interface OpenmaicKbRef {
+  no: number;
+  doc_name: string;
+  title?: string;
+  score: number;
+  /** cloud=百炼知识库，local=本地文库 */
+  source: string;
+  chars?: number;
+}
+
+/** GET /status 的 kb 段：前端据此决定「知识库增强」开关是否可点、默认值跟谁 */
+export interface OpenmaicKbInfo {
+  enhance_default: boolean;
+  cloud_ready: boolean;
+  cloud_reason?: string;
+  local_ready: boolean;
+  ready: boolean;
+  max_chars: number;
+  multi_query: number;
+  slot_reserve: boolean;
+  material_order: string;
+  timeout_ms: number;
+}
+
+/** POST /classrooms 返回的 kb 摘要（正文不进响应，只在盘上） */
+export interface OpenmaicKbSummary {
+  state?: string;
+  chars?: number;
+  docs?: number;
+  ms?: number;
+  query?: string;
+  error?: string;
+}
+
+/** POST /kb-preview：只检索+渲染，不上传、不入库、不占额度 */
+export interface OpenmaicKbPreview {
+  status: string;
+  state: string;
+  chars: number;
+  docs: number;
+  ms: number;
+  query: string;
+  error: string;
+  refs: OpenmaicKbRef[];
+  markdown: string;
+  name: string;
+  max_chars: number;
+  material_order: string;
 }
 
 export interface OpenmaicMaterialFormat {
@@ -98,6 +154,7 @@ export interface OpenmaicStatus {
   caps?: Record<string, boolean> | null;
   cloud_stages?: number | null;
   material_formats?: string[];
+  kb?: OpenmaicKbInfo;
 }
 
 export const openmaicApi = {
@@ -117,9 +174,17 @@ export const openmaicApi = {
     apiClient.post<{ status: string; checked: number; updated: number }>(
       '/api/openmaic/reconcile').then(r => r.data),
 
-  create: (requirement: string, course_node_id?: number | null, material_ids?: string[]) =>
-    apiClient.post<{ status: string; classroom: OpenmaicClassroom }>(
-      '/api/openmaic/classrooms', { requirement, course_node_id, material_ids }).then(r => r.data.classroom),
+  /** kb_enhance：true/false 显式覆盖，undefined=跟随系统配置 */
+  create: (requirement: string, course_node_id?: number | null, material_ids?: string[],
+           kb_enhance?: boolean) =>
+    apiClient.post<{ status: string; classroom: OpenmaicClassroom; kb?: OpenmaicKbSummary }>(
+      '/api/openmaic/classrooms',
+      { requirement, course_node_id, material_ids, kb_enhance }).then(r => r.data),
+
+  /** 预览知识库资料包：看会喂给云端哪些教材原文（不占生成额度，本地腿冷启动可能十几秒） */
+  kbPreview: (requirement: string) =>
+    apiClient.post<OpenmaicKbPreview>('/api/openmaic/kb-preview', { requirement },
+      { timeout: 60000 }).then(r => r.data),
 
   /** 附件生成课堂：先问云端支持哪些格式/上限，再据此校验与 accept */
   materialCaps: () =>

@@ -2104,5 +2104,22 @@
   "field_OPENMAIC_API_KEY": "访问码",
   "field_OPENMAIC_API_KEY_desc": "可为空：填写则优先使用（保存即生效）；留空回落系统环境变量 OPENMAIC_API_KEY",
   "field_OPENMAIC_API_KEY_tip": "在 open.maic.chat → 右上角账号 → 访问码设置 生成（sk- 开头）。保存后仅脱敏显示（****尾4位）；本页填写优先，清空本页值后改用环境变量。云端额度：每码每日 10 次、同时最多 2 个任务。",
-  "ph_OPENMAIC_API_KEY": "sk- 开头；留空=用环境变量"
+  "ph_OPENMAIC_API_KEY": "sk- 开头；留空=用环境变量",
+  "field_OPENMAIC_KB_ENHANCE": "生成课堂时检索知识库并挂为素材",
+  "field_OPENMAIC_KB_ENHANCE_desc": "提交互动课堂需求时先检索教师知识库，把命中的教材原文打包成一份 Markdown 素材随任务提交，让云端的场景、例题与随堂题贴着老师自己用的书走",
+  "field_OPENMAIC_KB_ENHANCE_tip": "检索在提交时完成、素材在真正发给云端前上传（云端素材只有 24 小时有效期，排到次日的任务不会拿着过期标识去提交）。知识库未启用、没命中、检索超时都会自动跳过，不影响生成，也不额外消耗每日额度。注意：开启后教材原文片段也会出网到上面的服务地址。教师端「互动课堂」页可逐次关掉。",
+  "field_OPENMAIC_KB_MAX_CHARS": "资料包正文字数上限",
+  "field_OPENMAIC_KB_MAX_CHARS_desc": "教材参考素材的正文预算（800~30000，默认 6000）。太小贴不住整节内容，太大会稀释需求本身",
+  "field_OPENMAIC_KB_MIN_SCORE": "资料包相关度下限",
+  "field_OPENMAIC_KB_MIN_SCORE_desc": "低于此相关度的检索片段不进资料包（0~1，默认 0.55；云端与本地两条腿共用，另有 0.30 硬地板）",
+  "field_OPENMAIC_KB_MULTI_QUERY": "检索路数",
+  "field_OPENMAIC_KB_MULTI_QUERY_desc": "1=只用整句检索词（默认，最快）；2~4 会把需求按标点切句多查几路补召回，延迟叠加、更容易撞超时",
+  "field_OPENMAIC_KB_TIMEOUT_MS": "资料包检索总超时",
+  "field_OPENMAIC_KB_TIMEOUT_MS_desc": "超时即放弃增强、照原需求提交（2000~30000，默认 8000）",
+  "field_OPENMAIC_KB_SLOT_RESERVE": "为资料包预留素材槽",
+  "field_OPENMAIC_KB_SLOT_RESERVE_desc": "云端单个任务最多 5 个素材。开启后资料包固定占 1 个，手工附件上限随之变为 4 个，避免附件把知识库素材挤掉",
+  "field_OPENMAIC_KB_MATERIAL_ORDER": "资料包在素材列表中的位置",
+  "field_OPENMAIC_KB_MATERIAL_ORDER_desc": "云端按给定顺序把素材当源文档。资料包短小且是事实锚点，默认放最前，不被大附件淹没",
+  "optOmaiKbOrderFirst": "最前（默认）",
+  "optOmaiKbOrderLast": "最后"
 }

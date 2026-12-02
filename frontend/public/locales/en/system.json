@@ -2104,5 +2104,22 @@
   "field_OPENMAIC_API_KEY": "Access code",
   "field_OPENMAIC_API_KEY_desc": "Optional: value here takes priority (effective on save); leave empty to fall back to system env var OPENMAIC_API_KEY",
   "field_OPENMAIC_API_KEY_tip": "Generate at open.maic.chat → account → Access Code settings (starts with sk-). Stored masked (****last4). Env var is used only when this field is empty. Cloud limits: 10/day, 2 concurrent per code.",
-  "ph_OPENMAIC_API_KEY": "starts with sk-; empty = use env var"
+  "ph_OPENMAIC_API_KEY": "starts with sk-; empty = use env var",
+  "field_OPENMAIC_KB_ENHANCE": "Attach knowledge-base excerpts as classroom material",
+  "field_OPENMAIC_KB_ENHANCE_desc": "When submitting an AI classroom requirement, search the teacher knowledge base first and package the matched textbook excerpts as one Markdown material sent with the job, so scenes, examples and quizzes follow the teacher’s own book",
+  "field_OPENMAIC_KB_ENHANCE_tip": "Retrieval runs at submit time; the material is uploaded right before dispatch (cloud materials live 24h, so a job queued to the next day never carries a stale id). If the knowledge base is off, empty or slow, enhancement is skipped and generation proceeds unchanged with no extra quota. Note: textbook excerpts then also leave the network to the base URL above. Teachers can turn it off per submission on the AI Classroom page.",
+  "field_OPENMAIC_KB_MAX_CHARS": "Digest character budget",
+  "field_OPENMAIC_KB_MAX_CHARS_desc": "Character budget for the reference material (800-30000, default 6000). Too small misses the section, too large dilutes the requirement",
+  "field_OPENMAIC_KB_MIN_SCORE": "Digest relevance floor",
+  "field_OPENMAIC_KB_MIN_SCORE_desc": "Excerpts below this score are dropped from the digest (0-1, default 0.55; shared by both legs, hard floor 0.30)",
+  "field_OPENMAIC_KB_MULTI_QUERY": "Retrieval passes",
+  "field_OPENMAIC_KB_MULTI_QUERY_desc": "1 = single whole-requirement query (default, fastest); 2-4 also split the requirement on punctuation for broader recall, at the cost of latency and more timeouts",
+  "field_OPENMAIC_KB_TIMEOUT_MS": "Digest retrieval timeout",
+  "field_OPENMAIC_KB_TIMEOUT_MS_desc": "On timeout enhancement is skipped and the job submits as-is (2000-30000, default 8000)",
+  "field_OPENMAIC_KB_SLOT_RESERVE": "Reserve a material slot for the digest",
+  "field_OPENMAIC_KB_SLOT_RESERVE_desc": "The cloud allows up to 5 materials per job. When on, the digest takes one slot and manual attachments cap at 4, so attachments never crowd out the knowledge base",
+  "field_OPENMAIC_KB_MATERIAL_ORDER": "Digest position in materialIds",
+  "field_OPENMAIC_KB_MATERIAL_ORDER_desc": "The cloud treats materials as source documents in the given order. The digest is short and factual, so it goes first by default instead of being buried behind large attachments",
+  "optOmaiKbOrderFirst": "First (default)",
+  "optOmaiKbOrderLast": "Last"
 }

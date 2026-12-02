@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from backend.plugins.openmaic import client, config as cfg, db
+from backend.plugins.openmaic import client, config as cfg, db, kb_bridge
 
 logger = logging.getLogger("smartkbs.plugins.openmaic")
 
@@ -59,6 +59,11 @@ def public_row(row: dict, position: int | None = None) -> dict:
         "view_count", "viewer_count", "cloud_view_count", "reconciled_at", "title")}
     out["engine"] = "openmaic"
     out["material_count"] = len(_material_ids(row))
+    # 知识库素材增强：状态 + 规模 + 出处（前端据此显示 📚 标签与预览）
+    out["kb_state"] = str(row.get("kb_state") or "")
+    out["kb_chars"] = int(row.get("kb_chars") or 0)
+    out["kb_docs"] = int(row.get("kb_docs") or 0)
+    out["kb_refs"] = _kb_refs(row)
     if position is not None:
         out["queue_position"] = position
     return out
@@ -76,10 +81,27 @@ def queue_position(row_id: str) -> int | None:
 
 async def enqueue(requirement: str, owner_user: str, owner_name: str,
                   course_node_id: int | None = None,
-                  material_ids: list[str] | None = None) -> dict:
+                  material_ids: list[str] | None = None,
+                  kb: dict | None = None) -> dict:
+    """kb：kb_bridge.build() 的产物（含 markdown 正文）。
+
+    正文在这里落盘，但 materialId 要等到 dispatch 前才申请 —— 上游素材只有 24h
+    有效期，当日额度用尽排到次日的任务不能拿着过期 id 去提交。
+    """
     refs = json.dumps([m for m in (material_ids or []) if str(m).strip()], ensure_ascii=False)
+    pack = dict(kb or {})
+    md = str(pack.pop("markdown", "") or "")
+    if pack.get("state"):
+        logger.info(f"[openmaic] 知识库增强 state={pack.get('state')} chars={pack.get('chars')} "
+                    f"docs={pack.get('docs')} ms={pack.get('ms')} err={str(pack.get('error') or '')[:120]}")
     row_id = db.insert_row(requirement, owner_user, owner_name, course_node_id,
-                           refs if material_ids else "")
+                           refs if material_ids else "", pack or None)
+    if md:
+        try:
+            await asyncio.to_thread(kb_bridge.write_digest, row_id, md)
+        except Exception as e:
+            logger.warning(f"[openmaic] 资料包正文落盘失败 {row_id}: {e}")
+            db.update_row(row_id, kb_state=kb_bridge.FAILED, kb_chars=0, kb_docs=0)
     ensure_poller()
     row = db.get_row(row_id)
     if row is None:
@@ -157,9 +179,10 @@ async def _dispatch_queued() -> None:
             _set(row, last_error="今日额度已用完，排队至次日自动提交")
             break
         try:
-            material_ids = _material_ids(row)
+            material_ids, kb_id = await asyncio.to_thread(_submit_ids, row)
             b = await asyncio.to_thread(client.submit_generation,
-                                        row["requirement"], material_ids)
+                                        kb_bridge.with_directive(row["requirement"], kb_id),
+                                        material_ids)
         except client.MaicError as e:
             if e.kind in (client.KIND_AUTH, client.KIND_CONFIG):
                 _set(row, last_error=e.message)     # 需要人介入：停在队列里，明确原因
@@ -250,12 +273,17 @@ async def _on_success(row: dict) -> None:
             logger.warning(f"[openmaic] 归档失败 {row['id']}: {e}")
             _set(db.get_row(row["id"]) or row, archive_state="failed")
             await _broadcast(db.get_row(row["id"]))
-    # 素材清理（P3 素材桥启用后生效；上游 24h TTL 兜底）
-    for mid in _material_ids(row):
+    # 素材清理（上游 24h TTL 兜底）：老师的手工附件 + 知识库资料包。
+    # 删失败要留痕：刚生成完就删，云端可能还占着这个素材（实测见过没删掉的），
+    # 静默 pass 会让人以为已经清了 —— 教材原文在云端多留一天是要给人看的。
+    to_clean = _material_ids(row)
+    if row.get("kb_material_id"):
+        to_clean.append(str(row["kb_material_id"]))
+    for mid in [x for x in to_clean if x]:
         try:
             await asyncio.to_thread(client.delete_material, mid)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.info(f"[openmaic] 素材 {mid} 未清理（{type(e).__name__}），交由云端 24h TTL 回收")
 
 
 def archive_doc(row_id: str) -> str:
@@ -286,6 +314,32 @@ def archive_doc(row_id: str) -> str:
          **({"title": cloud_title} if cloud_title else {}))
     logger.info(f"[openmaic] 正文归档完成 {row_id} scenes={len(ids)}")
     return str(out)
+
+
+def _submit_ids(row: dict) -> tuple[list[str], str]:
+    """组装 materialIds：资料包在真正提交前才上传，失败不拦生成（额度只有 10 次/天）。
+
+    返回 (最终 materialIds, 知识库素材 id)；后者用来决定要不要给需求追加"教材依据"指令。
+    """
+    attach = _material_ids(row)
+    kb_id = str(row.get("kb_material_id") or "")
+    if str(row.get("kb_state") or "") == kb_bridge.READY and not kb_id:
+        mid, err = kb_bridge.upload(row)
+        if mid:
+            kb_id = mid
+            db.update_row(row["id"], kb_material_id=mid)
+        else:
+            db.update_row(row["id"], kb_state=kb_bridge.UPLOAD_FAILED)
+            logger.warning(f"[openmaic] 知识库素材上传失败 {row['id']}：{err}，本课按原需求生成")
+    return kb_bridge.order_ids(kb_id, attach), kb_id
+
+
+def _kb_refs(row: dict) -> list[dict]:
+    try:
+        refs = json.loads(row.get("kb_refs") or "[]")
+        return refs if isinstance(refs, list) else []
+    except Exception:
+        return []
 
 
 def _material_ids(row: dict) -> list[str]:
