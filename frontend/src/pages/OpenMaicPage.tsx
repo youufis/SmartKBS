@@ -346,7 +346,7 @@ export default function OpenMaicPage() {
     setSyncing(true)
     try {
       const r = await openmaicApi.reconcile()
-      message.success(t('syncDone2', '已对账 {{checked}} 节，更新 {{updated}} 条', { checked: r.checked ?? 0, updated: r.updated ?? 0 }))
+      message.success(t('syncDone', { checked: r.checked ?? 0, updated: r.updated ?? 0 }))
       refresh()
     } catch (e: any) {
       message.error(e?.response?.data?.detail || t('syncFail', '对账失败'))

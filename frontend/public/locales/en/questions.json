@@ -572,13 +572,11 @@
     "unlockedBadges": "Unlocked this run:"
   },
   "Failed": "Removed a wrong answer!",
-  "LIFELINENAMEStype": "\"{{name}}\" has been used",
   "SVG": "SVG image deleted",
   "Success": "Updated successfully",
   "eresponsedatadetailAIFailed": "AI generation failed",
   "eresponsedatadetailFailed": "Failed to use lifeline",
   "eresponsedatadetailSVGFailed": "SVG generation failed",
-  "operationSuccess": "AI successfully generated {{saved}}/{{total}} questions",
   "optionKeyPlaceholder": "Key (e.g. A)",
   "optionValuePlaceholder": "Option text (supports $...$ formulas)",
   "explanationPreview": "Explanation preview",

@@ -108,7 +108,7 @@
   "viewsTip": "Cloud total views (auto-reconciled every 15 min)",
   "viewsTip2": "Student access stats ({{n}} views / {{u}} students, auto-reconciled every 15 min)",
   "phTitle": "Unreplaced placeholders",
-  "phBody": "{n} brace placeholders found (e.g. {first}). Go back to replace them (selection is focused for typing), or strip braces and submit as-is.",
+  "phBody": "{{n}} brace placeholders found (e.g. {{first}}). Go back to replace them (selection is focused for typing), or strip braces and submit as-is.",
   "phOk": "Strip braces & submit",
   "phBack": "Back to edit",
   "took": "Took {{t}}",

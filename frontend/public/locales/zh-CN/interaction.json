@@ -107,7 +107,6 @@
   "noStudentRecord": "该学生暂无用户名记录",
   "loadLoginDetailFailed": "加载登录明细失败",
   "Failed": "加载抢答活动列表失败",
-  "operationSuccess": "房间「${data.title}」创建成功！房间码：${data.room_code}",
   "errresponsedatadetailFailed": "err.response?.data?.detail || 启动失败",
   "pleaseHint": "请输入房间码",
   "enterJoinCode": "请输入加入码",

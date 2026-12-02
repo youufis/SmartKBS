@@ -139,7 +139,7 @@
   "statsOnlyActive": "Only students with usage",
   "sharesSearchPh": "Search student or title",
   "sharesNoMatch": "No matching shares",
-  "sharesTotal": "{{n} total",
+  "sharesTotal": "{{n}} total",
   "storageLoadFail": "Failed to load storage data",
   "storageAdminOnly": "The storage panel is admin-only.",
   "storageActive": "Active assets",
