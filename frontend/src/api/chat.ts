@@ -16,6 +16,8 @@ export interface UsageInfo {
   chat_mode?: 'llm' | 'kb' | 'kb_local';
   /** 直连大模型时实际应答的引擎：cloud=百炼，local=Ollama，hybrid=本地优先（故障回落云端） */
   engine?: 'cloud' | 'local' | 'hybrid';
+  /** AI 联网问答总闸（管理端 AI_WEB_SEARCH_ENABLED）：关闭时前端不出现「联网」开关 */
+  web_search_enabled?: boolean;
 }
 
 /** 获取当前用户的每日用量 */
@@ -49,6 +51,8 @@ export interface ChatParams {
   file_paths?: string[];
   session_id?: string | null;
   context_enhance?: boolean;
+  /** 「联网」开关：需管理端总闸打开后服务端才受理；关闭态服务端直接忽略 */
+  web_search?: boolean;
   // V6.9：use_agent / rag_enabled 已废弃——聊天链路由系统配置全局裁决，服务端忽略客户端值
 }
 
