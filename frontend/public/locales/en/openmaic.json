@@ -235,5 +235,6 @@
   "kbStDisabled": "Knowledge base off",
   "kbStFailed": "Digest build failed",
   "kbStUploadFailed": "Material upload failed",
-  "kbStOff": "Enhancement off"
+  "kbStOff": "Enhancement off",
+  "kbPrevDocs": "{{first}}… and {{n}} docs"
 }

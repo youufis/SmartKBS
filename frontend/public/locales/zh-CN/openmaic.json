@@ -235,5 +235,6 @@
   "kbStDisabled": "知识库未启用",
   "kbStFailed": "资料包生成失败",
   "kbStUploadFailed": "素材上传失败",
-  "kbStOff": "未启用增强"
+  "kbStOff": "未启用增强",
+  "kbPrevDocs": "《{{first}}》等 {{n}} 篇"
 }

@@ -98,11 +98,11 @@ def _cap(s: str, n: int) -> str:
     return s if len(s) <= n else s[:n] + "…"
 
 
-def _unwrap(text: str) -> tuple[str, str, str]:
-    """拆百炼包裹；不是这个格式就退回 ("", "", 原文)。"""
+def _unwrap(text: str) -> tuple[str, str, str] | None:
+    """拆百炼包裹；不是这个格式返回 None（正文原样保留）。"""
     m = _WRAP.match((text or "").strip())
     if not m:
-        return "", "", (text or "").strip()
+        return None
     return _clean_ws(m.group("doc")), _clean_ws(m.group("title")), m.group("body").strip()
 
 
@@ -111,9 +111,10 @@ def normalize(chunk: dict, source: str) -> dict:
     doc = _clean_ws(str(chunk.get("doc_name") or ""))
     title = _clean_title(str(chunk.get("title") or ""))
     body = str(chunk.get("text") or "").strip()
-    d2, t2, b2 = _unwrap(body)
-    if b2:
-        body = b2                      # 剥掉包裹后的纯正文
+    w = _unwrap(body)
+    if w is not None:
+        d2, t2, b2 = w
+        body = b2                      # 剥壳后的纯正文；包裹里没正文就留空，交给下游丢弃
         doc = doc or d2
         title = title or t2
     return {"doc": doc or _DOC_NAME_FALLBACK, "title": _clean_title(title), "body": body,
@@ -127,11 +128,16 @@ def _left(deadline: float) -> float:
 
 
 _last_cloud_ok = 0.0      # 最近一次云端检索成功的时间戳（保温判断用）
+_last_warm_try = 0.0      # 最近一次保温尝试（不是成功）的时间戳
 _WARM_AFTER = 300.0    # 距上次成功超过 5 分钟就焐一次：首查要付 TLS + 服务端冷启动（实测 8s+）
+_WARM_MIN_GAP = 180.0  # 保温最少间隔：云端一直失败时，不能跟着 status 每 15s 重打一次、刷爆日志
 
 
 def leg_cloud(query: str, deadline: float) -> tuple[list[dict], str]:
-    """百炼知识检索。返回 (片段, 错误)；未就绪返回 ([], "disabled")。"""
+    """百炼知识检索。返回 (片段, 错误原因)；未就绪返回 ([], "disabled")。
+
+    错误原因不带腿名前缀 —— 由 _await 统一加，避免界面出现 "cloud:cloud:TimeoutException"。
+    """
     global _last_cloud_ok
     try:
         from backend import bailian_kb
@@ -142,7 +148,7 @@ def leg_cloud(query: str, deadline: float) -> tuple[list[dict], str]:
         _last_cloud_ok = time.time()
         return [normalize(c, "cloud") for c in nodes if str(c.get("text") or "").strip()], ""
     except Exception as e:
-        return [], f"cloud:{type(e).__name__}"
+        return [], type(e).__name__
 
 
 def leg_local(query: str, deadline: float) -> tuple[list[dict], str]:
@@ -154,7 +160,7 @@ def leg_local(query: str, deadline: float) -> tuple[list[dict], str]:
         hits, _stat = local_kb.search(query)
         return [normalize(c, "local") for c in (hits or []) if str(c.get("text") or "").strip()], ""
     except Exception as e:
-        return [], f"local:{type(e).__name__}"
+        return [], type(e).__name__
 
 
 def merge_chunks(batches: list[list[dict]], floor: float) -> list[dict]:
@@ -338,10 +344,13 @@ def material_name(requirement: str) -> str:
     topic = _clean_ws(requirement or "")
     m = re.search(r"[《〈]([^》〉\n]{2,24})[》〉]", topic)
     if m:
-        stem = _cap(re.sub(r"\s+", "", m.group(1)), 24)
+        stem = re.sub(r"\s+", "", m.group(1))
     else:
-        keep = [ch for ch in topic if ch.isalnum() or "\u4e00" <= ch <= "\u9fff"]
-        stem = "".join(keep)[:12]
+        stem = "".join(ch for ch in topic if ch.isalnum() or "\u4e00" <= ch <= "\u9fff")[:12]
+    # 这个字符串会进 X-Material-Filename 头（URL 编码后）并被云端当文件名用：
+    # 书名号里夹个 / 或 .. 就可能变成路径，一律换成空格再截断。
+    stem = re.sub(r'[\\/:*?"<>|..\x00-\x1f]+', " ", stem)
+    stem = _clean_ws(re.sub(r"\s+", " ", stem))[:24].strip(". ")
     return f"知识库教材参考-{stem or '课堂'}.md"
 
 
@@ -382,12 +391,25 @@ DIRECTIVE = ("【教材依据】本课必须以随任务提交的《教材参考
              "讲解与题目解析中标注〔资料n〕出处；资料包未覆盖的部分再按上面的需求自行编排。")
 
 
+# 老师那边限死 2000 字，云端文档没写 requirement 的长度上限 —— 不拿未知去赌：
+# 载荷一律不超过同一个 2000 字，放不下就换精简版，再放不下就干脆不加（宁可退回
+# "只挂素材"的弱效果，也不能让提交被云端以超长拒了、任务卡在队列里反复重试）。
+MAX_PAYLOAD_CHARS = 2000
+DIRECTIVE_SHORT = ("【教材依据】术语、定义、公式、例题与课后题请以随任务提交的"
+                   "《教材参考资料包》素材为事实依据，并标注〔资料n〕出处。")
+
+
 def with_directive(requirement: str, kb_id: str) -> str:
     """挂上了知识库素材，才在需求尾部加一句"以资料包为依据"。"""
     req = (requirement or "").strip()
-    if not kb_id or not req or DIRECTIVE.split("：")[0] in req:
+    if not kb_id or not req or "【教材依据】" in req:
         return req
-    return req + "\n\n" + DIRECTIVE
+    for tail in (DIRECTIVE, DIRECTIVE_SHORT):
+        if len(req) + 2 + len(tail) <= MAX_PAYLOAD_CHARS:
+            return req + "\n\n" + tail
+    logger.info(f"[openmaic] 需求已 {len(req)} 字，放不下教材依据指令（上限 {MAX_PAYLOAD_CHARS}），"
+                f"本次仅附素材")
+    return req
 
 
 # ── 编排 ──
@@ -453,7 +475,9 @@ def runtime_status(warm: bool = True) -> dict:
     # 保温：前端在这个页面会持续轮 status，顺手让云端别凉回去，
     # 老师点"生成"时检索就是热连接（结果丢弃，不产生计费）。
     # build() 里调用时传 warm=False —— 它马上要打真查询，别同时发两发。
-    if warm and time.time() - _last_cloud_ok > _WARM_AFTER:
+    global _last_warm_try
+    if warm and time.time() - _last_cloud_ok > _WARM_AFTER and time.time() - _last_warm_try > _WARM_MIN_GAP:
+        _last_warm_try = time.time()
         _Leg(leg_cloud, "知识库预热", time.time() + 6.0).start()
     cloud_ready, cloud_reason = False, ""
     try:

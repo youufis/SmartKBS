@@ -244,9 +244,20 @@ async def create_classroom(request: Request):
 
 
 def _kb_choice(body: dict) -> bool:
-    """kb_enhance 三态：不传=跟随系统配置，显式 true/false=老师本次的意愿。"""
+    """kb_enhance 三态：不传=跟随系统配置，显式 true/false=老师本次的意愿。
+
+    不直接 bool(v)：JSON 里 "false"/0/"0" 都会被 bool() 当成真，那会让界面取消勾选项
+    变成"照样增强"——老师明明关掉了，教材原文还是出了网，这是要出事的。
+    """
     v = (body or {}).get("kb_enhance")
     if v is None:
+        return bool(cfg.kb_enhance())
+    if isinstance(v, str):
+        s = v.strip().lower()
+        if s in ("", "0", "false", "no", "off"):
+            return False
+        if s in ("1", "true", "yes", "on"):
+            return True
         return bool(cfg.kb_enhance())
     return bool(v)
 

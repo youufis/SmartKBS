@@ -81,9 +81,13 @@ def new_id() -> str:
 
 def insert_row(requirement: str, owner_user: str, owner_name: str,
                course_node_id: int | None = None, material_refs: str = "",
-               kb: dict | None = None) -> str:
-    """kb 非空时一并写入知识库素材列，任务"出生即完整"，不给轮询器留半态窗口。"""
-    rid = new_id()
+               kb: dict | None = None, rid: str | None = None) -> str:
+    """kb 非空时一并写入知识库素材列，任务"出生即完整"，不给轮询器留半态窗口。
+
+    rid 由调用方预先生成时用之 —— 资料包正文按 row_id 定路径，必须先建好文件
+    再让这行可见，否则轮询器可能撞上"kb_state=ready 但正文还在写"的窗口。
+    """
+    rid = rid or new_id()
     ts = now_ms()
     kb = kb or {}
     with get_connection() as conn:
