@@ -37,6 +37,9 @@ pip/
 **/.pip/
 
 # ── Node ──
+# 3D 批量核对的临时页面目录（scripts/three_probe_page.py 默认写这里）
+frontend/public/__probe/
+
 node_modules/
 
 # ── 运行时 ──

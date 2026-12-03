@@ -773,6 +773,14 @@ def _localize_html(html: str) -> str:
 
                    "/vendor/chart.umd.js", html)
 
+    # three.js：内置的是 scripts/vendor_three.mjs 打的自打包全局包。
+
+    # 规则单独放 three_generator.localize_three_refs，避免「哪种写法算引了 three」有两套判断。
+
+    from backend.prompts.three_generator import localize_three_refs
+
+    html = localize_three_refs(html)
+
     return html
 
 def _log_resource_access(rel_path: str, username: str, role: int, path_parts: list[str], request: Request):

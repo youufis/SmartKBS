@@ -1,0 +1,19 @@
+{
+  "package": "three",
+  "version": "0.187.0",
+  "revision": "187",
+  "globalName": "THREE",
+  "format": "iife",
+  "addons": [
+    "OrbitControls",
+    "TransformControls",
+    "CSS2DRenderer",
+    "CSS2DObject",
+    "RoundedBoxGeometry"
+  ],
+  "file": "three.global.js",
+  "bytes": 796414,
+  "sha256": "541a179c3e181eb54569667cadb4d4f906ec5445b503e991b69a337c20b8ac9c",
+  "builtWith": "esbuild --bundle --format=iife --global-name=THREE --minify --target=es2020",
+  "builtAt": "2026-12-03T09:13:45Z"
+}
