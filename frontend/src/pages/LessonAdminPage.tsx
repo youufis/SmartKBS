@@ -1,0 +1,1258 @@
+/** 教师 · 本节课清单编排台（环节 + 条目 + 发布 + 授课推进） */
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  Alert, AutoComplete, Button, Card, Checkbox, Drawer, Empty, Input, InputNumber, Modal,
+  Pagination, Popconfirm, Progress, Radio, Select, Space, Tabs, Tag, Tooltip,
+} from 'antd'
+import {
+  ArrowDownOutlined, ArrowUpOutlined, CopyOutlined, DeleteOutlined, EditOutlined,
+  LinkOutlined, PlayCircleFilled, PlusOutlined, ReloadOutlined, RobotOutlined,
+  SearchOutlined, SettingOutlined, TeamOutlined, ExpandAltOutlined, CloseOutlined,
+} from '@ant-design/icons'
+import ActivityScopeSelector, { type ActivityScopeValue } from '../components/ActivityScopeSelector'
+import KnowledgePointSelect, { loadKnowledgePoints } from '../components/KnowledgePointSelect'
+import ResourcePickerModal from '../components/ResourcePickerModal'
+import * as api from '../api/lessonList'
+import type { ItemDraft, ManageList, ProgressResp, StageDraft, PickItem } from '../api/lessonList'
+import { stageSeedsFor, STAGE_TYPE_META, type StageType } from '../utils/lessonStageTemplates'
+import useSubjectOptions from '../hooks/useSubjectOptions'
+import { useAuthStore } from '../stores/authStore'
+import { useTranslation } from 'react-i18next'
+import { message } from '../utils/feedback'
+import { authedFileUrl } from '../api/client'
+
+interface EditorState {
+  id?: string
+  subject: string
+  title: string
+  note: string
+  scope: ActivityScopeValue
+  stages: StageDraft[]
+  items: ItemDraft[]
+  status: '' | 'draft' | 'active' | 'closed'
+}
+
+const KP_TYPE_LABELS: Record<string, string> = {
+  html: '课件', download: '文件', task: '作业', practice: '练习', interaction_quiz: '课堂测',
+  exam: '考试', discussion: '讨论', lesson_cast: 'AI讲演', quick_quiz: '抢答', poll: '投票',
+  whiteboard: '白板', code: '代码练习', news: '热点文章', canvas: '画布分享',
+}
+const KP_SUB_LABELS: Record<string, string> = {
+  courseware: '课件', animation: '动画讲解', quiz: '互动答题', course_practice: '课程练习',
+  chapter_practice: '章节练习', podcast: '播客', interactive: '实验交互', custom: '自定义页面',
+  activity: '互动活动', handout: '讲义纲要', openmaic: '互动课堂', other: '未归类',
+  img: '图片', video: '视频', audio: '音频', pdf: 'PDF', word: 'Word', excel: '表格',
+  ppt: '演示文稿', zip: '压缩包', text: '文本/代码',
+}
+
+const emptyScope = (): ActivityScopeValue => ({ target_scope: 'teacher_classes', target_grade: '', target_class: '', target_users: '' })
+
+
+const LessonAdminPage: React.FC = () => {
+  const { t } = useTranslation('lessonAdmin')
+  const { subjects, defaultSubject } = useSubjectOptions()
+  const user = useAuthStore((s) => s.user)
+  const isAdmin = user?.role === 'admin'
+
+  const [lists, setLists] = useState<ManageList[]>([])
+  const [loading, setLoading] = useState(true)
+  const [tab, setTab] = useState<'active' | 'draft' | 'closed'>('active')
+  const [kwFilter, setKwFilter] = useState('')
+  const [subjectFilter, setSubjectFilter] = useState<string | undefined>(undefined)
+  const [page, setPage] = useState(1)
+  const [editor, setEditor] = useState<EditorState | null>(null)
+  const [stageIdx, setStageIdx] = useState(0)
+
+  const [pickOpen, setPickOpen] = useState(false)
+  const [kpOpen, setKpOpen] = useState(false)
+  const [kpNames, setKpNames] = useState<string[]>([])
+  const [kpCandidates, setKpCandidates] = useState<PickItem[]>([])
+  const [kpChecked, setKpChecked] = useState<Record<string, boolean>>({})
+  const [kpLoading, setKpLoading] = useState(false)
+  const [linkOpen, setLinkOpen] = useState(false)
+  const [linkUrl, setLinkUrl] = useState('')
+  const [linkTitle, setLinkTitle] = useState('')
+  const [noteOpen, setNoteOpen] = useState(false)
+  const [noteTitle, setNoteTitle] = useState('')
+  const [noteMd, setNoteMd] = useState('')
+  const [itemEdit, setItemEdit] = useState<{ idx: number; title: string; instruction: string; minutes: number; required: boolean; done_kind: string } | null>(null)
+  const [stageAdd, setStageAdd] = useState<{ type: StageType; name: string; minutes: number } | null>(null)
+  const [dragIdx, setDragIdx] = useState<number | null>(null)
+  const [railWide, setRailWide] = useState<boolean>(() => {
+    try { return localStorage.getItem('lesson_rail_wide') === '1' } catch { return false }
+  })
+  const [aiOpen, setAiOpen] = useState(false)
+  const [aiIdea, setAiIdea] = useState('')
+  const [aiBusy, setAiBusy] = useState(false)
+  const [aiDraft, setAiDraft] = useState<api.AiDraft | null>(null)
+  const [aiChecked, setAiChecked] = useState<Record<string, boolean>>({})
+  const [aiApplyMode, setAiApplyMode] = useState<'merge' | 'replace'>('merge')
+  const [aiUndo, setAiUndo] = useState<EditorState | null>(null)
+  const [itemAiBusy, setItemAiBusy] = useState(false)
+  const [aiQuery, setAiQuery] = useState('')
+  const [aiRec, setAiRec] = useState<api.PickItem[]>([])
+  const [publishOpen, setPublishOpen] = useState(false)
+  const [progKw, setProgKw] = useState('')
+  const [progStatus, setProgStatus] = useState<'all' | 'done' | 'undone'>('all')
+  const [progGrade, setProgGrade] = useState<string | undefined>(undefined)
+  const [progClass, setProgClass] = useState<string | undefined>(undefined)
+  const [progPage, setProgPage] = useState(1)
+  const [noteBusy, setNoteBusy] = useState(false)
+  const [titleKps, setTitleKps] = useState<{ value: string; subject?: string }[]>([])
+  const [stageTpl, setStageTpl] = useState<Record<string, { type: StageType; name: string; minutes: number }[]>>({})
+  const [tplOpen, setTplOpen] = useState(false)
+  const [tplSubject, setTplSubject] = useState('')
+  const [tplStages, setTplStages] = useState<{ type: StageType; name: string; minutes: number }[]>([])
+  const [tplBusy, setTplBusy] = useState(false)
+
+  useEffect(() => {
+    api.getTemplates()
+      .then(({ templates }) => {
+        const m: Record<string, { type: StageType; name: string; minutes: number }[]> = {}
+        templates.forEach((x) => { m[x.subject] = x.stages })
+        setStageTpl(m)
+      })
+      .catch(() => { /* 忽略 */ })
+  }, [])
+
+  useEffect(() => {
+    loadKnowledgePoints()
+      .then((opts) => setTitleKps(opts.map((o) => ({ value: o.value, subject: o.subject }))))
+      .catch(() => { /* 忽略 */ })
+  }, [])
+  const [aiRecBusy, setAiRecBusy] = useState(false)
+  const [progress, setProgress] = useState<ProgressResp | null>(null)
+  const [progressLoading, setProgressLoading] = useState(false)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    try {
+      const { lists: rows } = await api.getManage()
+      setLists(rows || [])
+    } catch {
+      message.error('加载清单失败')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => { load() }, [load])
+
+  const openCreate = () => {
+    const subject = defaultSubject || subjects[0] || ''
+    const tpl = stageTpl[subject]
+    const seeds = tpl && tpl.length ? tpl.map((x) => ({ ...x })) : stageSeedsFor(subject)
+    setAiUndo(null)
+    setEditor({
+      subject,
+      title: '',
+      note: '',
+      scope: emptyScope(),
+      stages: seeds.map((s) => ({ type: s.type, name: s.name, minutes: s.minutes })),
+      items: [],
+      status: '',
+    })
+    setStageIdx(0)
+  }
+
+  const openTplManager = () => {
+    const s = tplSubject || defaultSubject || subjects[0] || ''
+    setTplSubject(s)
+    setTplStages((stageTpl[s] || stageSeedsFor(s)).map((x) => ({ ...x })))
+    setTplOpen(true)
+  }
+
+  const switchTplSubject = (s: string) => {
+    setTplSubject(s)
+    setTplStages((stageTpl[s] || stageSeedsFor(s)).map((x) => ({ ...x })))
+  }
+
+  const saveTpl = async () => {
+    if (!tplStages.length) { message.warning(t('至少一个环节')); return }
+    setTplBusy(true)
+    try {
+      await api.saveTemplate(tplSubject, tplStages)
+      setStageTpl((m) => ({ ...m, [tplSubject]: tplStages.map((x) => ({ ...x })) }))
+      message.success('模板已保存（新建议程将按此预置）')
+      setTplOpen(false)
+    } catch (e: any) {
+      message.error(e?.response?.data?.detail || t('保存失败'))
+    } finally { setTplBusy(false) }
+  }
+
+  const resetTpl = async () => {
+    setTplBusy(true)
+    try {
+      await api.deleteTemplate(tplSubject)
+      setStageTpl((m) => { const n = { ...m }; delete n[tplSubject]; return n })
+      setTplStages(stageSeedsFor(tplSubject).map((x) => ({ ...x })))
+      message.success('已恢复内置默认模板')
+    } catch { message.error(t('恢复失败')) } finally { setTplBusy(false) }
+  }
+
+  const openEdit = async (id: string) => {
+    try {
+      const { list } = await api.getListDetail(id)
+      const stageIdToIdx = new Map<number, number>()
+      const stages: StageDraft[] = list.stages.map((s, i) => {
+        stageIdToIdx.set(s.id, i)
+        return { id: s.id, type: s.type, name: s.name, minutes: s.minutes, note: s.note }
+      })
+      setAiUndo(null)
+      setEditor({
+        id: list.id,
+        subject: list.subject,
+        title: list.title,
+        note: list.note,
+        scope: {
+          target_scope: list.target_scope as ActivityScopeValue['target_scope'],
+          target_grade: list.target_grade,
+          target_class: list.target_class,
+          target_users: list.target_users,
+        },
+        stages,
+        items: list.items.map((it) => ({
+          id: it.id, stage_idx: stageIdToIdx.get(it.stage_id) ?? 0,
+          resource_type: it.resource_type, resource_id: it.resource_id,
+          payload: it.payload, title: it.title, instruction: it.instruction,
+          minutes: it.minutes, required: it.required, done_kind: it.done_kind,
+        })),
+        status: list.status as EditorState['status'],
+      })
+      setStageIdx(0)
+    } catch {
+      message.error('读取清单失败')
+    }
+  }
+
+  /** 新建时换学科：按该学科模板重建环节（已有条目明确提示会清空环节归属） */
+  const changeSubject = (subject: string) => {
+    if (!editor) return
+    if (editor.id) { setEditor({ ...editor, subject }); return }
+    const tpl = stageTpl[subject]
+    const seeds = tpl && tpl.length ? tpl.map((x) => ({ ...x })) : stageSeedsFor(subject)
+    setEditor({
+      ...editor, subject,
+      stages: seeds.map((s) => ({ type: s.type, name: s.name, minutes: s.minutes })),
+      items: [],
+    })
+    setStageIdx(0)
+  }
+
+  const curStage = editor?.stages[stageIdx]
+  const stageItems = useMemo(
+    () => (editor ? editor.items.map((it, idx) => ({ it, idx })).filter((x) => x.it.stage_idx === stageIdx) : []),
+    [editor, stageIdx],
+  )
+
+  const patchItem = (idx: number, patch: Partial<ItemDraft>) => {
+    if (!editor) return
+    const items = editor.items.slice()
+    items[idx] = { ...items[idx], ...patch }
+    setEditor({ ...editor, items })
+  }
+
+  const moveItem = (idx: number, dir: -1 | 1) => {
+    if (!editor) return
+    const siblings = editor.items.map((it, i) => ({ it, i })).filter((x) => x.it.stage_idx === stageIdx)
+    const pos = siblings.findIndex((x) => x.i === idx)
+    const other = siblings[pos + dir]
+    if (!other) return
+    const items = editor.items.slice()
+    const tmp = items[idx]
+    items[idx] = items[other.i]
+    items[other.i] = tmp
+    setEditor({ ...editor, items })
+  }
+
+  const appendItem = (it: Omit<ItemDraft, 'stage_idx'>) => {
+    if (!editor) return
+    setEditor({ ...editor, items: [...editor.items, { ...it, stage_idx: stageIdx }] })
+  }
+
+  const updateStage = (i: number, patch: Partial<StageDraft>) => {
+    if (!editor) return
+    const st = editor.stages.slice()
+    st[i] = { ...st[i], ...patch }
+    setEditor({ ...editor, stages: st })
+  }
+
+  const deleteStage = (i: number) => {
+    if (!editor) return
+    if (editor.stages.length <= 1) { message.warning('至少保留一个环节'); return }
+    const st = editor.stages.filter((_, x) => x !== i)
+    const items = editor.items.filter((it) => it.stage_idx !== i)
+      .map((it) => ({ ...it, stage_idx: it.stage_idx > i ? it.stage_idx - 1 : it.stage_idx }))
+    setEditor({ ...editor, stages: st, items })
+    setStageIdx(Math.max(0, Math.min(stageIdx, st.length - 1)))
+  }
+
+  const moveStage = (from: number, to: number) => {
+    if (!editor) return
+    const st = editor.stages.slice()
+    const [m] = st.splice(from, 1)
+    st.splice(to, 0, m)
+    const remap = (old: number) => old === from ? to
+      : (from < to && old > from && old <= to ? old - 1
+      : (to < from && old >= to && old < from ? old + 1 : old))
+    const items = editor.items.map((it) => ({ ...it, stage_idx: remap(it.stage_idx) }))
+    setEditor({ ...editor, stages: st, items })
+    setStageIdx(remap(stageIdx))
+  }
+
+  const runAiDraft = async () => {
+    if (!editor) return
+    if (!aiIdea.trim()) { message.warning('先写一句课题或想法'); return }
+    setAiBusy(true)
+    try {
+      const d = await api.aiDraft({ idea: aiIdea.trim(), subject: editor.subject, minutes: 40 })
+      setAiDraft(d)
+      setAiChecked(Object.fromEntries(d.items.map((x) => [x.title, true])))
+    } catch (e: any) {
+      message.error(e?.response?.data?.detail || 'AI 生成失败')
+    } finally { setAiBusy(false) }
+  }
+
+  const applyAiDraft = async () => {
+    if (!editor || !aiDraft) return
+    const snapshot: EditorState = {
+      ...editor,
+      stages: editor.stages.map((x) => ({ ...x })),
+      items: editor.items.map((x) => ({ ...x })),
+    }
+
+    let stages: StageDraft[] = []
+    let baseItems: ItemDraft[] = []
+    if (aiApplyMode === 'replace') {
+      stages = aiDraft.stages.map((x) => ({ type: x.type, name: x.name, minutes: x.minutes }))
+      const last = Math.max(0, stages.length - 1)
+      baseItems = editor.items.map((x) => ({ ...x, stage_idx: Math.min(x.stage_idx, last) }))
+    } else {
+      // 合并：同名同类型环节复用，其余追加
+      stages = editor.stages.map((x) => ({ ...x }))
+      baseItems = editor.items.map((x) => ({ ...x }))
+    }
+
+    const stageIndexFor = (aiIdx: number): number => {
+      const s = aiDraft.stages[aiIdx]
+      if (!s) return Math.max(0, stages.length - 1)
+      if (aiApplyMode === 'replace') return Math.min(aiIdx, Math.max(0, stages.length - 1))
+      const found = stages.findIndex((x) => x.name === s.name && x.type === s.type)
+      if (found >= 0) return found
+      stages.push({ type: s.type, name: s.name, minutes: s.minutes })
+      return stages.length - 1
+    }
+
+    const items: ItemDraft[] = []
+    for (const it of aiDraft.items) {
+      if (!aiChecked[it.title]) continue
+      const sidx = stageIndexFor(it.stage)
+      let added = false
+      if (it.hint) {
+        try {
+          const { items: rec } = await api.recommendResources({ q: it.hint, subject: editor.subject })
+          if (rec.length) {
+            const r = rec[0]
+            items.push({ stage_idx: sidx, resource_type: r.resource_type, resource_id: r.resource_id,
+              payload: {}, title: r.title, instruction: it.instruction, minutes: it.minutes,
+              required: it.required ? 1 : 0, done_kind: 'auto' })
+            added = true
+          }
+        } catch { /* ignore */ }
+      }
+      if (!added) {
+        items.push({ stage_idx: sidx, resource_type: 'note', resource_id: '',
+          payload: { md: it.instruction || it.title }, title: it.title, instruction: it.instruction,
+          minutes: it.minutes, required: it.required ? 1 : 0, done_kind: 'manual' })
+      }
+    }
+
+    setEditor({ ...editor, stages, items: [...baseItems, ...items],
+      title: editor.title || aiDraft.title, note: editor.note || aiDraft.note })
+    setAiUndo(snapshot)
+    setStageIdx(0)
+    setAiOpen(false)
+    message.success(`已应用（${aiApplyMode === 'merge' ? t('合并') : '替换'}）：${stages.length} 个环节、${items.length} 个条目，可撤销`)
+  }
+
+  const undoAiApply = () => {
+    if (!aiUndo) return
+    setEditor(aiUndo)
+    setAiUndo(null)
+    message.success(t('已撤销 AI 应用'))
+  }
+
+  const runAiInstruction = async () => {
+    if (!itemEdit || !editor) return
+    const title = String(itemEdit.title || '').trim()
+    if (!title) { message.warning(t('先填写条目标题')); return }
+    const rt = editor.items[itemEdit.idx]?.resource_type || ''
+    setItemAiBusy(true)
+    try {
+      const { text } = await api.aiInstruction({ title, subject: editor.subject, resource_type: rt })
+      if (text) setItemEdit({ ...itemEdit, instruction: text })
+    } catch (e: any) {
+      message.error(e?.response?.data?.detail || t('生成失败'))
+    } finally { setItemAiBusy(false) }
+  }
+
+  const runAiNote = async () => {
+    if (!editor) return
+    const idea = String(editor.title || aiIdea || '').trim()
+    if (!idea) { message.warning('先填写清单标题，AI 才好据此写开场语'); return }
+    setNoteBusy(true)
+    try {
+      const { note } = await api.aiNote({ idea, subject: editor.subject })
+      if (note) setEditor({ ...editor, note })
+    } catch (e: any) {
+      message.error(e?.response?.data?.detail || t('生成失败'))
+    } finally { setNoteBusy(false) }
+  }
+
+  const runAiNoteBody = async () => {
+    if (!editor) return
+    const idea = String(noteTitle || editor.title || aiIdea || '').trim()
+    if (!idea) { message.warning('先填写便签标题或清单标题'); return }
+    setNoteBusy(true)
+    try {
+      const { text } = await api.aiNoteBody({ idea, subject: editor.subject })
+      if (text) {
+        setNoteMd(text)
+        if (!noteTitle.trim()) setNoteTitle('课堂便签')
+      }
+    } catch (e: any) {
+      message.error(e?.response?.data?.detail || t('生成失败'))
+    } finally { setNoteBusy(false) }
+  }
+
+  const searchAiRec = async (kw?: string) => {
+    if (!editor) return
+    const q = String(kw ?? aiQuery).trim()
+    setAiRecBusy(true)
+    try {
+      const { items } = await api.recommendResources({ q, subject: editor.subject })
+      setAiRec(items)
+      if (!items.length) message.info('没有匹配资源，换个关键词试试')
+    } catch { message.error('推荐失败') } finally { setAiRecBusy(false) }
+  }
+
+  const addPicked = (rows: PickItem[]) => {
+    if (!editor || !rows.length) return
+    const items = editor.items.slice()
+    rows.forEach((r) => {
+      items.push({
+        stage_idx: stageIdx, resource_type: r.resource_type, resource_id: r.resource_id,
+        title: r.title, instruction: '', minutes: 0, required: 1, done_kind: 'auto',
+      })
+    })
+    setEditor({ ...editor, items })
+    message.success(`已加入 ${rows.length} 个条目`)
+  }
+
+  const loadKpCandidates = async (quiet = false) => {
+    if (!kpNames.length) { if (!quiet) message.warning('先选知识点'); return }
+    setKpLoading(true)
+    try {
+      const all: PickItem[] = []
+      const seen = new Set<string>()
+      for (const name of kpNames) {
+        const { items } = await api.getKpCandidates({ kp_name: name })
+        for (const it of items) {
+          const k = `${it.resource_type}:${it.resource_id}`
+          if (!seen.has(k)) { seen.add(k); all.push(it) }
+        }
+      }
+      setKpCandidates(all)
+      setKpChecked(Object.fromEntries(all.map((x) => [`${x.resource_type}:${x.resource_id}`, true])))
+      if (!all.length && !quiet) message.info('这些知识点还没有绑定资源')
+    } catch {
+      if (!quiet) message.error('读取知识点资源失败')
+    } finally { setKpLoading(false) }
+  }
+
+  // 选好知识点后自动检索（400ms 防抖）
+  useEffect(() => {
+    if (!kpOpen) return
+    if (!kpNames.length) { setKpCandidates([]); setKpChecked({}); return }
+    const id = window.setTimeout(() => { loadKpCandidates(true) }, 400)
+    return () => window.clearTimeout(id)
+    /* eslint-disable-next-line react-hooks/exhaustive-deps */
+  }, [kpNames, kpOpen])
+
+  const save = async (publish: boolean) => {
+    if (!editor) return
+    if (!editor.title.trim()) { message.warning('清单标题不能为空'); return }
+    if (!editor.stages.length) { message.warning('至少需要一个环节'); return }
+    if (publish && !editor.items.length) { message.warning('至少添加一个条目再发布'); return }
+    const payload: api.SaveListPayload = {
+      subject: editor.subject,
+      title: editor.title.trim(),
+      note: editor.note,
+      course_id: 0,
+      kp_ids: '',
+      target_scope: editor.scope.target_scope,
+      target_grade: editor.scope.target_grade,
+      target_class: editor.scope.target_class,
+      target_users: editor.scope.target_users,
+      stages: editor.stages.map((s, i) => ({ id: s.id, type: s.type, name: s.name, minutes: s.minutes, note: s.note || '' })),
+      items: editor.items.map((it) => ({ ...it, stage_idx: Math.max(0, Math.min(it.stage_idx, editor.stages.length - 1)) })),
+      publish,
+    }
+    try {
+      await api.saveList(payload, editor.id)
+      message.success(publish ? t('已发布') : t('已保存'))
+      setEditor(null)
+      load()
+    } catch (e: any) {
+      message.error(e?.response?.data?.detail || t('保存失败'))
+    }
+  }
+
+  const doStart = async (id: string) => {
+    try {
+      await api.startLive(id)
+      message.success(t('已开始上课：学生端现在可以看到课堂清单'))
+      load()
+    } catch (e: any) {
+      message.error(e?.response?.data?.detail || '开始上课失败')
+    }
+  }
+
+  const openProgress = async (id: string) => {
+    setProgressLoading(true)
+    setProgress(null)
+    setProgKw(''); setProgStatus('all'); setProgGrade(undefined); setProgClass(undefined); setProgPage(1)
+    try {
+      setProgress(await api.getProgress(id))
+    } catch { message.error('读取进度失败') } finally { setProgressLoading(false) }
+  }
+
+  const titleKpOptions = useMemo(() => {
+    const seen = new Set<string>()
+    const out: { value: string; label: string }[] = []
+    for (const o of titleKps) {
+      if (editor?.subject && o.subject && o.subject !== editor.subject) continue
+      if (seen.has(o.value)) continue
+      seen.add(o.value)
+      out.push({ value: o.value, label: `${o.value}${o.subject ? ' · ' + o.subject : ''}` })
+      if (out.length >= 60) break
+    }
+    return out
+  }, [titleKps, editor?.subject])
+
+  const kpExisting = new Set((editor?.items || []).map((it) => `${it.resource_type}:${it.resource_id}`))
+  const kpGroupsMap = new Map<string, PickItem[]>()
+  kpCandidates.forEach((x) => {
+    const arr = kpGroupsMap.get(x.resource_type) || []
+    arr.push(x)
+    kpGroupsMap.set(x.resource_type, arr)
+  })
+  const kpSelectedCount = kpCandidates.filter((x) => kpChecked[`${x.resource_type}:${x.resource_id}`]).length
+
+  const filtered = useMemo(() => {
+    const kw = kwFilter.trim().toLowerCase()
+    return lists.filter((l) => {
+      if (l.status !== tab) return false
+      if (subjectFilter && l.subject !== subjectFilter) return false
+      if (kw && !(l.title.toLowerCase().includes(kw) || (l.note || '').toLowerCase().includes(kw))) return false
+      return true
+    })
+  }, [lists, tab, kwFilter, subjectFilter])
+  const pageSize = 6
+  const paged = filtered.slice((page - 1) * pageSize, page * pageSize)
+  useEffect(() => { setPage(1) }, [tab, kwFilter, subjectFilter])
+  useEffect(() => { setProgPage(1) }, [progKw, progStatus, progGrade, progClass])
+  useEffect(() => { setProgClass(undefined) }, [progGrade])
+  const progFiltered = useMemo(() => {
+    if (!progress) return []
+    const kw = progKw.trim().toLowerCase()
+    return progress.students.filter((s) => {
+      if (progStatus === 'done' && !s.finished) return false
+      if (progStatus === 'undone' && s.finished) return false
+      if (progGrade && s.grade !== progGrade) return false
+      if (progClass && s.class_name !== progClass) return false
+      if (kw && !`${s.name} ${s.username}`.toLowerCase().includes(kw)) return false
+      return true
+    })
+  }, [progress, progKw, progStatus, progGrade, progClass])
+  const progPageSize = 12
+  const progPaged = progFiltered.slice((progPage - 1) * progPageSize, progPage * progPageSize)
+  const progGrades = useMemo(() => (
+    progress ? Array.from(new Set(progress.students.map((s) => s.grade).filter(Boolean))) : []
+  ), [progress])
+  const progClasses = useMemo(() => {
+    if (!progress) return []
+    const rows = progGrade ? progress.students.filter((s) => s.grade === progGrade) : progress.students
+    return Array.from(new Set(rows.map((s) => s.class_name).filter(Boolean)))
+  }, [progress, progGrade])
+  useEffect(() => {
+    const maxPage = Math.max(1, Math.ceil(filtered.length / pageSize))
+    if (page > maxPage) setPage(maxPage)
+  }, [filtered.length, page])
+
+  const scopeText = (l: ManageList) => (
+    l.target_scope === 'teacher_classes' ? '任教班级'
+      : l.target_scope === 'all' ? '全体学生'
+      : l.target_scope === 'grade' ? `${l.target_grade || ''}年级`
+      : l.target_scope === 'class' ? `${l.target_grade || ''} ${l.target_class || ''}班`
+      : '指定学生'
+  )
+
+  return (
+    <div style={{ maxWidth: 1080, margin: '0 auto' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '4px 0 12px' }}>
+        <h2 style={{ margin: 0, fontSize: 18 }}>📌 {t('课堂清单')}</h2>
+        <span style={{ fontSize: 12, opacity: 0.55 }}>{t('按环节编排内容与活动 · 发布即生效 · 上课中可随时推进和修改')}</span>
+        <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
+          <Button size="small" icon={<ReloadOutlined />} onClick={load}>{t('刷新')}</Button>
+          {isAdmin && <Button size="small" onClick={openTplManager}>{t('模板管理')}</Button>}
+          <Button size="small" type="primary" icon={<PlusOutlined />} onClick={openCreate}>{t('新建清单')}</Button>
+        </span>
+      </div>
+
+      <div style={{ display: 'flex', gap: 8, marginBottom: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+        <Input allowClear placeholder={t('搜索标题 / 开场语…')} style={{ width: 240 }}
+          value={kwFilter} onChange={(e) => setKwFilter(e.target.value)} />
+        <Select allowClear placeholder={t('全部学科')} style={{ width: 130 }}
+          value={subjectFilter} onChange={setSubjectFilter}
+          options={Array.from(new Set(lists.map((x) => x.subject).filter(Boolean))).map((s) => ({ label: s, value: s }))} />
+        <span style={{ fontSize: 12, opacity: 0.5 }}>{t('共 {{n}} 张', { n: filtered.length })}</span>
+      </div>
+      <Tabs
+        activeKey={tab}
+        onChange={(k) => setTab(k as typeof tab)}
+        items={[
+          { key: 'active', label: `${t('进行中')} (${lists.filter((x) => x.status === 'active').length})` },
+          { key: 'draft', label: `${t('草稿')} (${lists.filter((x) => x.status === 'draft').length})` },
+          { key: 'closed', label: `${t('已结课')} (${lists.filter((x) => x.status === 'closed').length})` },
+        ]}
+      />
+
+      {!loading && filtered.length === 0 && <Empty description={kwFilter || subjectFilter ? t('没有符合条件的清单') : t('暂无清单，点右上角「新建清单」开始')} />}
+      {paged.map((l) => (
+        <Card
+          key={l.id}
+          size="small"
+          style={{
+            marginBottom: 12,
+            borderRadius: 12,
+            borderLeft: `3px solid ${l.live_status === 'running' ? '#ff4d4f'
+              : l.status === 'draft' ? '#faad14'
+              : l.status === 'closed' ? '#d9d9d9' : 'var(--primary-color)'}`,
+          }}
+          styles={{ body: { padding: '12px 16px' } }}
+        >
+          <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+            <div style={{ flex: '1 1 320px', minWidth: 260 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                {l.live_status === 'running' && (
+                  <Tag color="error" style={{ marginInlineEnd: 0 }}><PlayCircleFilled /> 授课中</Tag>
+                )}
+                <span style={{ fontSize: 15, fontWeight: 600 }}>{l.title}</span>
+                {l.subject && <Tag style={{ marginInlineEnd: 0 }}>{l.subject}</Tag>}
+                <Tag color="default" style={{ marginInlineEnd: 0 }}>{scopeText(l)}</Tag>
+                {l.status === 'draft' && <Tag color="gold" style={{ marginInlineEnd: 0 }}>{t('草稿')}</Tag>}
+                {l.status === 'active' && !l.live_started_at && (
+                  <Tag color="default" style={{ marginInlineEnd: 0 }}>{t('未开课 · 学生不可见')}</Tag>
+                )}
+                {l.status === 'active' && l.live_status === 'ended' && (
+                  <Tag color="default" style={{ marginInlineEnd: 0 }}>{t('已结束授课 · 学生不可见')}</Tag>
+                )}
+              </div>
+              <div style={{ fontSize: 12, opacity: 0.5, marginTop: 4 }}>
+                {l.stage_count} 环节 · {l.item_count} 条目
+                {l.status === 'active' ? ` · ${l.student_count} 人可见` : ''}
+                {' · '}{l.updated_at || l.created_at}
+              </div>
+              {l.note && (
+                <div style={{ fontSize: 13, opacity: 0.72, marginTop: 6, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  💬 {l.note}
+                </div>
+              )}
+            </div>
+            <Space size={4} wrap style={{ flex: 'none' }}>
+              {l.status === 'draft' && (
+                <Button size="small" type="primary" onClick={async () => {
+                  await openEdit(l.id)
+                  setPublishOpen(true)
+                }}>{t('发布')}</Button>
+              )}
+              {l.status !== 'closed' && (
+                <Button size="small" icon={<EditOutlined />} onClick={() => openEdit(l.id)}>{t('编辑')}</Button>
+              )}
+              {l.status === 'active' && (
+                l.live_status === 'running' ? (
+                  <Popconfirm title={t('结束本节授课？学生端将不再显示课堂清单。')}
+                    onConfirm={async () => {
+                      try { await api.endLive(l.id); message.success(t('已结束授课')); load() } catch { message.error(t('操作失败')) }
+                    }}>
+                    <Button size="small" danger icon={<CloseOutlined />}>{t('结束授课')}</Button>
+                  </Popconfirm>
+                ) : (
+                  <Button size="small" icon={<PlayCircleFilled />} onClick={() => doStart(l.id)}>
+                    {l.live_status === 'ended' ? t('重新开课') : t('开始上课')}
+                  </Button>
+                )
+              )}
+              {l.status === 'active' && (
+                <Button size="small" icon={<TeamOutlined />} onClick={() => openProgress(l.id)}>{t('进度')}</Button>
+              )}
+              <Button size="small" type="text" icon={<CopyOutlined />} onClick={async () => {
+                try { await api.cloneList(l.id); message.success(t('已克隆为草稿')); load() } catch { message.error(t('克隆失败')) }
+              }}>{t('复用')}</Button>
+              {l.status === 'active' && (
+                <Popconfirm title={t('结课后学生端转入「已结课」，仍可补学。确认？')}
+                  onConfirm={async () => { try { await api.closeList(l.id); message.success(t('已结课')); load() } catch { message.error(t('操作失败')) } }}>
+                  <Button size="small" type="text">{t('结课')}</Button>
+                </Popconfirm>
+              )}
+              <Popconfirm
+                title={l.status === 'active'
+                  ? t('删除进行中的清单？将立即从学生端移除且不可恢复。')
+                  : t('删除后不可恢复，确认？')}
+                okText={t('删除')} okButtonProps={{ danger: true }}
+                onConfirm={async () => { try { await api.deleteList(l.id); message.success(t('已删除')); load() } catch (e: any) { message.error(e?.response?.data?.detail || t('删除失败')) } }}>
+                <Button size="small" type="text" danger icon={<DeleteOutlined />} />
+              </Popconfirm>
+            </Space>
+          </div>
+        </Card>
+      ))}
+
+      {filtered.length > 0 && (
+        <div style={{ display: 'flex', justifyContent: 'center', margin: '4px 0 16px' }}>
+          <Pagination current={page} pageSize={pageSize} total={filtered.length}
+            hideOnSinglePage={false} showSizeChanger={false} onChange={setPage} />
+        </div>
+      )}
+
+      {/* ── 编排抽屉 ── */}
+      <Drawer
+        open={!!editor}
+        onClose={() => setEditor(null)}
+        size={1080}
+        title={editor?.id ? t('编辑清单') : t('新建清单')}
+        extra={editor && (
+          <Space>
+            {aiUndo && <Button onClick={undoAiApply}>{t('撤销 AI')}</Button>}
+            <Button icon={<RobotOutlined />} onClick={() => { setAiIdea(''); setAiDraft(null); setAiRec([]); setAiQuery(''); setAiOpen(true) }}>{t('AI 生成')}</Button>
+            <Button onClick={() => setEditor(null)}>{t('取消')}</Button>
+            {editor.status === 'active' ? (
+              <Button type="primary" onClick={() => save(false)}>{t('保存')}</Button>
+            ) : (
+              <>
+                <Button onClick={() => save(false)}>{t('存草稿')}</Button>
+                <Button type="primary" onClick={() => setPublishOpen(true)}>{t('发布')}</Button>
+              </>
+            )}
+          </Space>
+        )}
+      >
+        {editor && (
+          <div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
+              <AutoComplete
+                style={{ flex: 1 }}
+                value={editor.title}
+                options={titleKpOptions}
+                placeholder={t('输入标题，或按学科从知识点下拉选择')}
+                onChange={(v) => setEditor({ ...editor, title: String(v).slice(0, 60) })}
+                onSelect={(v) => setEditor({ ...editor, title: String(v).slice(0, 60) })}
+                allowClear
+              />
+              <Select style={{ width: 110 }} placeholder={t('学科')} value={editor.subject || undefined}
+                options={subjects.map((s) => ({ label: s, value: s }))}
+                onChange={changeSubject} />
+            </div>
+            <div style={{ position: 'relative', marginBottom: 8 }}>
+              <Input.TextArea size="small" autoSize={{ minRows: 1, maxRows: 3 }} style={{ paddingRight: 96 }}
+                placeholder={t('开场语（可选）：今天的目标是什么？')}
+                value={editor.note} onChange={(e) => setEditor({ ...editor, note: e.target.value })} maxLength={2000} />
+              <Button size="small" type="text" loading={noteBusy}
+                style={{ position: 'absolute', right: 4, bottom: 3, opacity: 0.75 }}
+                onClick={runAiNote}>✨ AI 生成</Button>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: `${railWide ? 360 : 280}px 1fr 230px`, gap: 12, alignItems: 'start' }}>
+              {/* 环节 */}
+              <Card
+                size="small"
+                title={(
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    环节
+                    <Tooltip title={railWide ? t('收起环节栏') : t('展开环节栏（长名称显示更完整）')}>
+                      <Button
+                        size="small" type="text" icon={<ExpandAltOutlined />}
+                        onClick={() => setRailWide((v) => {
+                          const nv = !v
+                          try { localStorage.setItem('lesson_rail_wide', nv ? '1' : '0') } catch { /* ignore */ }
+                          return nv
+                        })}
+                      />
+                    </Tooltip>
+                  </span>
+                )}
+              >
+                {editor.stages.map((s, i) => (
+                  <div
+                    key={i}
+                    draggable
+                    onDragStart={() => setDragIdx(i)}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={() => { if (dragIdx !== null && dragIdx !== i) moveStage(dragIdx, i); setDragIdx(null) }}
+                    onClick={() => setStageIdx(i)}
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: 2, padding: '3px 4px', marginBottom: 4,
+                      border: `1px solid ${i === stageIdx ? 'var(--primary-color)' : 'var(--border-color, #f0f0f0)'}`,
+                      borderRadius: 8, cursor: 'pointer',
+                      background: i === stageIdx ? 'var(--primary-color)0d' : '#fff',
+                      opacity: dragIdx === i ? 0.4 : 1,
+                    }}
+                  >
+                    <span title="拖拽排序" style={{ cursor: 'grab', opacity: 0.35, fontSize: 12 }}>⠿</span>
+                    <span style={{ fontSize: 13 }}>{STAGE_TYPE_META[s.type]?.emoji || '🧩'}</span>
+                    <Tooltip title={s.name} mouseEnterDelay={0.4}>
+                      <Input
+                        size="small" variant="borderless" value={s.name}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => updateStage(i, { name: e.target.value })}
+                        style={{ flex: 1, minWidth: 0, padding: 0, fontSize: 13 }}
+                      />
+                    </Tooltip>
+                    <span style={{ fontSize: 12, opacity: 0.55, flex: 'none', whiteSpace: 'nowrap', marginLeft: 4 }}>
+                      {editor.items.filter((it) => it.stage_idx === i).length} 项
+                    </span>
+                    <Button
+                      size="small" type="text" danger icon={<DeleteOutlined />}
+                      style={{ opacity: 0.5 }}
+                      onClick={(e) => { e.stopPropagation(); deleteStage(i) }}
+                    />
+                  </div>
+                ))}
+                <Button block size="small" type="dashed" icon={<PlusOutlined />} onClick={() => setStageAdd({ type: 'custom', name: '', minutes: 5 })}>
+                  加环节
+                </Button>
+              </Card>
+
+              {/* 当前环节条目 */}
+              <Card
+                size="small"
+                title={curStage ? `${STAGE_TYPE_META[curStage.type]?.emoji || '🧩'} ${curStage.name} · 条目（${stageItems.length}）` : t('条目')}
+                extra={curStage && (
+                  <Space size={4}>
+                    <Button size="small" type="text" icon={<ArrowUpOutlined />} onClick={() => {
+                      if (stageIdx > 0) { const st = editor.stages.slice(); [st[stageIdx - 1], st[stageIdx]] = [st[stageIdx], st[stageIdx - 1]]; setEditor({ ...editor, stages: st }); setStageIdx(stageIdx - 1) }
+                    }} />
+                    <Button size="small" type="text" icon={<ArrowDownOutlined />} onClick={() => {
+                      if (stageIdx < editor.stages.length - 1) { const st = editor.stages.slice(); [st[stageIdx + 1], st[stageIdx]] = [st[stageIdx], st[stageIdx + 1]]; setEditor({ ...editor, stages: st }); setStageIdx(stageIdx + 1) }
+                    }} />
+                    <Popconfirm title="删除该环节及其条目？" onConfirm={() => {
+                      const st = editor.stages.filter((_, i) => i !== stageIdx)
+                      const items = editor.items.filter((it) => it.stage_idx !== stageIdx)
+                        .map((it) => ({ ...it, stage_idx: it.stage_idx > stageIdx ? it.stage_idx - 1 : it.stage_idx }))
+                      setEditor({ ...editor, stages: st, items })
+                      setStageIdx(Math.max(0, stageIdx - 1))
+                    }}>
+                      <Button size="small" type="text" danger icon={<DeleteOutlined />} />
+                    </Popconfirm>
+                  </Space>
+                )}
+              >
+                {stageItems.length === 0 && (
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="这个环节还没有条目">
+                    <Button type="primary" size="small" onClick={() => setPickOpen(true)}>{t('从资源库添加')}</Button>
+                  </Empty>
+                )}
+                {stageItems.map(({ it, idx }) => (
+                  <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 8px', border: '1px solid var(--border-color, #f0f0f0)', borderRadius: 8, marginBottom: 6 }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {it.title || `（${KP_TYPE_LABELS[it.resource_type] || it.resource_type}）`}
+                        {!it.required && <Tag style={{ marginLeft: 6 }}>选做</Tag>}
+                      </div>
+                      <div style={{ fontSize: 12, opacity: 0.55, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {it.instruction || '无要求说明'}{it.minutes ? ` · ${it.minutes}′` : ''}
+                      </div>
+                    </div>
+                    <Button size="small" type="text" icon={<ArrowUpOutlined />} onClick={() => moveItem(idx, -1)} />
+                    <Button size="small" type="text" icon={<ArrowDownOutlined />} onClick={() => moveItem(idx, 1)} />
+                    <Button size="small" type="text" icon={<SettingOutlined />} onClick={() => setItemEdit({
+                      idx, title: it.title, instruction: it.instruction, minutes: it.minutes,
+                      required: !!it.required, done_kind: it.done_kind,
+                    })} />
+                    <Button size="small" type="text" danger icon={<DeleteOutlined />} onClick={() => {
+                      setEditor({ ...editor, items: editor.items.filter((_, i) => i !== idx) })
+                    }} />
+                  </div>
+                ))}
+                <Button block size="small" type="dashed" icon={<PlusOutlined />} onClick={() => setPickOpen(true)}>
+                  添加条目（资源库 / 知识点导入 / 链接 / 便签 / 活动）
+                </Button>
+              </Card>
+
+              {/* 快捷添加 */}
+              <Card size="small" title={t('＋ 添加')}>
+                <Space orientation="vertical" style={{ width: '100%' }} size={6}>
+                  <Button block size="small" icon={<SearchOutlined />} onClick={() => setPickOpen(true)}>{t('资源库检索')}</Button>
+                  <Button block size="small" icon={<RobotOutlined />} onClick={() => { setKpNames([]); setKpCandidates([]); setKpOpen(true) }}>{t('知识点导入')}</Button>
+                  <Button block size="small" icon={<LinkOutlined />} onClick={() => { setLinkUrl(''); setLinkTitle(''); setLinkOpen(true) }}>{t('粘贴链接')}</Button>
+                  <Button block size="small" icon={<EditOutlined />} onClick={() => { setNoteTitle(''); setNoteMd(''); setNoteOpen(true) }}>{t('新建便签')}</Button>
+                </Space>
+                <div style={{ marginTop: 10, fontSize: 12, opacity: 0.5 }}>
+                  提示：条目可跨环节移动；同一资源可多次使用但各自计数。
+                </div>
+              </Card>
+            </div>
+          </div>
+        )}
+      </Drawer>
+
+      {/* 资源选择器 */}
+      <ResourcePickerModal open={pickOpen} onClose={() => setPickOpen(false)} onAdd={addPicked} />
+
+      {/* 知识点导入 */}
+      <Modal open={kpOpen} title="从知识点导入" width={720} onCancel={() => setKpOpen(false)}
+        footer={[
+          <span key="sum" style={{ marginRight: 'auto', fontSize: 12, opacity: 0.55 }}>
+            共 {kpCandidates.length} 条 · 已选 {kpSelectedCount}
+            {curStage ? ` · 导入到「${curStage.name}」` : ''}
+          </span>,
+          <Button key="cancel" onClick={() => setKpOpen(false)}>{t('取消')}</Button>,
+          <Button key="load" loading={kpLoading} onClick={() => loadKpCandidates(false)}>重新查找</Button>,
+          <Button key="ok" type="primary" disabled={!kpSelectedCount} onClick={() => {
+            const rows = kpCandidates.filter((x) => kpChecked[`${x.resource_type}:${x.resource_id}`])
+              .filter((x) => !kpExisting.has(`${x.resource_type}:${x.resource_id}`))
+            if (!rows.length) { message.info('所选资源都已在清单中'); return }
+            addPicked(rows)
+            setKpOpen(false)
+          }}>导入所选</Button>,
+        ]}>
+        <div style={{ marginBottom: 8 }}>
+          <KnowledgePointSelect subject={editor?.subject} value={kpNames}
+            onChange={(v) => setKpNames(Array.isArray(v) ? v : [v])}
+            style={{ width: '100%' }} />
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+          <span style={{ fontSize: 12, opacity: 0.5 }}>选择知识点后自动检索其绑定资源</span>
+          <span style={{ marginLeft: 'auto' }} />
+          <Button size="small" type="link" onClick={() => {
+            const next: Record<string, boolean> = {}
+            kpCandidates.forEach((x) => {
+              const k = `${x.resource_type}:${x.resource_id}`
+              if (!kpExisting.has(k)) next[k] = true
+            })
+            setKpChecked(next)
+          }}>全选</Button>
+          <Button size="small" type="link" onClick={() => setKpChecked({})}>清空</Button>
+        </div>
+        <div style={{ maxHeight: 340, overflow: 'auto' }}>
+          {Array.from(kpGroupsMap.entries()).map(([type, rows]) => (
+            <div key={type}>
+              <div style={{ fontSize: 12, fontWeight: 600, opacity: 0.6, margin: '8px 0 4px' }}>
+                {KP_TYPE_LABELS[type] || type}（{rows.length}）
+              </div>
+              {rows.map((x) => {
+                const k = `${x.resource_type}:${x.resource_id}`
+                const exists = kpExisting.has(k)
+                return (
+                  <div key={k} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '5px 2px', borderBottom: '1px solid var(--border-color, #f0f0f0)', opacity: exists ? 0.55 : 1 }}>
+                    <Checkbox disabled={exists} checked={!!kpChecked[k]}
+                      onChange={(e) => setKpChecked({ ...kpChecked, [k]: e.target.checked })} />
+                    <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.title}</span>
+                    {exists && <Tag color="default" style={{ marginInlineEnd: 0 }}>已在清单</Tag>}
+                    {x.subkind && KP_SUB_LABELS[x.subkind] && (
+                      <Tag color="default" style={{ marginInlineEnd: 0 }}>{KP_SUB_LABELS[x.subkind]}</Tag>
+                    )}
+                    <Tag style={{ marginInlineEnd: 0 }}>{KP_TYPE_LABELS[x.resource_type] || x.resource_type}</Tag>
+                  </div>
+                )
+              })}
+            </div>
+          ))}
+          {!kpCandidates.length && !kpLoading && (
+            <div style={{ fontSize: 12, opacity: 0.5, padding: '10px 2px' }}>
+              选好知识点后自动检索；没有结果说明该知识点暂未绑定资源。
+            </div>
+          )}
+        </div>
+      </Modal>
+
+      {/* 链接 */}
+      <Modal open={linkOpen} title={t('粘贴链接')} onCancel={() => setLinkOpen(false)} onOk={() => {
+        const url = linkUrl.trim()
+        if (!/^https?:\/\//i.test(url)) { message.warning('只支持 http/https 链接'); return }
+        appendItem({ resource_type: 'link', resource_id: '', payload: { url }, title: linkTitle.trim() || url, instruction: '', minutes: 0, required: 1, done_kind: 'auto' })
+        setLinkOpen(false)
+      }}>
+        <Input placeholder={t('https://…（站内/站外均可）')} value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} style={{ marginBottom: 8 }} />
+        <Input placeholder={t('显示名称（可选）')} value={linkTitle} onChange={(e) => setLinkTitle(e.target.value)} />
+      </Modal>
+
+      {/* 便签 */}
+      <Modal open={noteOpen} title={t('新建便签')} onCancel={() => setNoteOpen(false)} okText={t('添加')} onOk={() => {
+        if (!noteMd.trim()) { message.warning('便签内容不能为空'); return }
+        appendItem({ resource_type: 'note', resource_id: '', payload: { md: noteMd }, title: noteTitle.trim() || '课堂便签', instruction: '', minutes: 0, required: 1, done_kind: 'manual' })
+        setNoteOpen(false)
+      }}>
+        <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+          <Input placeholder={t('标题（可选）')} value={noteTitle} onChange={(e) => setNoteTitle(e.target.value)} style={{ flex: 1 }} />
+          <Button loading={noteBusy} onClick={runAiNoteBody}>✨ AI 生成</Button>
+        </div>
+        <Input.TextArea rows={6} placeholder={t('便签内容：课堂指令、背诵范围、板书要点…')} value={noteMd} onChange={(e) => setNoteMd(e.target.value)} />
+      </Modal>
+
+
+      {/* 条目设置 */}
+      <Modal open={!!itemEdit} title="条目设置" onCancel={() => setItemEdit(null)} onOk={() => {
+        if (!itemEdit) return
+        patchItem(itemEdit.idx, {
+          title: itemEdit.title, instruction: itemEdit.instruction,
+          minutes: itemEdit.minutes, required: itemEdit.required ? 1 : 0,
+          done_kind: itemEdit.done_kind,
+        })
+        setItemEdit(null)
+      }}>
+        {itemEdit && (
+          <Space orientation="vertical" style={{ width: '100%' }}>
+            <Input value={itemEdit.title} onChange={(e) => setItemEdit({ ...itemEdit, title: e.target.value })} placeholder="条目标题" />
+            <Input.TextArea rows={2} value={itemEdit.instruction} onChange={(e) => setItemEdit({ ...itemEdit, instruction: e.target.value })} placeholder="一句要求：做到什么程度" />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: -4 }}>
+              <Button size="small" type="link" loading={itemAiBusy} onClick={runAiInstruction}>✨ {t('AI 生成')}</Button>
+            </div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <span>预计用时</span>
+              <InputNumber min={0} max={180} value={itemEdit.minutes} onChange={(v) => setItemEdit({ ...itemEdit, minutes: Number(v) || 0 })} />
+              <span>{t('分钟')}</span>
+              <Checkbox checked={itemEdit.required} onChange={(e) => setItemEdit({ ...itemEdit, required: e.target.checked })}>必做</Checkbox>
+            </div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <span>完成方式</span>
+              <Select style={{ width: 180 }} value={itemEdit.done_kind} onChange={(v) => setItemEdit({ ...itemEdit, done_kind: v })}
+                options={[
+                  { label: '自动（按数据判定）', value: 'auto' },
+                  { label: '学生自查', value: 'manual' },
+                  { label: '仅展示', value: 'none' },
+                ]} />
+            </div>
+          </Space>
+        )}
+      </Modal>
+
+      {/* 环节设置 */}
+      <Modal
+        open={!!stageAdd}
+        title={t('新增环节')}
+        okText={t('确定')} cancelText={t('取消')}
+        onCancel={() => setStageAdd(null)}
+        onOk={() => {
+          if (!stageAdd) return
+          if (!stageAdd.name.trim()) { message.warning(t('环节名称不能为空')); return }
+          if (editor) {
+            const st = editor.stages.slice()
+            st.push({ ...stageAdd, name: stageAdd.name.trim() })
+            setEditor({ ...editor, stages: st })
+            setStageIdx(st.length - 1)
+          }
+          setStageAdd(null)
+        }}>
+        {stageAdd && (
+          <Space orientation="vertical" style={{ width: '100%' }}>
+            <Select style={{ width: '100%' }} value={stageAdd.type}
+              onChange={(v) => {
+                const meta = STAGE_TYPE_META[v as StageType]
+                setStageAdd({ ...stageAdd, type: v as StageType, name: stageAdd.name || meta?.label || '' })
+              }}
+              options={(Object.keys(STAGE_TYPE_META) as StageType[]).map((k) => ({ label: `${STAGE_TYPE_META[k].emoji} ${STAGE_TYPE_META[k].label}`, value: k }))} />
+            <Input placeholder={t('环节名称')} value={stageAdd.name} onChange={(e) => setStageAdd({ ...stageAdd, name: e.target.value })} />
+          </Space>
+        )}
+      </Modal>
+
+      {/* 发布确认：目标范围在这里选，编辑器保持紧凑 */}
+      <Modal
+        open={publishOpen}
+        title={t('发布课堂清单')}
+        okText={t('确认发布')}
+        onCancel={() => setPublishOpen(false)}
+        onOk={async () => { setPublishOpen(false); await save(true) }}
+      >
+        <div style={{ fontSize: 13, opacity: 0.65, marginBottom: 10 }}>
+          发布后学生端 60 秒内可见并收到通知；目标范围内的学生才会看到。
+        </div>
+        {editor && (
+          <ActivityScopeSelector
+            value={editor.scope}
+            onChange={(v) => setEditor({ ...editor, scope: v })}
+            showAllOption={isAdmin}
+          />
+        )}
+      </Modal>
+
+      {/* 学科模板管理 */}
+      <Modal open={tplOpen} title={t('学科环节模板')} width={660} onCancel={() => setTplOpen(false)}
+        footer={[
+          <Button key="reset" danger loading={tplBusy} onClick={resetTpl}>{t('恢复默认')}</Button>,
+          <Button key="cancel" onClick={() => setTplOpen(false)}>{t('取消')}</Button>,
+          <Button key="save" type="primary" loading={tplBusy} onClick={saveTpl}>{t('保存模板')}</Button>,
+        ]}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+          <Select style={{ width: 180 }} value={tplSubject} onChange={switchTplSubject}
+            options={subjects.map((s) => ({ label: s, value: s }))} />
+          <span style={{ fontSize: 12, opacity: 0.5 }}>{t('仅管理员维护；新建清单时按学科自动预置')}</span>
+        </div>
+        {tplStages.map((s, i) => (
+          <div key={i} style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6 }}>
+            <Select size="small" style={{ width: 128 }} value={s.type}
+              onChange={(v) => setTplStages((arr) => { const n = arr.slice(); n[i] = { ...n[i], type: v as StageType }; return n })}
+              options={(Object.keys(STAGE_TYPE_META) as StageType[]).map((k) => ({ label: `${STAGE_TYPE_META[k].emoji} ${STAGE_TYPE_META[k].label}`, value: k }))} />
+            <Input size="small" value={s.name}
+              onChange={(e) => setTplStages((arr) => { const n = arr.slice(); n[i] = { ...n[i], name: e.target.value }; return n })} />
+            <InputNumber size="small" min={0} max={180} value={s.minutes}
+              onChange={(v) => setTplStages((arr) => { const n = arr.slice(); n[i] = { ...n[i], minutes: Number(v) || 0 }; return n })} />
+            <span style={{ fontSize: 12, opacity: 0.45 }}>{t('分钟')}</span>
+            <Button size="small" type="text" danger icon={<DeleteOutlined />}
+              onClick={() => setTplStages((arr) => arr.filter((_, x) => x !== i))} />
+          </div>
+        ))}
+        <Button block type="dashed" icon={<PlusOutlined />}
+          onClick={() => setTplStages((arr) => [...arr, { type: 'custom', name: t('新环节'), minutes: 5 }])}>{t('加环节')}</Button>
+      </Modal>
+
+      {/* AI 生成 */}
+      <Modal open={aiOpen} title="✨ AI 生成" width={720} onCancel={() => setAiOpen(false)} footer={null}>
+        <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
+          <Input placeholder={t('课题或想法，如：算法初步，能画出流程图')} value={aiIdea}
+            onChange={(e) => setAiIdea(e.target.value)} onPressEnter={runAiDraft} />
+          <Button type="primary" loading={aiBusy} onClick={runAiDraft}>{t('生成流程')}</Button>
+        </div>
+        {aiDraft && (
+          <Card size="small" title={t('生成结果')} style={{ marginBottom: 12 }}
+            extra={(
+              <Space size={6}>
+                <Radio.Group size="small" value={aiApplyMode} onChange={(e) => setAiApplyMode(e.target.value)}>
+                  <Radio.Button value="merge">{t('合并')}</Radio.Button>
+                  <Radio.Button value="replace">{t('替换环节')}</Radio.Button>
+                </Radio.Group>
+                <Button type="primary" size="small" onClick={applyAiDraft}>{t('应用到清单')}</Button>
+              </Space>
+            )}>
+            <div style={{ fontSize: 13, marginBottom: 6 }}>
+              <b>{aiDraft.title}</b>{aiDraft.note ? `：${aiDraft.note}` : ''}
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+              {aiDraft.stages.map((s, i) => (
+                <Tag key={i}>{STAGE_TYPE_META[s.type as StageType]?.emoji || '🧩'} {s.name}</Tag>
+              ))}
+            </div>
+            {aiDraft.items.map((it, itIdx) => (
+              <div key={itIdx} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', padding: '4px 0', borderBottom: '1px solid var(--border-color, #f0f0f0)' }}>
+                <Checkbox checked={!!aiChecked[it.title]}
+                  onChange={(e) => setAiChecked({ ...aiChecked, [it.title]: e.target.checked })} />
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontSize: 13 }}>{it.title}</div>
+                  <div style={{ fontSize: 12, opacity: 0.55 }}>
+                    {it.instruction}{it.hint ? ` · 资源词：${it.hint}` : ''}
+                  </div>
+                </div>
+              </div>
+            ))}
+            <div style={{ fontSize: 12, opacity: 0.45, marginTop: 6 }}>
+              合并：同名环节复用、其余追加；替换：用生成环节覆盖当前环节。每条条目会自动匹配一个资源（找不到则生成便签）；应用后可撤销。
+            </div>
+          </Card>
+        )}
+        <Card size="small" title={t('推荐资源')}>
+          <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+            <AutoComplete
+              style={{ flex: 1 }}
+              value={aiQuery}
+              options={titleKpOptions}
+              placeholder={t('选择知识点或输入关键词，如：流程图 / 算法')}
+              onChange={(v) => setAiQuery(String(v))}
+              onSelect={(v) => { const s = String(v); setAiQuery(s); searchAiRec(s) }}
+              allowClear
+            />
+            <Button loading={aiRecBusy} onClick={() => searchAiRec()}>{t('搜索')}</Button>
+          </div>
+          <div style={{ maxHeight: 220, overflow: 'auto' }}>
+            {aiRec.map((r) => (
+              <div key={`${r.resource_type}:${r.resource_id}`} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 0', borderBottom: '1px solid var(--border-color, #f0f0f0)', fontSize: 13 }}>
+                <span style={{ flex: 1 }}>{r.title}</span>
+                <Tag>{KP_TYPE_LABELS[r.resource_type] || r.resource_type}</Tag>
+                <Button size="small" onClick={() => appendItem({ resource_type: r.resource_type, resource_id: r.resource_id, title: r.title, instruction: '', minutes: 0, required: 1, done_kind: 'auto' })}>加入</Button>
+              </div>
+            ))}
+            {!aiRec.length && <div style={{ fontSize: 12, opacity: 0.5 }}>推荐结果会加入当前选中环节。</div>}
+          </div>
+        </Card>
+      </Modal>
+
+      {/* 进度 */}
+      <Modal open={progressLoading || !!progress} title={t('完成进度')} width={720} footer={null} onCancel={() => setProgress(null)}>
+        {progress && (
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 10 }}>
+              <Progress type="circle" size={64} percent={progress.expected_count ? Math.round(progress.finished_count * 100 / progress.expected_count) : 0} />
+              <div>
+                <div>{t('全部完成：{{a}} / {{b}} 人', { a: progress.finished_count, b: progress.expected_count })}</div>
+                <Button size="small" type="link" style={{ padding: 0 }} onClick={async () => {
+                  try { const r = await api.remindList(progress.list_id); message.success(`已提醒 ${r.notified} 人`) } catch { message.error('提醒失败') }
+                }}>{t('一键提醒未完成')}</Button>
+                <Button size="small" type="link" style={{ padding: 0 }}
+                  onClick={() => window.open(authedFileUrl(`/api/lesson-lists/${progress.list_id}/progress/export`), '_blank', 'noopener')}>
+                  导出 CSV
+                </Button>
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 8, marginBottom: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <Input allowClear placeholder={t('姓名 / 学号')} style={{ width: 180 }}
+                value={progKw} onChange={(e) => setProgKw(e.target.value)} />
+              <Select style={{ width: 120 }} value={progStatus}
+                onChange={(v) => setProgStatus(v)}
+                options={[
+                  { label: t('全部状态'), value: 'all' },
+                  { label: t('已完成'), value: 'done' },
+                  { label: t('未完成'), value: 'undone' },
+                ]} />
+              <Select allowClear placeholder={t('全部年级')} style={{ width: 110 }}
+                value={progGrade} onChange={setProgGrade}
+                options={progGrades.map((g) => ({ label: g, value: g }))} />
+              <Select allowClear placeholder={progGrade ? t('全部班级') : t('先选年级')} style={{ width: 120 }}
+                value={progClass} onChange={setProgClass}
+                disabled={!progGrade}
+                options={progClasses.map((c) => ({ label: /^\d+$/.test(c) ? `${c}班` : c, value: c }))} />
+              <span style={{ fontSize: 12, opacity: 0.5 }}>{t('共 {{n}} 人', { n: progFiltered.length })}</span>
+              {progress.truncated && (
+                <span style={{ fontSize: 12, color: '#d48806' }}>名单超 200 人，仅统计前 200</span>
+              )}
+            </div>
+            <div style={{ maxHeight: 340, overflow: 'auto' }}>
+              {progPaged.map((s) => (
+                <div key={s.username} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '5px 2px', borderBottom: '1px solid var(--border-color, #f0f0f0)', fontSize: 13 }}>
+                  <span style={{ flex: 1 }}>
+                    {s.name || s.username}
+                    <span style={{ opacity: 0.45, marginLeft: 8, fontFamily: 'monospace' }}>{s.username}</span>
+                    <span style={{ opacity: 0.5, marginLeft: 8 }}>{s.grade}{s.class_name}</span>
+                  </span>
+                  <span style={{ opacity: 0.6 }}>{s.done}/{s.total}</span>
+                  {s.finished ? <Tag color="success">{t('已完成')}</Tag> : <Tag color="warning">{t('未完成')}</Tag>}
+                </div>
+              ))}
+              {progPaged.length === 0 && (
+                <div style={{ padding: '20px 0', textAlign: 'center', fontSize: 12, opacity: 0.45 }}>{t('没有符合条件的学生')}</div>
+              )}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
+              <Pagination size="small" current={progPage} pageSize={progPageSize}
+                total={progFiltered.length} showSizeChanger={false}
+                onChange={setProgPage} />
+            </div>
+          </div>
+        )}
+      </Modal>
+
+    </div>
+  )
+}
+
+export default LessonAdminPage

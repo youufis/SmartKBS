@@ -16,6 +16,7 @@ from backend.logger import logger
 CATALOG: tuple[tuple[str, str, bool], ...] = (
     ("exam", "考试通知", True),
     ("task", "作业通知", True),
+    ("lesson", "课堂清单", True),
     ("info", "消息通知", True),
     ("success", "认可与加分", True),
     ("score", "成绩通知", False),
@@ -98,5 +99,21 @@ def ensure_care_enabled() -> bool:
         cfg["enabled_notification_types"] = list(current) + ["care"]
         save_config(cfg)
         logger.info("[notif] 关怀提醒(care)已补入启用类型；如手动关闭过请重新勾选")
+    marker.write_text("done", encoding="utf-8")
+    return True
+
+def ensure_lesson_enabled() -> bool:
+    """把 lesson（课堂清单）补进存量部署的启用列表——与 ensure_care_enabled 同款 marker。"""
+    from backend.api.config_router import CONFIG_FILE, load_config, save_config
+    if not CONFIG_FILE.exists():
+        return False
+    marker = marker_path(".notif_lesson_migrated")
+    if marker.exists():
+        return False
+    cfg = load_config()
+    current = cfg.get("enabled_notification_types")
+    if isinstance(current, list) and "lesson" not in current:
+        cfg["enabled_notification_types"] = list(current) + ["lesson"]
+        save_config(cfg)
     marker.write_text("done", encoding="utf-8")
     return True

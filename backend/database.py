@@ -749,6 +749,95 @@ def init_db():
             except sqlite3.OperationalError:
                 pass
 
+            # ── 本节课学习清单（LessonList）──
+            # 设计见 docs/lesson-list/00-方案建议.md：
+            # 清单头 = 一节课；环节(lesson_stages)有序；条目只引用资源(resource_type+resource_id)，
+            # 链接/便签/活动的自有内容放 payload(JSON)；完成度量不落库（读取时按各业务表现算）。
+            c.execute("""CREATE TABLE IF NOT EXISTS lesson_lists (
+                id TEXT PRIMARY KEY,
+                creator_username TEXT NOT NULL,
+                subject TEXT DEFAULT '',
+                title TEXT NOT NULL,
+                note TEXT DEFAULT '',
+                course_id INTEGER DEFAULT 0,
+                kp_ids TEXT DEFAULT '',
+                target_scope TEXT DEFAULT 'teacher_classes',
+                target_grade TEXT DEFAULT '',
+                target_class TEXT DEFAULT '',
+                target_users TEXT DEFAULT '',
+                status TEXT DEFAULT 'draft',
+                live_status TEXT DEFAULT '',
+                current_stage_id INTEGER DEFAULT 0,
+                live_started_at TEXT DEFAULT '',
+                version INTEGER DEFAULT 1,
+                published_at TEXT DEFAULT '',
+                closed_at TEXT DEFAULT '',
+                created_at TEXT,
+                updated_at TEXT
+            )""")
+            try:
+                c.execute("CREATE INDEX IF NOT EXISTS idx_ll_status ON lesson_lists(status, subject)")
+                c.execute("CREATE INDEX IF NOT EXISTS idx_ll_creator ON lesson_lists(creator_username)")
+                c.execute("CREATE INDEX IF NOT EXISTS idx_ll_target ON lesson_lists(target_scope, target_grade, target_class)")
+            except sqlite3.OperationalError:
+                pass
+
+            c.execute("""CREATE TABLE IF NOT EXISTS lesson_stages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                list_id TEXT NOT NULL,
+                seq INTEGER DEFAULT 0,
+                type TEXT DEFAULT 'custom',
+                name TEXT NOT NULL,
+                minutes INTEGER DEFAULT 0,
+                note TEXT DEFAULT '',
+                created_at TEXT
+            )""")
+            try:
+                c.execute("CREATE INDEX IF NOT EXISTS idx_ls_list ON lesson_stages(list_id, seq)")
+            except sqlite3.OperationalError:
+                pass
+
+            c.execute("""CREATE TABLE IF NOT EXISTS lesson_list_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                list_id TEXT NOT NULL,
+                stage_id INTEGER DEFAULT 0,
+                seq INTEGER DEFAULT 0,
+                resource_type TEXT NOT NULL,
+                resource_id TEXT DEFAULT '',
+                payload TEXT DEFAULT '{}',
+                title TEXT DEFAULT '',
+                instruction TEXT DEFAULT '',
+                minutes INTEGER DEFAULT 0,
+                required INTEGER DEFAULT 1,
+                done_kind TEXT DEFAULT 'auto',
+                created_at TEXT
+            )""")
+            try:
+                c.execute("CREATE INDEX IF NOT EXISTS idx_lii_list ON lesson_list_items(list_id, stage_id, seq)")
+            except sqlite3.OperationalError:
+                pass
+
+            _ensure_column(c, "lesson_lists", "auto_minutes", "INTEGER")
+            try:
+                c.execute("UPDATE lesson_lists SET auto_minutes=NULL WHERE auto_minutes=0")
+            except sqlite3.OperationalError:
+                pass
+
+            c.execute("""CREATE TABLE IF NOT EXISTS lesson_stage_templates (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                subject TEXT NOT NULL UNIQUE,
+                stages_json TEXT NOT NULL DEFAULT '[]',
+                updated_by TEXT DEFAULT '',
+                updated_at TEXT NOT NULL
+            )""")
+
+            c.execute("""CREATE TABLE IF NOT EXISTS lesson_list_done (
+                item_id INTEGER NOT NULL,
+                student_username TEXT NOT NULL,
+                done_at TEXT NOT NULL,
+                UNIQUE(item_id, student_username)
+            )""")
+
             # ── 任务提交记录表 ──
             c.execute("""CREATE TABLE IF NOT EXISTS task_submissions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,

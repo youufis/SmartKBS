@@ -38,6 +38,50 @@ from backend.config import ROOT_DIR, STU_DIR
 
 from backend.api.sharing_router import is_file_bound_to_course, is_file_shared_with_user
 
+def _lesson_running_grants_file(owner: str, res_type: str, rel_paths: list[str], username: str) -> bool:
+    """授课中的课堂清单引用的文件，对学生放行（学生点清单条目直达资源）。
+
+    背景：教师把自己名下“仅教师可见”的课件放进课堂清单，学生点条目会 403；
+    清单既然是教师主动发给本班的，授课中应视为授权。
+    """
+    try:
+        from backend.database import execute_query_one, execute_query_dict
+        from backend.permission_service import check_activity_visibility
+        rid = None
+        for p in rel_paths:
+            if not p:
+                continue
+            cand = p if p.startswith(owner + "/") else (owner + "/" + p)
+            row = execute_query_one(
+                "SELECT id FROM shared_resources WHERE owner_username=? AND resource_type=? AND file_path=?",
+                (owner, res_type, cand))
+            if row:
+                rid = int(row["id"])
+                break
+        if rid is None:
+            return False
+        linked = execute_query_dict(
+            "SELECT list_id FROM lesson_list_items WHERE resource_type=? AND resource_id=?",
+            (res_type, str(rid)))
+        if not linked:
+            return False
+        list_ids = {str(x["list_id"]) for x in linked}
+        stu = execute_query_one("SELECT grade, class FROM users WHERE username=?", (username,))
+        g = str(stu["grade"] or "") if stu else ""
+        c = str(stu["class"] or "") if stu else ""
+        for L in execute_query_dict(
+                "SELECT * FROM lesson_lists WHERE (status='active' AND live_status='running') "
+                "OR status='closed'"):
+            if L["id"] not in list_ids:
+                continue
+            if check_activity_visibility(
+                    username, g, c, L["creator_username"], L["target_scope"],
+                    L["target_grade"], L["target_class"], L["target_users"]):
+                return True
+    except Exception as e:
+        logger.warning(f"[files] 课堂清单放行判定失败: {e}")
+    return False
+
 from backend import shared_assets
 
 from backend.database import execute_insert_update
@@ -641,6 +685,11 @@ async def serve_static_file(path: str, request: Request):
                 allowed = True
 
             elif is_file_shared_with_user(rel_path, res_type, owner, username):
+
+                allowed = True
+
+            # 学生：授课中的课堂清单引用的文件放行（清单即授权）
+            elif role == 2 and _lesson_running_grants_file(owner, res_type, [file_rel, rel_path], username):
 
                 allowed = True
 

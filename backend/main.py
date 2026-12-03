@@ -397,9 +397,10 @@ async def lifespan(app: FastAPI):
 
         # 存量配置补齐通知类型（success）：靠标记文件只执行一次，之后尊重管理员的勾选
 
-        from backend.notification_types import migrate_enabled_types
+        from backend.notification_types import migrate_enabled_types, ensure_lesson_enabled
 
         migrate_enabled_types()
+        ensure_lesson_enabled()
 
     except Exception as e:
 
@@ -666,6 +667,10 @@ from backend.api.resources_router import router as resources_router
 
 from backend.api.tasks_router import router as tasks_router
 
+from backend.api.lesson_list_router import router as lesson_list_router
+
+from backend.api.lesson_live_ws import router as lesson_live_ws_router
+
 from backend.api.system_router import router as system_router
 
 from backend.api.files_router import router as files_router
@@ -756,6 +761,9 @@ app.include_router(history_router, prefix="/api/history", tags=["历史记录"])
 app.include_router(resources_router, prefix="/api/resources", tags=["资源中心"])
 
 app.include_router(tasks_router, prefix="/api/tasks", tags=["任务管理"])
+app.include_router(lesson_list_router, prefix="/api/lesson-lists", tags=["本节课清单"])
+
+app.include_router(lesson_live_ws_router, prefix="/api/ws", tags=["课堂清单实时"])
 
 app.include_router(system_router, prefix="/api/system", tags=["系统工具"])
 

@@ -51,6 +51,8 @@ const OpenMaicPage = lazy(() => import('./pages/OpenMaicPage'))
 const DownloadsPage = lazy(() => import('./pages/DownloadsPage'))
 const UserMgmtPage = lazy(() => import('./pages/UserMgmtPage'))
 const TaskPage = lazy(() => import('./pages/TaskPage'))
+const LessonListPage = lazy(() => import('./pages/LessonListPage'))
+const LessonAdminPage = lazy(() => import('./pages/LessonAdminPage'))
 const SystemConfigPage = lazy(() => import('./pages/SystemConfigPage'))
 const ScorePage = lazy(() => import('./pages/ScorePage'))
 const RollcallManagePage = lazy(() => import('./pages/RollcallManagePage'))
@@ -172,6 +174,8 @@ function App() {
             <Route path="dashboard" element={<DashboardPage />} />
             <Route path="briefing" element={<RequireRole roles={TA}><BriefingPage /></RequireRole>} />
             <Route path="task-todo" element={user?.role === 'student' ? <TaskTodoPage /> : <Navigate to="/dashboard" />} />
+        <Route path="lesson-list" element={<LessonListPage />} />
+        <Route path="lesson-admin" element={<RequireRole roles={TA}><LessonAdminPage /></RequireRole>} />
             <Route path="chat" element={<ChatPage />} />
             <Route path="html-files" element={<HtmlFilesPage />} />
             <Route path="shared-center" element={<SharedCenterPage />} />
