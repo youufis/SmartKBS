@@ -32,6 +32,7 @@ import {
   RiseOutlined,
   DownloadOutlined,
   QuestionCircleOutlined,
+  ReadOutlined,
 } from '@ant-design/icons'
 import { Outlet, useNavigate, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -77,6 +78,7 @@ function buildStudentMenu(t: (k: string) => string) {
   const m: { icon: React.ReactNode; label: string; key: string; children: { key: string; icon: React.ReactNode; label: string }[] }[] = [
     { icon: <HomeOutlined />, label: g('overview'), key: 'overview', children: [
       { key: '/dashboard', icon: <HomeOutlined />, label: g('dashboard') },
+      { key: '/lesson-list', icon: <ReadOutlined />, label: g('lessonList') },
       { key: '/task-todo', icon: <CheckCircleOutlined />, label: g('taskTodo') },
     ]},
     { icon: <BookOutlined />, label: g('learnCenter'), key: 'learn', children: [
@@ -159,6 +161,7 @@ function buildTeacherMenu(t: (k: string) => string) {
       { key: '/code-practice', icon: <FileAddOutlined />, label: g('codePractice') },
     ]},
     { type: 'group', icon: <ThunderboltOutlined />, label: g('classroomActivities'), key: 'classroom', children: [
+      { key: '/lesson-admin', icon: <ReadOutlined />, label: g('lessonAdmin') },
       { key: '/interaction', icon: <ThunderboltOutlined />, label: g('classQuiz') },
       { key: '/quick-poll', icon: <BarChartOutlined />, label: g('classPoll') },
       { key: '/quick-quiz', icon: <ThunderboltOutlined />, label: g('quickQuiz') },

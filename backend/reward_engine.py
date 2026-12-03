@@ -55,6 +55,8 @@ REWARD_CONFIG: dict[str, dict[str, Any]] = {
 
     # ── 课堂参与：现场发生、量大，单次价值有限 ──
     "rollcall":        {"name": "点名签到", "participation": 1, "weight": 0.4, "pool": POOL_CLASS},
+    # 课堂清单：完成整节课全部必做条目的一次性参与奖（按 list_id 幂等）
+    "lesson":          {"name": "课堂清单", "participation": 3, "weight": 0.6, "pool": POOL_CLASS},
     "class_drill":     {"name": "课堂抽问", "participation": 1, "weight": 0.4, "pool": POOL_CLASS},
     "class_ladder":    {"name": "课堂闯关", "participation": 2, "weight": 0.4, "pool": POOL_CLASS},
     "question":        {"name": "课堂提问", "participation": 2, "weight": 0.4, "pool": POOL_CLASS},

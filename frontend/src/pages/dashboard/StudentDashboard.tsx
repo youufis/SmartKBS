@@ -15,6 +15,7 @@ import { useNow } from './useNow'
 import RefreshHint from './RefreshHint'
 import WelcomeBanner from './WelcomeBanner'
 import TodoFocusCard from './TodoFocusCard'
+import LessonEntryCard from '../../components/LessonEntryCard'
 import TrendCard from './TrendCard'
 import AbilityRadarCard from './AbilityRadarCard'
 import ExamScoresCard from './ExamScoresCard'
@@ -92,8 +93,9 @@ const StudentDashboard: React.FC = () => {
 
       {/* 今日要事 + "我的进展"四卡（2×2）占左列，成长档案占右列：
           四卡上移填掉"今日要事只露 3 行"后的大块空白，左右两列高度自然对齐 */}
-      <Row gutter={[16, 16]} align="top" className="dash-stagger" style={{ marginBottom: 16 }}>
+      <Row gutter={[16, 16]} align="stretch" className="dash-stagger" style={{ marginBottom: 16 }}>
         <Col xs={24} lg={16}>
+          <LessonEntryCard />
           <TodoFocusCard todo={todo} loading={todoLoading} todayMust={todayMust} enc={enc} />
           <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
             {/* 今日完成：与"今天要做 N 项"徽标形成投入→产出闭环，不再重复库存数 */}

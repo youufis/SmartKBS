@@ -9,13 +9,13 @@
 > - 🏠 **Entry · Home and To-Dos** — role-aware dashboard, student task list (multi-facet filters · views · focus mode)
 > - 🧑‍🏫 **Teach · Teaching and Resources** — course syllabus (five-level tree · three view modes), AI lesson cast, AI podcast, AI interactive classroom (OpenMAIC cloud engine · multi-agent lessons · lesson materials · cloud import), AI teaching assistant (teaching snapshot), smart question bank (generate / extract / manual entry / id link · cross-subject formula and chemical-equation rendering), deterministic figure rendering (function graphs / charts / geometry) with tag maintenance, online exams (pre-publish checklist · zero-attempt unpublish · per-student question & option shuffling), paper composing with Word export (native formulas, no dropped questions), AI resource recommendations, AI-generated HTML resources (2D canvas / 3D interactive scenes), resource centre and management (tree table · filters · bulk delete), file centre (bulk delete), local library (standalone knowledge base)
 > - 🎓 **Learn · Learning and Practice** — AI knowledge Q&A, AI learning companion (profile · memory · care), explore canvas (AI-powered infinite canvas), course exercises, targeted practice (AI-graded subjective answers · roster reminders), wrong-answer review, daily picks and trending news, code practice
-> - 🎪 **Practise · Classroom Activities** — class quiz (AI-graded subjective answers · manual re-grading · pick from question bank), classroom voting, question management, class drill, class ladder, buzzer rounds, group discussions, collaborative whiteboard, smart roll call and attendance, knowledge quests, assignments (chat / files, AI grading, expected roster & reminders)
+> - 🎪 **Practise · Classroom Activities** — class quiz (AI-graded subjective answers · manual re-grading · pick from question bank), classroom voting, question management, class drill, class ladder, buzzer rounds, group discussions, collaborative whiteboard, smart roll call and attendance, knowledge quests, assignments (chat / files, AI grading, expected roster & reminders), lesson checklist (stages · in-class visibility · progress matrix)
 > - 📊 **Assess · Analytics and Motivation** — AI learning analytics, AI class summary, teaching briefing, progress and activity monitoring, data export, growth portfolio and the AI portrait, plus 12-level titles, achievement badges and the automatic points engine
 > - ⚙️ **Manage · System Management** — users and permissions (CSV import in seconds · grade promotion & graduation archive by class of), announcements, notification centre, AI skill management, system configuration (cloud/local dual engine + briefing policy + log rotation), online incremental upgrade, multi-theme appearance
 >
 > Built with **FastAPI + React**, integrated with Alibaba Cloud DashScope (Qwen / Wanxiang), DeepSeek and a local Ollama engine (cloud / hybrid / local tiers). SSE streaming and WebSocket channels carry classroom concurrency; every byte of data stays in local SQLite files and local directories, so the platform can run fully offline.
 
-![Version](https://img.shields.io/badge/version-9.3.0-blue)
+![Version](https://img.shields.io/badge/version-9.4.0-blue)
 ![Backend](https://img.shields.io/badge/backend-FastAPI-green)
 ![Frontend](https://img.shields.io/badge/frontend-React%2019%20%2B%20TypeScript-blue)
 ![AI](https://img.shields.io/badge/AI-DashScope%20%7C%20DeepSeek%20%7C%20Ollama-orange)
@@ -35,28 +35,16 @@
 
 ---
 
-> 📌 **Highlights of V9.3.0** (outline · grouped by feature)
+> 📌 **Highlights of V9.4.0** (outline · grouped by feature)
 >
-> - 🧊 **3D interactive teaching resources**: AI-generated resources gained a render-mode switch — Lab Interaction can now be produced as a 2D canvas or a **3D scene**; 3D offers 15 scene archetypes grouped by subject family (numbers & shapes / matter & life / Earth & space / information & computing / engineering & making / humanities & space / general), spanning maths, physics, chemistry, biology, geography, history, art, music, IT and general technology; the result can be dragged to rotate and zoomed, driven by live parameter sliders, and teaching steps move camera and parameters at once; the 3D renderer ships inside the product, so it works with no internet; the page skeleton is fixed by the platform and the AI only fills the scene, with a layered pre-save health check (does the script run, does it reach the network or the machine, are there enough objects and steps to teach the point) that refuses a bad page and retries in the sturdier scene-description mode; resource management tags 3D resources and shows the share within your own account
-> - 🌐 **AI web-search Q&A**: a Web search switch in Knowledge Q&A — answers are generated through DashScope web search, with in-text `[n]` markers mapping one-to-one to clickable sources below; a master switch in System Settings, off by default and zero-footprint when off; cloud engines only — local / hybrid hide and ignore it
-> - 🎓 **Grade promotion & graduation archive**: bulk promotion now moves whole class pairs — scores, roll call, picking and teacher assignments are rewritten together with grade / class keys, so nothing silently drops after a promotion; missing classes in the target grade are created automatically; one run = one school-year step (a new year and a new intake start on Sep 1, run it from August), every run is logged and can be rolled back in one click; graduation archiving is stamped by class-of year, filterable / exportable / restorable per cohort
-> - 🛡 **Exam anti-cheating · bulk actions · resource lookup**: option order is shuffled per student (positions move, letters stay — grading and review untouched; true/false and reference-style options keep their order; the pre-publish checklist reports coverage); bulk delete in resource management and the file centre (per-item results); the resource tree becomes a multi-column tree table with type / time filters, sorting and pagination
-> - 🏫 **AI Classroom (OpenMAIC cloud engine)**: a new Plugins zone in System Settings — enter an access code and enable it, then a one-line brief becomes a multi-agent interactive lesson (AI teacher + AI classmates; slides, quizzes, simulations, narration); artifacts are saved into My Resources and reach students through the platform's unified sharing / knowledge-point binding; off by default with zero footprint when off. This round adds AI-assisted briefs, material attachments, a readable archive with lesson-plan export, and one-click import of lessons already built in the cloud — none of them spends generation quota; the irreversible cloud-side delete is admin-only
-> - 📚 **Knowledge base & AI chain**: new standalone local library (upload / folders / trash; keyword + vector hybrid retrieval with citations); one fixed chain for every feature — cloud KB → local library → LLM, identical across sync / streaming / async; tiers decoupled (the AI tier only picks the generation engine, a local model still uses the cloud KB); embedding channel cloud or local; unified status chips on teacher pages
-> - 📚 **Local library · experience polish**: tables fit narrow screens and follow the dark theme, debounced search, policy notices demoted to low-noise hints; batch move / re-index / remove; chunked preview paging with quick actions in the detail drawer; search test with adjustable recall and click-through to sources; audit entries now name the operator; upload quota is race-safe and file replacement is atomic; teacher folders join full-site backups and the storage overview lists every local-library database and folder
-> - 🧠 **Companion, assistant & chat UX**: multi-turn context fixed, long-term memory settles as you chat; teaching snapshot injected automatically; per-message copy / regenerate, mobile sidebar drawer, multi-theme support
-> - 🛡 **Care & notifications**: sensitive signals comforted immediately and surfaced to administrators; notifications delivered at login, personalised copy, milestone & weak-point reminders, auto-archived
-> - 🧾 **Authoring, composing & figures**: structured output imported into the bank in one click; compose cards merged with a rule / AI engine switch; one quality gate for images with deterministic charts and readable placeholders you can regenerate
-> - 🧮 **Grading & exam loop**: unified batch grading / fallback / review for subjective questions with audit trail, spot-check re-grading and rubrics; pre-publish checklist plus zero-attempt unpublish; export labels unified with complete answer sheets; building, answering, grading guards, rosters and to-dos aligned to teaching scope
-> - ⚔️ **Knowledge quest**: three lives with finish-to-win plus a quest-domain wrong-answer book; replay-proof grading, server-side clock, dedicated points pool capped at 3 runs/day, badges count completions only (counters recalculated); time limit / question count / lives configurable
-> - 🔧 **Settings, backups & licence**: new Subjective-Question Grading section (grading always uses the chat model); blocked saves name and scroll to the field, secret inputs resist autofill; a save is no longer blocked wholesale just because the page is newer than the backend; read-only assets no longer block backups; bilingual ZH/EN licence notice
-> - 🧩 **Skill & scene governance**: scene mapping completed (wrong-answer explanations, quiz analysis and practice reports no longer get "guide without answering" interference); companion chat injects its skill segment once; injection stats count only what is actually injected and the preview matches the live pipeline
-> - 🧮 **Formula rendering & AI output reliability**: AI-generated formulas no longer render half-and-half — every authoring path restores them before saving and bare symbols pick up their delimiters, covering maths / physics / chemistry / advanced-maths notation including chemical equations; output length limits consolidated and scaled by question count, with AI Output & Parsing grouped and collapsed by default; explanations now give the worked solution only, kept concise
-> - 🎪 **AI-generated classroom pages**: interactive quizzes no longer stall on “loading” — grades, classes and students come from the signed-in account instead of silently falling back to built-in sample classes; generated pages are checked that their script actually runs before being saved, and a broken one is rejected with the reason; pages generated by earlier builds can be topped up in one click (automatic backup, reversible)
+> - 📌 **Lesson Checklist / This Lesson**: teachers organize resources and activities by stage and publish in one click; "Start / End class" controls student visibility with realtime sync; students work at their own pace and can reopen finished items
+> - 🧩 **Resource picker**: every resource type (courseware / files / homework / practice / exams / discussions / lesson casts / quizzes / polls / whiteboards / code / articles / canvases) with sub-kinds, time and source filters, instant search, paging, de-duplication and sharer labels
+> - 🤖 **AI assist**: generate a lesson flow (merge / replace, undoable), item requirements, notes and intros; recommend resources by subject knowledge points
+> - 📊 **Progress & rewards**: full-roster completion matrix, grade→class linkage, name/ID search, CSV export, one-click reminders; classroom points for finishing a whole checklist
+> - 🔔 **Visibility & realtime**: class-start notifications, WebSocket stage sync, files referenced by a checklist are authorized through the checklist
+> - 🗂 **Templates & i18n**: subject stage templates maintained in admin; full zh/en switching for both teacher and student sides
 >
-> - ⚠️ **Breaking changes**: the AI chain is now fixed as cloud KB → local library → LLM; the knowledge quest switched to three lives with points in a dedicated daily-capped pool, and badges count completions only (existing counters recalculated); option shuffling is now actually in force — exams that had the switch on (the schema default) start shuffling option order per student after the upgrade (grading unaffected; turn it off per exam in Edit Exam); bulk grade promotion now means one school-year step with a run log and per-run rollback, and the graduation year switched from calendar-year-of-execution to class-of (school-year end year); existing archived accounts keep their old value until the next run
->
-> 🔄 **Upgrade notes**: desktop builds **install over the top** (data stays); the local library is on by default — upload your materials and go; the knowledge quest now runs on three lives, with badge counters already recalculated; garbled formulas in stored questions have been repaired in place (reversible); quizzes and classroom pages generated by earlier builds can be topped up with the sign-in bridge in one click to read real classes; if System Settings says the backend is out of step after an upgrade, fully quit and restart SmartKBS once; 3D interactive resources need no configuration — the renderer is bundled, just switch the render mode to 3D scene under Resource Management → AI generate → Lab Interaction, and machines that cannot run 3D fall back to a readable text-and-figure view; option shuffling is now in force — exams that had the switch on start shuffling option order per student after this upgrade, grading and stored answers are untouched, and it can be turned off per exam under Edit Exam; bulk grade promotion now moves class pairs together and can be rolled back per run, the school-year state advances only when you promote (run it from August; July and mid-year runs are blocked until confirmed) and graduation archive is stamped by class-of — no configuration needed; everything else lands silently with unchanged defaults — no configuration needed.
+> 🔄 **Upgrade notes**: desktop installs over the previous version with data preserved; the lesson checklist needs no configuration. Behaviour changes: visible only while class is in session; publishing no longer notifies (class start does); stages are only grouping (students complete the lesson freely).
 
 ---
 
@@ -143,7 +131,7 @@ The six chapters map one-to-one onto the tracks listed in the preface (🏠 Entr
 | 🏠 Entry | [Home and To-Dos](#ch-home) | Role-aware dashboard, aggregated student to-dos | 2 |
 | 🧑‍🏫 Teach | [Teaching and Resources](#ch-teach) | Course syllabus (drag-to-order subjects and courses), AI lesson cast, AI interactive classroom (OpenMAIC cloud engine · materials · cloud import · archive export), AI podcast, AI teaching assistant (teaching snapshot · structured output), question bank management (generate / extract / manual entry / id link · cross-subject formulas · deterministic figures) and tag maintenance (with recycle bin), exam publishing (per-student shuffling · pre-publish checklist), smart paper generation and Word export, AI teaching resource recommendations, AI-generated HTML resources (2D / 3D scenes), resource centre, resource management (tree table · filters · bulk delete), file centre (bulk delete), local library | 14 |
 | 🎓 Learn | [Learning and Practice](#ch-learn) | AI chat, AI companion (profile · long-term memory · care), explore canvas, course exercises, targeted practice, wrong-answer review, daily picks and news, code practice | 8 |
-| 🎪 Practise | [Classroom Activities](#ch-practice) | Class quiz, voting, questions, class drill, class ladder, buzzer rounds, discussions, whiteboard, attendance and roll call, assignments (chat / files), knowledge quests | 9 |
+| 🎪 Practise | [Classroom Activities](#ch-practice) | Class quiz, voting, questions, class drill, class ladder, buzzer rounds, discussions, whiteboard, attendance and roll call, assignments (chat / files), knowledge quests, lesson checklist (this lesson) | 10 |
 | 📊 Assess | [Analytics and Motivation](#ch-assess) | Learning analytics, class summary, teaching briefing, progress, activity monitoring, view tracking, exports, points, classroom points, hall of glory, growth portfolio, My portrait | 12 |
 | ⚙️ Manage | [System Management](#ch-manage) | Users (incl. grade promotion & graduation archive by class of), announcements, configuration (cloud/local dual engine · external engine plugins), skills, notifications, upgrade, about, other services | 8 |
 
@@ -824,6 +812,16 @@ A big-screen "draw a question → pick a student → answer" loop for warm-ups a
 
 ---
 
+### Lesson Checklist (This Lesson)
+
+Every lesson gets one checklist published by the teacher, so students no longer have to hunt for resources.
+
+- **Stage-based organization**: intro / teach / practice / interact / discuss / summary / homework stages can be added, renamed and reordered; items can reference courseware, files, homework, practice, exams, discussions, lesson casts, quizzes, polls and whiteboards, or carry notes and external links
+- **Publish & teach**: published checklists can stay hidden; students see them only after "Start class" and they hide again after "End class"; starting class sends a notification and restarting notifies again
+- **Student experience**: the home page lists ongoing checklists row by row, the checklist page expands stage by stage, items deep-link directly, finished items can be reopened, and closed checklists remain available for review
+- **Progress & rewards**: teachers get a full-roster completion matrix (grade / class / name-ID filters, CSV export, one-click reminders); students earn classroom points when a checklist is fully completed
+- **AI assist**: generate a flow (merge / replace, undoable), item requirements, notes and intros; recommend resources by subject knowledge points
+
 ### Assignments (Chat / Files)
 
 One entry, two submission types: **chat transcript** (work it out with the AI, hand in the conversation) and **files**
@@ -1264,136 +1262,37 @@ Git-based online incremental upgrade system:
 
 ## Changelog
 
-Current version **9.3.0**. Only changes a reader can notice are listed; per-commit detail lives in the git history. Everything up to v9.2.0 is merged into one section below.
+Current version **9.4.0**. Only changes a reader can notice are listed; per-commit detail lives in the git history. Everything up to v9.2.0 is merged into one section below.
 
-### v9.3.0
+### v9.4.0
 
-**🌐 AI Web-Search Q&A**
+**📌 Lesson Checklist / This Lesson**
 
-- 🌐 **Web search in Knowledge Q&A**: when the switch is on, answers come from DashScope web search; in-text `[n]` markers map one-to-one to the sources listed below and link straight to them; meta questions and messages with attachments stay offline
-- 🚪 **Master switch, zero footprint**: gated by Conversation permissions & limits in System Settings, off by default; when off the switch disappears and requests are byte-for-byte what they were before
-- 🧭 **Engine-aware**: cloud engines only — local / hybrid hide the switch and force it off
+- 📌 **Stage-based organization**: group courseware, files, homework, practice, exams, discussions, lesson casts, quizzes, polls and whiteboards into stages; rename, reorder, add requirements and mark required/optional
+- 🚦 **Visibility & realtime**: start / end class controls student visibility, WebSocket keeps clients in sync, notifications are sent when class starts; referenced files are authorized through the checklist
+- 🧑‍🎓 **Self-paced students**: the whole lesson is one unit and every stage is open; the home page lists ongoing checklists row by row, items deep-link to their pages, finished items can be reopened, closed checklists remain reviewable
+- 🤖 **AI assist**: generate a flow (merge / replace, undoable), item requirements, notes and intros; recommend resources by subject knowledge points
+- 🧩 **Resource picker**: all types + sub-kinds + time/source filters + instant search + paging + de-duplication + sharer labels
+- 📊 **Progress & rewards**: full-roster matrix, grade→class linkage, name/ID search, CSV export, reminders; classroom points when a checklist is fully completed
+- 🗂 **Templates & i18n**: subject stage templates are maintained in admin; full zh/en switching on both sides
 
-**🎓 Grade Promotion & Graduation Archive**
+### v7.x – v9.3.0
 
-- 🎓 **Class pairs move together**: promotion rewrites scores, roll call, picking records and teacher assignments along with grade / class keys — no more zeroed class points, missing rosters or reset picking weights after a promotion
-- 🏗️ **Missing classes created automatically**: when the target grade has no class of the same name it is created (can be turned off); students are never left without a class, and with the option off the run is blocked up front with the exact classes named
-- 🗓️ **School year as state**: one run = one school-year step (a new year and intake start Sep 1), runnable from August; July and mid-year runs are blocked until explicitly confirmed
-- 🧾 **Run log and per-run rollback**: every run records its options, statistics and a before/after snapshot per student, so a mis-click is undone precisely — data keys, teacher assignments, school year and cohort labels included
-- 🎓 **Archive by class-of**: graduation stamping uses class-of (school-year end year) plus archive time and batch; filter, export and restore per cohort in User Management; reverse demotion restores only the latest cohort and leaves earlier graduates untouched
-- 🧩 **Cohort labels**: each class slot carries intake year + class number (e.g. Class 3 of 2025), computed by one idempotent routine shared by start-up, promotion, rollback and class creation — nothing to maintain by hand
+> This section merges updates from v7.x through v9.3.0 (grouped outline).
 
-**🛡 Anti-cheating & Bulk Actions**
-
-- 🛡 **Exam option shuffling (now live)**: option order is deterministically shuffled per (exam, student, question) — positions move, letters stay, so submitting, grading, review and the wrong-answer book are untouched; true/false and "all of the above"-style options keep their order automatically; the pre-publish checklist reports shuffle coverage
-- 🗑 **Bulk delete**: multi-select deletion in resource management (tree / grid) and the file centre, executed and reported per item, parent-child directories deduplicated; orphaned podcast audio and empty-folder share records are reclaimed once after each batch
-- 🔍 **Resource management lookup**: the tree view is now a multi-column tree table (name · folder · type · size · updated · actions, sortable, paginated, truncation warning); content-type and time-range filters (7 days / 30 days / this term / custom) apply to both tree and grid; search matches folder paths; views consolidated to tree / grid
-
-**🏫 External Engine Plugins**
-
-- 🏫 **AI Classroom (new section)**: powered by the OpenMAIC cloud — a one-line brief becomes a multi-agent interactive lesson (AI teacher + AI classmates; slides, in-class quizzes, simulations, narration), typically 2-15 minutes per lesson
-- 🧩 **Plugin framework**: a new Plugins zone in System Settings — off by default (nav hidden, zero external requests); access code via this page or a system environment variable, sanitized on save
-- 📤 **Saved to My Resources**: lesson artifacts register as ordinary resources (new "AI Classroom" content type); student visibility reuses the platform's unified sharing / knowledge-point binding, with automatic view-count reconciliation from the entry page
-- 📊 **Task experience**: status filters plus an always-visible pager; step-by-step progress; cloud lesson titles and generation duration written back automatically; content archiving, in-place retry, and optional cloud-side deletion
-- 🤖 **AI-assisted briefs**: expand a one-line idea or polish what you wrote, optionally grounded in your textbook library; uses the configured model, no cloud quota spent
-- 📎 **Lesson materials**: slides, handouts, textbook excerpts, images or audio/video attached to the brief as generation references (up to 5), with upload and parsing status
-- 📖 **Readable archive & export**: the content archive is no longer raw JSON — a reading view shows slide text, quiz answers with explanations and widget structure, exportable as a printable lesson-plan HTML or archive JSON
-- ⬇️ **Import cloud lessons**: lessons already built in open.maic.chat register here in one click, content pulled down with them; sharing and knowledge-point binding work as usual, no quota used
-- 🔐 **Delete permissions**: removing the cloud lesson is irreversible and reserved for administrators; teachers clear the local record, archive and entry page only
-
-**📚 Knowledge base & AI chain**
-
-- 📚 **Local library (new module)**: standalone knowledge base — upload / folders / trash; keyword + vector hybrid retrieval with source citations; storage and quota kept separate from the file / resource centres
-- 🔌 **Embedding channel**: cloud or local (cloud by default); dimension checks, switch hints, optional dual index
-- 🔗 **One chain**: fixed as cloud KB → local library → LLM; authoring, lesson prep, whiteboards and every other feature share the same retrieval funnel, with async calls matching sync / streaming
-- 🔀 **Decoupled tiers**: the AI tier no longer bypasses retrieval, so a local model still uses the cloud and local knowledge bases
-- 🧭 **Visible wiring & citations**: unified status chips on teacher pages show the active model, path and degradation reason; KB sources shown in companion / assistant answers
-- 📚 **Local library · experience polish**: tables fit narrow screens and follow the dark theme, debounced search; policy notices (trash / vector coverage) demoted to low-noise hints; chunked preview paging and quick actions in the detail drawer; batch move / re-index / remove; search test with adjustable recall, one-click content search and click-through to sources; audit entries carry the operator and localized action names; vector-index rebuild is audited and spells out its blast radius
-
-**🧠 Companion, assistant & chat UX**
-
-- 🧠 **Learning companion**: multi-turn context fixed; long-term memory (preferences / goals / difficulties) captured and injected
-- 🎓 **Teaching assistant**: teaching snapshot injected automatically (scope, recent exams, pending grading, class weak points), class questions answered with real data
-- ✨ **Interaction**: per-message copy / regenerate, mobile sidebar drawer, multi-theme support
-
-**🛡 Care & notifications**
-
-- 🛡 **Care**: sensitive signals comforted immediately (real help channels), administrators notified
-- 💌 **Notifications**: delivered at login, personalised copy, milestone / weak-point reminders, auto-archived
-
-**🧾 Authoring, composing & figures**
-
-- 🧾 **Question authoring**: structured output imported into the bank in one click (types and answers normalised)
-- 🎛 **Composing**: the two compose cards merged into one with a rule / AI engine switch; knowledge points multi-select with subject linkage
-- 📐 **Figures**: one quality gate for every image request; deterministic function / statistic / geometry charts with in-image formulas; a readable placeholder replaces broken images, with regeneration support
-
-**🧮 Grading & exam loop**
-
-- 🧮 **Grading**: subjective-question batch grading, fallback and review share one rule set across exams / practice / quizzes; audit trail, optional spot-check re-grading, per-point rubrics; grading always on the current chat model
-- ✅ **Publishing**: pre-publish checklist — paper audit, time-window blocking, audience estimate, Word preview; zero-attempt exams can be unpublished to draft
-- ✏️ **Building & answering**: questions editable while no answers exist, pick-from-bank supported, unwanted AI questions droppable; draft restore matches the screen and a confirmation guards against blank submissions; quizzes with submissions lock their questions, option letters unified, legacy answers still grade
-- 📤 **Export**: section labels unified in Chinese with dynamic numbering — no question type can silently drop; answer sheets now include fill / essay / subjective areas
-- 📊 **To-dos & rosters**: pending-grading badge clicks straight to the result sheet, practice / quiz counts join the daily to-do, teachers can manually re-grade quiz answers; rosters, participation rates and “remind pending” follow the teacher’s assigned classes
-
-**⚔️ Knowledge quest**
-
-- ⚔️ **Gameplay**: three-lives mode — wrong or timed-out answers cost a life, finishing every question wins; lives and progress dots stay on screen, explicit quit, resilient sync
-- 🗂 **Wrong-answer book**: quest-domain collection — missed questions archived automatically, paged review, removed when answered right; never mixed with the course wrong-book
-- 🚦 **Fairness**: replay-proof grading, server-side clock first, time-boxed power-ups with persisted option removal; dedicated points pool capped at 3 scoring runs/day; badges counted only on completion (existing counters recalculated)
-- 🎛 **Ops & polish**: time limit / question count / lives exposed in System Settings, stale runs auto-closed, entry moved under Knowledge Exploration; power-ups tucked away on mobile, formula rendering unified across quest pages
-
-**🔧 Settings, backups & licence**
-
-- 🔧 **Settings**: new Subjective-Question Grading section (spot-check rate, engine throttling); blocked saves now name the offending field and scroll to it; secret inputs are protected from browser autofill
-- 🧯 **Saves no longer blocked in error**: after an upgrade that left the backend behind, the whole form is no longer refused as “invalid format” — those fields are called out as “the backend returned no value for N settings” together with the fix; genuinely malformed values are still blocked one at a time, and reloading the page no longer leaves a phantom “N unsaved” count
-- 🧹 **Backups**: read-only legacy assets no longer block backup deletion; backup and restore stop propagating the read-only flag, and a failed delete names the blocker and the next step
-- 🗂 **Full-site backup & storage overview**: teacher folders now join full-site backups (previously missed); the storage overview lists every local-library database and folder, with the disk-free unit fixed; the two-scope notice moved into a hover hint beside the scope selector
-- 📜 **Licence**: bilingual (ZH/EN) copyright notice added to LICENSE; the Chinese text prevails
-
-**🧩 Skill & scene governance**
-
-- 🧩 Scene mapping completed: wrong-answer explanations, quiz analysis and practice reports exclude Socratic guidance, so analysis output no longer withholds conclusions
-- 👥 Companion double-injection fixed: one skill segment per message, usage stats no longer doubled
-- 📊 Stats and preview share the live pipeline: only actually-injected content is counted, empty shells no longer register
-
-**🧮 Formula rendering & AI output reliability**
-
-- 🧮 **Formula repair**: AI-generated questions no longer show half-rendered formulas — every authoring path restores them before saving, and bare symbols written into prose get their delimiters automatically
-- 🧪 **All subjects**: maths, physics, chemistry and advanced-maths notation all render, including chemical equations and reversible-reaction arrows, in the app and in AI-generated interactive pages
-- 🗂 **Existing data**: stored questions and materials can be repaired in one pass, with an automatic backup beforehand
-- 💰 **Output budget**: one place now governs how long AI output may be; authoring scales with the question count, each pipeline is configurable, and requests over the model limit retry at a smaller budget
-- 🧾 **Explanations**: answers now give the worked solution only, with length kept under control — no more self-correction monologue shown to students
-- 🧩 **Settings**: AI Output & Parsing is grouped by purpose and collapsed by default; the keys previously listed as "not covered by this form" became real settings
-
-
-
-**🎪 AI-generated classroom pages**
-
-- 🎪 **Interactive quiz**: generated quiz pages no longer stall on “loading” — grades, classes and students are read for the signed-in account (previously they silently fell back to built-in sample classes)
-- 🧪 **Pre-save health check**: a generated page is checked that its script actually runs; a broken one is refused with the reason instead of being stored
-- 🩹 **Existing pages**: quizzes and classroom pages from earlier builds can be topped up with the sign-in bridge in one click (automatic backup, reversible)
-**🧊 3D interactive teaching resources**
-
-- 🧊 **Render mode**: Lab Interaction in AI-generated resources can now be produced as a 2D canvas or a 3D scene; 3D comes with 15 scene archetypes grouped by subject family, spanning maths, physics, chemistry, biology, geography, history, art, music, IT and general technology
-- 🔄 **Rotate, zoom, retune**: drag to rotate, wheel to zoom, double-click to reset, live parameter sliders, and clicking a teaching step moves the camera and the parameters together; the first visit orbits once so students know it can be turned
-- 📦 **Works offline**: the 3D renderer is bundled with the platform (same channel as the formula and chart libraries) — nothing is fetched from a CDN
-- 🧱 **Fixed skeleton, AI fills only the scene**: renderer, camera, lighting, auto-framing, controls, labels, steps and low-end fallback are written by the platform, so output is steadier and failures are locatable
-- 🩺 **Layered pre-save health check**: does the script run, does it reach the network or the machine, are there enough objects and steps for the point to come across — a bad page is refused with the reason and retried in the sturdier scene-description mode
-- 🧊 **Visible share**: resource management and the file centre tag 3D resources and show the share within your own account; 3D pages generated earlier can be tagged in one click
-- 📱 **Small screens and weak machines**: narrow viewports switch to a stacked layout and drop the render quality; machines without 3D support get a readable text-and-figure view instead of a blank page
-
-### v7.x – v9.2.0
-
-> Merged, categorised outline of v7.x – v9.2.0.
-
-- 🧱 **Platform foundation**: multi-stage / multi-subject configuration, roles and teaching scopes, three deployment modes, online incremental upgrades
-- 📚 **Courses & resources**: five-level syllabus, resource centre / file centre, AI resource generation and recommendations, Word / PDF export
-- 🧾 **Question bank & exams**: generate / extract / author / maintain questions, paper composing, online exams, assignments
+- 🧱 **Platform foundation**: config-driven stages/subjects, roles and teaching scopes, three deployment modes, incremental upgrades
+- 📚 **Courses & resources**: five-level syllabus, resource centre / file centre / resource management (tree table · filters · bulk delete), AI resource generation and recommendations, Word / PDF export
+- 🧾 **Question bank & exams**: generation / extraction / manual entry, smart paper composition, online exams (per-student shuffling · pre-publish checklist), assignments
 - 🎓 **Learning & practice**: AI chat / companion, course and targeted practice, wrong-answer review, code practice, daily picks and news
-- 🎪 **Classroom activities**: quizzes, voting, buzzer rounds, drill / ladder, discussions, whiteboard, attendance and roll call
-- 📊 **Analytics & motivation**: learning analytics, class summary, teaching briefing, activity monitoring, portfolio, points / titles / badges
-- 🖥 **AI & engines**: cloud / hybrid / local tiers, streaming, TTS / ASR / image generation, knowledge retrieval
-- 🛡 **Stability & privacy**: local data storage, offline use, log rotation, security hardening and upgrade rollback
+- 🎪 **Classroom activities**: class quiz, voting, buzzer rounds, drill / ladder, discussions, whiteboard, roll call
+- 📊 **Analytics & motivation**: learning analytics, class summary, teaching briefing, activity monitor, growth portfolio, points / titles / badges
+- 🖥 **AI & engines**: cloud / hybrid / local engines, streaming, TTS / ASR / image generation, knowledge retrieval
+- 🧊 **3D interactive resources**: 2D / 3D lab scenes with fixed page skeleton and AI-filled scenes, offline capable
+- 🌐 **AI web search**: opt-in search with source links, off by default with zero footprint
+- 🎓 **Grade promotion & graduation archive**: class-pair migration, per-run rollback, archive by cohort
+- 🏫 **Interactive classroom plugin**: OpenMAIC cloud engine, off by default
+- 📚 **Local library & AI chain**: standalone local library; cloud KB → local library → LLM unified chain
+- 🛡 **Stability & privacy**: local data storage, offline support, log rotation, security and upgrade rollback
 
 ## Deployment Guide
 

@@ -46,6 +46,7 @@ BUDGETS: dict[str, dict[str, Any]] = {
     # 写到 15,971 字符被腰斩，末尾半截函数直接 SyntaxError —— 长输出必须显式给额度。
     "resource_three_html": {"default": 16000, "key": "AI_TOKENS_THREE_HTML",    "note": "资源中心 AI 生成 3D 课件（骨架插槽）"},
     "task_draft":       {"default": 1500,  "key": "AI_TOKENS_TASK_DRAFT",       "note": "作业 / 任务起草"},
+    "lesson_note":      {"default": 400,   "key": "AI_TOKENS_LESSON_NOTE",      "note": "课堂清单开场语"},
     # 互动课堂的「AI 辅助需求」：原来在调用点写死了 900（B4 全仓扫描扫出来的历史残留；
 # 注：这里不能把那个「关键字=数字」的写法原样抄进注释，扫描器分不清注释和代码，会自己把自己判红）。
     # 数值原样搬进表里，行为不变，只是从此可在配置页调、也不会再被全仓扫描判红。

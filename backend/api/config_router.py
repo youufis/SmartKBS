@@ -215,7 +215,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # 消息通知类型（默认启用考试/系统/作业/认可通知，管理员可在系统配置中调整）
     # task 必须默认开：文件作业「发布成绩」靠它通知学生，静默丢弃会让教师以为已推送
     # success 必须默认开：教师给学生「认可」加分走的就是这个类型，缺失时通知会被白名单吞掉
-    "enabled_notification_types": ["exam", "system", "task", "success", "care"],
+    "enabled_notification_types": ["exam", "system", "task", "success", "care", "lesson"],
     # 图片生成（通义万相，与对话模型共享 API Key）
     "IMAGE_GEN_ENABLED": True,
     "IMAGE_GEN_MODEL": DEFAULT_IMAGE_MODEL,

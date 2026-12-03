@@ -121,6 +121,62 @@ SPECS: tuple[ResourceTypeSpec, ...] = (
         url="/discussion?open={id}",
         order=70,
     ),
+    # ── 讲演 / 活动 / 拓展（教师可调用的一切资源，2026-12-03 扩登记）──
+    ResourceTypeSpec(
+        key="lesson_cast", label_key="resourceType.lesson_cast", group="courseware", icon="play",
+        source_db="main", table="lesson_casts", name_col="title",
+        owner_col="created_by", status_col="status", visible_status=("published",),
+        meta_exprs=(("minutes", "minutes"), ("speaker_mode", "speaker_mode")),
+        url="",  # /learn/{kp_id} 需要 kp_id，由 lesson_list_router._item_url 特例拼
+        order=25,
+    ),
+    ResourceTypeSpec(
+        key="quick_quiz", label_key="resourceType.quick_quiz", group="interaction", icon="quiz",
+        source_db="main", table="quick_quiz_rooms", name_col="title",
+        owner_col="creator_username", status_col="",
+        subject_col="subject", grade_col="target_grade", class_col="target_class",
+        url="/quick-quiz/lobby/{id}",
+        order=72,
+    ),
+    ResourceTypeSpec(
+        key="poll", label_key="resourceType.poll", group="interaction", icon="form",
+        source_db="main", table="interaction_polls", name_col="question",
+        owner_col="creator_username", status_col="status", visible_status=("active", "closed"),
+        subject_col="subject", grade_col="target_grade", class_col="target_class",
+        url="/quick-poll?open={id}",
+        order=74,
+    ),
+    ResourceTypeSpec(
+        key="whiteboard", label_key="resourceType.whiteboard", group="interaction", icon="file",
+        source_db="main", table="whiteboard_rooms", name_col="title",
+        owner_col="creator_username", status_col="",
+        grade_col="target_grade", class_col="target_class",
+        url="/whiteboard-room/{id}",
+        order=76,
+    ),
+    ResourceTypeSpec(
+        key="code", label_key="resourceType.code", group="practice", icon="practice",
+        source_db="questions", table="code_problems", name_col="title",
+        owner_col="creator_username", status_col="status", visible_status=("active",),
+        subject_col="subject", kp_col="knowledge_points",
+        url="/code-practice?open={id}",
+        order=55,
+    ),
+    ResourceTypeSpec(
+        key="news", label_key="resourceType.news", group="extend", icon="form",
+        source_db="main", table="news_articles", name_col="title",
+        owner_col="", status_col="", created_col="fetched_at",
+        meta_exprs=(("source_name", "source_name"),),
+        url="",
+        order=80,
+    ),
+    ResourceTypeSpec(
+        key="canvas", label_key="resourceType.canvas", group="extend", icon="file",
+        source_db="main", table="pc_canvases", name_col="title",
+        owner_col="owner_username", status_col="",
+        url="/explore/{id}",
+        order=82,
+    ),
     # ── 已能解析、暂不上架 ──
     ResourceTypeSpec(
         key="question", label_key="resourceType.question", group="practice", icon="question",
@@ -141,7 +197,7 @@ SHELF_KEYS: tuple[str, ...] = tuple(
     s.key for s in sorted((x for x in SPECS if x.on_shelf and x.bindable), key=lambda x: x.order)
 )
 
-GROUP_ORDER: tuple[str, ...] = ("courseware", "practice", "assessment", "interaction")
+GROUP_ORDER: tuple[str, ...] = ("courseware", "practice", "assessment", "interaction", "extend")
 
 # 网页课件的内容小类：AI 产物文件名后缀 → 小类键（与 resources_router 的 type_labels 同口径）
 # ⚠️ 新增一个小类要同时改四处，少一处界面上就会露出裸键（历史上 courseware 就漏了后两处）：
