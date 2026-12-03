@@ -188,6 +188,71 @@ def _conn() -> sqlite3.Connection:
     c.execute("PRAGMA foreign_keys=ON")
     return c
 
+def _migrate_kb_folders(c: sqlite3.Connection) -> None:
+    """目录表升级：补 parent_id / sort_order，并把历史上的全局 UNIQUE(name) 换成同级唯一。
+
+    旧建表写的是 `name TEXT NOT NULL UNIQUE`，一层目录时够用；一旦允许"教材/第一章"和
+    "试题/第一章"并存，全局同名就成了硬限制。SQLite 不支持 DROP CONSTRAINT，只能重建表，
+    所以这里整表搬迁一次——保留原 id，kb_docs.folder_id 的引用不会断；同名校验改到代码里
+    （见 create_folder / rename_folder / reorder_folders）。搬迁包在一个显式事务里，
+    失败整段回滚、继续用旧表，绝不留半套结构。
+    """
+    fcols = {r["name"] for r in c.execute("PRAGMA table_info(kb_folders)").fetchall()}
+    if not fcols:
+        return
+    autoindex = [r for r in c.execute("PRAGMA index_list('kb_folders')").fetchall()
+                 if int(r["unique"] or 0) == 1 and str(r["name"] or "").startswith("sqlite_autoindex")]
+    if autoindex:
+        keep = [n for n in ("id", "name", "owner", "created_at", "parent_id", "sort_order") if n in fcols]
+        cols = ",".join(keep)
+        # 重建前留一份原库：这是本模块唯一一次改表结构，出问题要能人工回插
+        try:
+            backup = db_path().parent / "db_backups"
+            backup.mkdir(parents=True, exist_ok=True)
+            dst = backup / "local_kb.pre-folder-tree.db"
+            if not dst.exists():
+                shutil.copy2(db_path(), dst)
+        except Exception as e:
+            logger.warning(f"[KB] 目录表重建前的库备份失败（继续重建）: {e}")
+        old_iso = c.isolation_level
+        c.isolation_level = None          # 手动 BEGIN/COMMIT，DDL 与搬迁必须在同一事务里
+        try:
+            if c.in_transaction:
+                # 调用方还有未提交的写：先落下去。不先提交就 BEGIN 会抛"transaction within a
+                # transaction"，而 except 里的 ROLLBACK 会把别人那半截工作一起吐掉。
+                c.commit()
+            c.execute("BEGIN IMMEDIATE")
+            c.execute("DROP TABLE IF EXISTS kb_folders__pre_tree")
+            c.execute("ALTER TABLE kb_folders RENAME TO kb_folders__pre_tree")
+            c.execute("""
+                CREATE TABLE kb_folders(
+                  id INTEGER PRIMARY KEY AUTOINCREMENT,
+                  name TEXT NOT NULL,
+                  owner TEXT DEFAULT '',
+                  created_at TEXT NOT NULL,
+                  parent_id INTEGER,
+                  sort_order INTEGER NOT NULL DEFAULT 0
+                )""")
+            c.execute(f"INSERT INTO kb_folders({cols}) SELECT {cols} FROM kb_folders__pre_tree")
+            c.execute("DROP TABLE kb_folders__pre_tree")
+            c.execute("COMMIT")
+            logger.info("[KB] kb_folders 已重建：解除全局同名约束，改为同级唯一 + parent_id/sort_order")
+        except Exception as e:
+            try:
+                c.execute("ROLLBACK")
+            except Exception:
+                pass
+            logger.warning(f"[KB] kb_folders 重建失败，已回滚，暂沿用全局同名约束: {e}")
+        finally:
+            c.isolation_level = old_iso
+    fcols = {r["name"] for r in c.execute("PRAGMA table_info(kb_folders)").fetchall()}
+    if "parent_id" not in fcols:
+        c.execute("ALTER TABLE kb_folders ADD COLUMN parent_id INTEGER")
+    if "sort_order" not in fcols:
+        c.execute("ALTER TABLE kb_folders ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_kb_folders_parent ON kb_folders(parent_id, sort_order)")
+
+
 def init_db() -> None:
     c = _conn()
     try:
@@ -217,9 +282,11 @@ def init_db() -> None:
         CREATE INDEX IF NOT EXISTS idx_kb_docs_status ON kb_docs(status);
         CREATE TABLE IF NOT EXISTS kb_folders(
           id INTEGER PRIMARY KEY AUTOINCREMENT,
-          name TEXT NOT NULL UNIQUE,
+          name TEXT NOT NULL,
           owner TEXT DEFAULT '',
-          created_at TEXT NOT NULL
+          created_at TEXT NOT NULL,
+          parent_id INTEGER,
+          sort_order INTEGER NOT NULL DEFAULT 0
         );
         CREATE UNIQUE INDEX IF NOT EXISTS idx_kb_docs_sha_active
           ON kb_docs(sha256) WHERE status != 'deleted';
@@ -266,6 +333,7 @@ def init_db() -> None:
         if "folder_id" not in cols:
             c.execute("ALTER TABLE kb_docs ADD COLUMN folder_id INTEGER")
         c.execute("CREATE INDEX IF NOT EXISTS idx_kb_docs_folder ON kb_docs(folder_id)")
+        _migrate_kb_folders(c)
         # 历史绝对路径一次性转为相对 STORAGE_DIR（读侧 _abs_path 始终兼容绝对值）
         for r in c.execute("SELECT id,path FROM kb_docs WHERE path != ''").fetchall():
             rel = _rel_path(r["path"])
@@ -1267,8 +1335,10 @@ def list_docs(q: str = "", status: str = "", scope: str = "all",
     if folder == "none":
         where.append("folder_id IS NULL")
     elif str(folder).isdigit() and folder not in ("", "all"):
-        where.append("folder_id = ?")
-        args.append(int(folder))
+        # 多级目录后，点父目录要连整棵子树一起看，否则"教材"下挂的章永远看不到自己的文档
+        ids = _folder_subtree_ids(int(folder))
+        where.append("folder_id IN (" + ",".join("?" * len(ids)) + ")")
+        args.extend(ids)
     cond = " AND ".join(where)
     if sort not in _SORT_COLS:
         sort = ""
@@ -1835,52 +1905,162 @@ def reconcile() -> dict:
     return {"orphans": total_orphans, "missing": total_missing}
 
 
-# ── 目录管理（一层目录：试题/教材/教案…由用户自建）──
-def folders() -> list[dict]:
-    """目录列表 + 各目录文档数（未分类单独统计）。"""
+# ── 目录管理（多级目录 + 拖动排序：parent_id 定层级，sort_order 定同级先后）──
+FOLDER_MAX_DEPTH = 5      # 顶级算第 1 级；再深就没人翻得到里面的文档了
+FOLDER_SORT_GAP = 100     # 与 curriculum 拖动排序同口径：序号留缝，插一条只改一行
+
+
+def _folder_rows(c: sqlite3.Connection) -> dict[int, dict]:
+    """全表读成 {id: row}。层级、查重、环检测都在内存里算——目录量级只有几十条。"""
+    return {int(r["id"]): dict(r) for r in c.execute(
+        "SELECT id,name,owner,created_at,parent_id,sort_order FROM kb_folders").fetchall()}
+
+
+def _depth_from(parents: dict[int, Optional[int]], fid: int) -> int:
+    """顶级=1。父链断裂（历史脏数据）时按现有链收敛，不抛错。"""
+    depth, cur, guard = 1, parents.get(fid), 0
+    while cur and cur in parents and guard < FOLDER_MAX_DEPTH * 4:
+        depth += 1
+        cur = parents.get(cur)
+        guard += 1
+    return depth
+
+
+def _folder_parents(rows: dict[int, dict]) -> dict[int, Optional[int]]:
+    return {i: (r.get("parent_id") or None) for i, r in rows.items()}
+
+
+def _subtree_from_rows(fid: int, rows: dict[int, dict]) -> list[int]:
+    """含自身的子树 id，广度优先（父在前），同级按 sort_order 排。
+
+    visited 不是防御性冗余。库里一旦出现环——外部导入、直接写库、或更早版本留下的脏父链——
+    没有 visited 的 BFS 会在环里无限转：`DELETE /api/kb/folders/{id}` 和
+    `GET /api/kb/docs?folder={id}` 都走这里，于是一个请求把工作线程和内存一起吃掉。
+    环检测（reorder_folders）只挡"这次改动新造出来的环"，挡不住已经躺在库里的。
+    """
+    parents = _folder_parents(rows)
+    children: dict[int, list[int]] = {}
+    for i, pid in parents.items():
+        if pid:
+            children.setdefault(pid, []).append(i)
+    for lst in children.values():
+        lst.sort(key=lambda i: (int(rows[i].get("sort_order") or 0), i))
+    out, seen, stack = [], {fid}, [fid]
+    while stack:
+        cur = stack.pop(0)
+        out.append(cur)
+        for c in children.get(cur, []):
+            if c not in seen:
+                seen.add(c)
+                stack.append(c)
+    return out
+
+
+def _folder_subtree_ids(fid: int) -> list[int]:
+    """子树 id（含自身）；读不到库时退回只有自己的列表，文档筛选照常可用。"""
+    try:
+        c = _conn()
+        try:
+            rows = _folder_rows(c)
+        finally:
+            c.close()
+    except Exception:
+        return [fid]
+    if fid not in rows:
+        return [fid]
+    return _subtree_from_rows(fid, rows)
+
+
+def _sibling_taken(rows: dict[int, dict], parent_id: Optional[int], name: str,
+                   exclude_id: Optional[int] = None) -> bool:
+    """只有同级同名才算重名。旧版是全局唯一，"教材/第一章"和"试题/第一章"没法并存。"""
+    for i, r in rows.items():
+        if exclude_id is not None and i == exclude_id:
+            continue
+        if (r.get("parent_id") or None) == (parent_id or None) and str(r.get("name") or "") == name:
+            return True
+    return False
+
+
+def folders() -> dict:
+    """目录清单（扁平，带 parent_id/sort_order/cnt）+ 未分类文档数。
+
+    故意不返回嵌套树：前端已经到处在用 folders.items.find(id)（目录列、移动弹窗、
+    上传弹窗），扁平 + 前端组树能保持接口形状不变，老逻辑一行不用改。
+    """
     c = _conn()
     try:
         rows = c.execute(
-            "SELECT f.id, f.name, f.owner, f.created_at, "
+            "SELECT f.id, f.name, f.owner, f.created_at, f.parent_id, f.sort_order, "
             "(SELECT COUNT(*) FROM kb_docs d WHERE d.folder_id=f.id AND d.status!='deleted') AS cnt "
-            "FROM kb_folders f ORDER BY f.id").fetchall()
+            "FROM kb_folders f ORDER BY COALESCE(f.sort_order,0), f.id").fetchall()
         uncat = int(c.execute("SELECT COUNT(*) FROM kb_docs WHERE folder_id IS NULL AND status!='deleted'").fetchone()[0])
     finally:
         c.close()
     return {"items": [dict(r) for r in rows], "uncategorized": uncat}
 
 
-def create_folder(name: str, owner: str) -> dict:
+def create_folder(name: str, owner: str, parent_id: Optional[int] = None) -> dict:
     name = (name or "").strip()[:30]
     if not name:
         return {"ok": False, "error": "请输入文件夹名称"}
+    if parent_id in (None, "", 0, "0"):
+        pid = None
+    else:
+        try:
+            pid = int(parent_id)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "上级目录 ID 无效"}
     c = _conn()
     try:
-        dup = c.execute("SELECT id FROM kb_folders WHERE name=?", (name,)).fetchone()
-        if dup:
-            return {"ok": False, "error": "同名文件夹已存在"}
-        cur = c.execute("INSERT INTO kb_folders(name, owner, created_at) VALUES(?,?,?)", (name, owner, _now()))
-        c.commit()
+        rows = _folder_rows(c)
+        if pid is not None:
+            if pid not in rows:
+                return {"ok": False, "error": "上级目录不存在"}
+            if _depth_from(_folder_parents(rows), pid) >= FOLDER_MAX_DEPTH:
+                return {"ok": False, "error": f"目录最多 {FOLDER_MAX_DEPTH} 级，请换个地方新建"}
+        if _sibling_taken(rows, pid, name):
+            return {"ok": False, "error": "同级已有同名目录"}
+        order = max([int(r.get("sort_order") or 0) for r in rows.values()
+                     if (r.get("parent_id") or None) == pid], default=0) + FOLDER_SORT_GAP
+        try:
+            cur = c.execute(
+                "INSERT INTO kb_folders(name, owner, created_at, parent_id, sort_order) VALUES(?,?,?,?,?)",
+                (name, owner, _now(), pid, order))
+            c.commit()
+        except sqlite3.IntegrityError:
+            c.rollback()
+            # 只有"目录表重建失败、退回旧的全局 UNIQUE(name)"时才会走到这里：代码按同级查重
+            # 放行了，SQLite 按全局唯一拦下了。不接住就是一屏堆栈 + 500。
+            logger.warning("[KB] 建目录撞旧全局同名约束：%s (parent=%s)", name, pid)
+            return {"ok": False, "error": "已有同名目录（本库仍是旧的全局同名限制，重启服务可自动解除）"}
         fid = int(cur.lastrowid)
     finally:
         c.close()
     _audit(None, "folder_create", owner, name)
-    return {"ok": True, "id": fid, "name": name}
+    return {"ok": True, "id": fid, "name": name, "parent_id": pid, "sort_order": order}
 
 
 def rename_folder(fid: int, name: str, username: str) -> dict:
     name = (name or "").strip()[:30]
     if not name:
         return {"ok": False, "error": "请输入文件夹名称"}
+    fid = int(fid)
     c = _conn()
     try:
-        row = c.execute("SELECT * FROM kb_folders WHERE id=?", (fid,)).fetchone()
+        rows = _folder_rows(c)
+        row = rows.get(fid)
         if not row:
             return {"ok": False, "error": "文件夹不存在"}
-        if c.execute("SELECT 1 FROM kb_folders WHERE name=? AND id != ?", (name, fid)).fetchone():
-            return {"ok": False, "error": "同名文件夹已存在"}
-        c.execute("UPDATE kb_folders SET name=? WHERE id=?", (name, fid))
-        c.commit()
+        if _sibling_taken(rows, row.get("parent_id") or None, name, exclude_id=fid):
+            return {"ok": False, "error": "同级已有同名目录"}
+        try:
+            c.execute("UPDATE kb_folders SET name=? WHERE id=?", (name, fid))
+            c.commit()
+        except sqlite3.IntegrityError:
+            c.rollback()
+            logger.warning("[KB] 改名撞旧全局同名约束：%s (id=%s)", name, fid)
+            return {"ok": False, "error": "已有同名目录（本库仍是旧的全局同名限制，重启服务可自动解除）"}
     finally:
         c.close()
     _audit(None, "folder_rename", username, name)
@@ -1888,18 +2068,134 @@ def rename_folder(fid: int, name: str, username: str) -> dict:
 
 
 def delete_folder(fid: int, username: str) -> dict:
+    """只允许删空目录：整棵子树里还有文档或子目录，就整条拒掉并说清剩多少。
+
+    上一版是"连子树一起删、文档回落未分类"。它确实一个文件都没删，但把教师几周攒下来的
+    整理成果一键抹平——目录没了，几十篇文档散进未分类，想归位只能一篇篇重挑，而点删除的人
+    当时往往以为自己在删一个空壳。空目录才让删，是把"先想清楚文档去哪"的成本放回动手的人
+    身上，而不是让数据去承担。moved_to_none 恒为 0，保留字段只为兼容旧返回。
+    """
+    fid = int(fid)
     c = _conn()
     try:
-        row = c.execute("SELECT * FROM kb_folders WHERE id=?", (fid,)).fetchone()
-        if not row:
+        rows = _folder_rows(c)
+        if fid not in rows:
             return {"ok": False, "error": "文件夹不存在"}
-        n = c.execute("UPDATE kb_docs SET folder_id=NULL WHERE folder_id=?", (fid,)).rowcount
+        ids = _subtree_from_rows(fid, rows)
+        marks = ",".join("?" * len(ids))
+        docs = int(c.execute(
+            f"SELECT COUNT(*) FROM kb_docs WHERE folder_id IN ({marks}) AND status!='deleted'", ids).fetchone()[0])
+        subs = len(ids) - 1
+        if docs or subs:
+            bits, how = [], []
+            if docs:
+                bits.append(f"{docs} 篇文档")
+                how.append("把文档移到别的目录")
+            if subs:
+                bits.append(f"{subs} 个子目录")
+                how.append("先删空子目录")
+            return {"ok": False,
+                    "error": f"目录非空：还有 {'、'.join(bits)}。请{'、'.join(how)}，再删除。"}
+        name = str(rows[fid].get("name") or "")
         c.execute("DELETE FROM kb_folders WHERE id=?", (fid,))
         c.commit()
     finally:
         c.close()
-    _audit(None, "folder_delete", username, row["name"])
-    return {"ok": True, "moved_to_none": int(n)}
+    _audit(None, "folder_delete", username, name)
+    return {"ok": True, "moved_to_none": 0, "folders_deleted": 1}
+
+
+def reorder_folders(items: list[dict], username: str = "") -> dict:
+    """拖动结果整批落库：同级重排（只给 sort_order）+ 改层级（显式给 parent_id）。
+
+    curriculum /reorder 踩过的两个坑，这里照抄它的修法：
+    1. parent_id 不传就沿用库里原值。否则"同级拖一下"会把整组目录的层级拍平成顶级；
+    2. 先整批校验（存在性、重复提交、环、层级上限、移动后同级重名），再一个事务写入。
+       任何一项不合格就一条都不改，不留"半套新序"导致顺序看起来随机。
+    """
+    if not items:
+        return {"ok": False, "error": "排序列表为空"}
+    c = _conn()
+    try:
+        rows = _folder_rows(c)
+        parents = _folder_parents(rows)
+        plans: list[tuple[int, int, Optional[int], bool]] = []
+        seen: set[int] = set()
+        for raw in items:
+            if not isinstance(raw, dict):
+                return {"ok": False, "error": "排序项格式不对"}
+            try:
+                fid = int(raw.get("id"))
+                order = int(raw.get("sort_order"))
+            except (TypeError, ValueError):
+                return {"ok": False, "error": "排序项缺少有效的目录 ID 或序号"}
+            if fid not in rows:
+                return {"ok": False, "error": f"目录 {fid} 不存在"}
+            if fid in seen:
+                return {"ok": False, "error": f"目录 {fid} 重复提交"}
+            seen.add(fid)
+            pid = parents[fid]
+            if "parent_id" in raw:
+                val = raw.get("parent_id")
+                if val in (None, "", 0, "0"):
+                    pid = None
+                else:
+                    try:
+                        pid = int(val)
+                    except (TypeError, ValueError):
+                        return {"ok": False, "error": f"目录 {fid} 的上级 ID 无效"}
+                    if pid not in rows:
+                        return {"ok": False, "error": f"上级目录 {pid} 不存在"}
+            changed_parent = pid != parents[fid]
+            parents[fid] = pid
+            plans.append((fid, order, pid, changed_parent))
+
+        # 三项校验都只查"这批动过的目录及其子树"（affected），不扫全表。
+        # 扫全表是上一版的错：库里只要存在一条历史脏数据（直接写库、外部导入、或别处 bug
+        # 造出的超深链 / 同级重名），两个毫不相干的目录做一次普通重排也会被"整批拒绝"，
+        # 而教师手上唯一的修复手段就是拖动——坏数据越修越修不动，等于整个排序功能被锁死。
+        kids: dict[Optional[int], list[int]] = {}
+        for i, pid in parents.items():
+            kids.setdefault(pid, []).append(i)
+        affected: set[int] = set()
+        walk = [fid for fid, _o, _p, _c in plans]
+        while walk:
+            cur = walk.pop()
+            if cur in affected:
+                continue
+            affected.add(cur)
+            walk.extend(kids.get(cur, []))
+
+        # 环：沿最终父链上溯，绕回已访问过的目录 = 把某个目录拖进了自己的子树
+        for start in affected:
+            walked, cur = set(), start
+            while cur is not None and cur not in walked:
+                walked.add(cur)
+                cur = parents.get(cur)
+            if cur is not None:
+                return {"ok": False, "error": "目录层级出现循环，已整批拒绝"}
+
+        for fid in affected:
+            if _depth_from(parents, fid) > FOLDER_MAX_DEPTH:
+                return {"ok": False, "error": f"目录最多 {FOLDER_MAX_DEPTH} 级，已整批拒绝"}
+
+        # 重名只查"这次换了父级"的那几条在新组里撞不撞——与新建/重名的判定同一口径。
+        # 拿整组名单去重（上一版）会把库里既有的重名算到这批头上，于是那两个不相干的目录
+        # 永远排不动：它们没撞名，是别人早就撞了。
+        for fid, _order, pid, changed in plans:
+            if not changed:
+                continue
+            nm = str(rows[fid].get("name") or "")
+            if any(i != fid and str(rows[i].get("name") or "") == nm for i in kids.get(pid, [])):
+                return {"ok": False, "error": f"移动后「{nm}」与同级目录重名，已整批拒绝"}
+
+        for fid, order, pid, _changed in plans:
+            c.execute("UPDATE kb_folders SET sort_order=?, parent_id=? WHERE id=?", (order, pid, fid))
+        c.commit()
+    finally:
+        c.close()
+    _audit(None, "folder_reorder", username, f"{len(plans)} 个目录")
+    return {"ok": True, "updated": len(plans)}
 
 
 def move_doc(doc_id: int, folder_id: Optional[int], username: str = "") -> dict:
@@ -1917,3 +2213,4 @@ def move_doc(doc_id: int, folder_id: Optional[int], username: str = "") -> dict:
         c.close()
     _audit(doc_id, "move", username, f"folder={folder_id}")
     return {"ok": True}
+

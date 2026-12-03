@@ -96,7 +96,7 @@ def _folder_row(fid: int):
     return None
 
 
-@router.get("/folders", summary="目录列表")
+@router.get("/folders", summary="目录列表（扁平，含 parent_id/sort_order）")
 async def kb_folders(request: Request):
     user = _user(request)
     _need_editor(user)
@@ -104,7 +104,18 @@ async def kb_folders(request: Request):
     return local_kb.folders()
 
 
-@router.post("/folders", summary="新建目录")
+def _body_parent(body: dict) -> tuple:
+    """parent_id：不传/空/0 都当顶级目录。返回 (值, 是否有效)。"""
+    raw = (body or {}).get("parent_id")
+    if raw in (None, "", 0, "0"):
+        return None, True
+    try:
+        return int(raw), True
+    except (TypeError, ValueError):
+        return None, False
+
+
+@router.post("/folders", summary="新建目录（可指定上级）")
 async def kb_folder_create(request: Request):
     user = _user(request)
     _need_editor(user)
@@ -113,9 +124,48 @@ async def kb_folder_create(request: Request):
         body = await request.json()
     except Exception:
         body = {}
-    res = local_kb.create_folder(str((body or {}).get("name") or ""), user.get("username", ""))
+    pid, ok = _body_parent(body)
+    if not ok:
+        raise HTTPException(status_code=400, detail="上级目录 ID 无效")
+    res = local_kb.create_folder(str((body or {}).get("name") or ""), user.get("username", ""), pid)
     if not res.get("ok"):
         raise HTTPException(status_code=400, detail=res.get("error") or "创建失败")
+    return res
+
+
+@router.put("/folders/reorder", summary="拖动排序目录（同级重排 / 改层级）")
+async def kb_folder_reorder(request: Request):
+    """整批提交拖动结果：items=[{id, sort_order, parent_id?}]，不传 parent_id 就是只改序号。
+
+    这条路由必须排在 /folders/{fid} 前面：fid 声明成 int，"reorder" 落到那条上
+    只会回一句没头没脑的 422，教师看不出是自己点错了还是系统坏了。
+    """
+    user = _user(request)
+    _need_editor(user)
+    _guard_enabled()
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    items = (body or {}).get("items")
+    if not isinstance(items, list) or not items:
+        raise HTTPException(status_code=400, detail="排序列表为空")
+    if len(items) > 500:
+        raise HTTPException(status_code=400, detail="一次提交的目录过多")
+    # 权限与重命名/删除同口径：非管理员只能动自己建的目录（整批里有一个不合格就都不动）
+    rows = {int(it["id"]): it for it in local_kb.folders().get("items", []) if it.get("id") is not None}
+    for it in items:
+        fid = it.get("id") if isinstance(it, dict) else None
+        if not str(fid or "").isdigit():
+            raise HTTPException(status_code=400, detail="排序项缺少目录 ID")
+        row = rows.get(int(fid))
+        if not row:
+            raise HTTPException(status_code=404, detail="文件夹不存在")
+        if _role(user) != 0 and row.get("owner") != user.get("username"):
+            raise HTTPException(status_code=403, detail=f"仅创建者或管理员可调整「{row.get('name')}」")
+    res = local_kb.reorder_folders(items, user.get("username", ""))
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "排序未生效")
     return res
 
 
@@ -139,7 +189,7 @@ async def kb_folder_rename(request: Request, fid: int):
     return res
 
 
-@router.delete("/folders/{fid}", summary="删除目录（文档回落未分类）")
+@router.delete("/folders/{fid}", summary="删除目录（仅限空目录，非空整条拒绝）")
 async def kb_folder_delete(request: Request, fid: int):
     user = _user(request)
     _need_editor(user)
@@ -151,6 +201,7 @@ async def kb_folder_delete(request: Request, fid: int):
         raise HTTPException(status_code=403, detail="仅创建者或管理员可删除")
     res = local_kb.delete_folder(fid, user.get("username", ""))
     if not res.get("ok"):
+        # "目录非空：还有 12 篇文档、2 个子目录"原样回给前端——这句话就是教师下一步要做的事
         raise HTTPException(status_code=400, detail=res.get("error") or "删除失败")
     return res
 
