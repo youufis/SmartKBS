@@ -6,6 +6,7 @@ import * as resourcesApi from '../api/resources'
 import apiClient from '../api/client'
 import type { TreeNode } from '../types'
 import KindTag from '../components/KindTag'
+import RenderTag from '../components/RenderTag'
 import { getFileIcon } from '../utils/fileIcon'
 import { useAuthStore } from '../stores/authStore'
 import { useTranslation } from 'react-i18next'
@@ -18,15 +19,15 @@ import { KIND_LABELS, resourceKindLabel } from '../constants/resourceKinds'
 import type { Dayjs } from 'dayjs'
 
 // 展平树节点为文件列表
-function flattenTree(nodes: TreeNode[], basePath = ''): { name: string; path: string; isLeaf: boolean; size?: number; mtime?: string; sub_kind?: string; sub_kind_set_by?: string }[] {
-  const result: { name: string; path: string; isLeaf: boolean; size?: number; mtime?: string; sub_kind?: string; sub_kind_set_by?: string }[] = []
+function flattenTree(nodes: TreeNode[], basePath = ''): { name: string; path: string; isLeaf: boolean; size?: number; mtime?: string; sub_kind?: string; sub_kind_set_by?: string; render?: string }[] {
+  const result: { name: string; path: string; isLeaf: boolean; size?: number; mtime?: string; sub_kind?: string; sub_kind_set_by?: string; render?: string }[] = []
   for (const node of nodes) {
     const fullPath = basePath ? `${basePath}/${node.title}` : node.title
     if (node.isLeaf) {
       result.push({
         name: node.title, path: node.key || fullPath, isLeaf: true,
         size: node.size, mtime: node.mtime,
-        sub_kind: node.sub_kind, sub_kind_set_by: node.sub_kind_set_by,
+        sub_kind: node.sub_kind, sub_kind_set_by: node.sub_kind_set_by, render: node.render,
       })
     }
     if (node.children) {
@@ -208,6 +209,8 @@ const ResourceMgmtPage: React.FC = () => {
   }
 
   // ── AI 生成 HTML ──
+  // 3D 占比：只读展示，口径是「已标注内容类型的网页」，不是磁盘文件总数
+  const [threeStats, setThreeStats] = useState<resourcesApi.ThreeStats | null>(null)
   const [aiModalOpen, setAiModalOpen] = useState(false)
   const [aiGenType, setAiGenType] = useState<'animation' | 'quiz' | 'practice' | 'custom' | 'interactive'>('animation')
   const [aiTopic, setAiTopic] = useState('')
@@ -224,6 +227,14 @@ const ResourceMgmtPage: React.FC = () => {
   const [aiGradeOptions, setAiGradeOptions] = useState<string[]>([])
   // ── 交互式实验专用状态 ──
   const [aiExpCategory, setAiExpCategory] = useState<string>('algorithm')
+  // ── 3D 互动（three.js）──
+  // 呈现方式挂在「实验交互」里，而不是新起一个资源类型：新增内容小类要同时动 6 处口径
+  //（见 backend/resource_registry.py 顶部注释），第一期不值当，产物仍归「实验交互」。
+  const [aiRenderMode, setAiRenderMode] = useState<'canvas2d' | 'three'>('canvas2d')
+  const [aiSceneRecipe, setAiSceneRecipe] = useState<string>('geometry_section')
+  // 形态清单以后端为准（接口失败就用打包进去的兜底清单）；老师手动选过就不再自动改
+  const [aiRecipes, setAiRecipes] = useState<resourcesApi.SceneRecipe[]>(resourcesApi.SCENE_RECIPES)
+  const [aiRecipeTouched, setAiRecipeTouched] = useState(false)
   // ── 配图增强开关 ──
   const [enableMediaGen, setEnableMediaGen] = useState(true)
   // 题目数量：以前页面题量在 prompt 与检索里各写一套、界面上根本没有入口，
@@ -231,6 +242,10 @@ const ResourceMgmtPage: React.FC = () => {
   const [aiQuestionCount, setAiQuestionCount] = useState<number>(10)
   // 老师手动改过题量后，切换类型不再把它重置回默认值
   const [aiQuestionCountTouched, setAiQuestionCountTouched] = useState(false)
+
+  useEffect(() => {
+    resourcesApi.getThreeStats().then(setThreeStats).catch(() => { /* 拿不到就不显示，别在工具栏挂个错误 */ })
+  }, [])
 
   // 打开弹窗时加载学科、年级（只在打开时拉一次，不随类型重复请求）
   useEffect(() => {
@@ -250,14 +265,46 @@ const ResourceMgmtPage: React.FC = () => {
     }).catch((err) => { reportLoadError(err, { key: 'resourceMgmt.grades' }) })
   }, [aiModalOpen])
 
-  // 主题随资源类型联动（弹窗打开或切换类型各拉一次，不再重复请求）
+  // 形态清单与学科建议：弹窗打开、学科变化时各拉一次
   useEffect(() => {
     if (!aiModalOpen) return
-    resourcesApi.getAiThemes(aiGenType).then(themes => {
+    resourcesApi.getThreeRecipes(aiSubject).then(({ recipes, suggest }) => {
+      setAiRecipes(recipes)
+      // 没手动选过才跟着学科走 —— 老师选定的东西不能被界面悄悄改掉。
+      // 用函数式更新读当前值：把 aiSceneRecipe 放进依赖会自触发循环，不放进依赖又会读到旧值。
+      if (!aiRecipeTouched && suggest.length) {
+        setAiSceneRecipe((prev) => (suggest[0] !== prev ? suggest[0] : prev))
+      }
+    }).catch((err) => { reportLoadError(err, { key: 'resourceMgmt.threeRecipes' }) })
+  }, [aiModalOpen, aiSubject, aiRecipeTouched])
+
+  // 按学科大类分组：15 个形态平铺会把真正相关的那一两个埋掉
+  const aiRecipeOptions = useMemo(() => {
+    const order: string[] = []
+    const byGroup = new Map<string, resourcesApi.SceneRecipe[]>()
+    aiRecipes.forEach((r) => {
+      if (!byGroup.has(r.group)) { byGroup.set(r.group, []); order.push(r.group) }
+      byGroup.get(r.group)!.push(r)
+    })
+    return order.map((g) => ({
+      label: g,
+      options: (byGroup.get(g) || []).map(r => ({ value: r.value, label: `${r.label} — ${r.desc}` })),
+    }))
+  }, [aiRecipes])
+
+  // 主题随资源类型联动（弹窗打开或切换类型各拉一次，不再重复请求）
+  // 3D 单独走 'three' 那份清单：底色由场景接管，沿用 2D 的深色主题在投影仪上会糊成一片
+  const aiThemeType = aiGenType === 'interactive' && aiRenderMode === 'three' ? 'three' : aiGenType
+  useEffect(() => {
+    if (!aiModalOpen) return
+    resourcesApi.getAiThemes(aiThemeType).then(themes => {
       setAiThemes(themes)
-      if (themes.length > 0) setAiTheme(themes[0].id)
+      // 只有「当前选的主题在新清单里不存在了」才回落首个，否则老师刚挑的主题
+      // 会因为切了一下呈现方式/类型被悄悄重置（2D↔3D 的主题 id 本来就不同，
+      // 这种回落是必要的；同一份清单内重复拉取则不该动它）
+      setAiTheme((prev) => (prev && themes.some(x => x.id === prev)) ? prev : (themes[0]?.id ?? prev))
     }).catch((err) => { reportLoadError(err, { key: 'resourceMgmt.themes' }) })
-  }, [aiModalOpen, aiGenType])
+  }, [aiModalOpen, aiThemeType])
 
   // 切换类型：题量只在老师没手动改过时跟随类型默认值
   const handleAiTypeChange = (type: 'animation' | 'quiz' | 'practice' | 'custom' | 'interactive') => {
@@ -278,17 +325,27 @@ const ResourceMgmtPage: React.FC = () => {
         grade: aiGrade || undefined,
         custom_prompt: aiGenType === 'custom' || aiGenType === 'interactive' ? aiCustomPrompt : undefined,
         theme: aiTheme || undefined,
-        // 配图增强只在交互式/自定义类型生效，其它类型不发送，避免"开着没接线"
-        enable_media: (aiGenType === 'interactive' || aiGenType === 'custom') ? enableMediaGen : false,
+        // 配图增强只在交互式/自定义类型生效，其它类型不发送，避免"开着没接线"；
+        // 3D 场景靠几何与文字标注表达，往里塞 SVG 配图只会挡画面，直接关掉
+        enable_media: (aiGenType === 'interactive' || aiGenType === 'custom')
+          ? (aiRenderMode === 'three' ? false : enableMediaGen)
+          : false,
       }
       // 只有答题/练习两类页面有"题目"概念，其它类型不发这个字段
       if (aiGenType === 'quiz' || aiGenType === 'practice') {
         params.question_count = aiQuestionCount
       }
       if (aiGenType === 'interactive') {
-        params.experiment_params = {
-          实验分类: resourcesApi.EXPERIMENT_CATEGORIES.find(c => c.value === aiExpCategory)?.label || aiExpCategory,
-          参数要求: aiCustomPrompt,
+        params.render_mode = aiRenderMode
+        if (aiRenderMode === 'three') {
+          // 3D 只要「场景形态 + 老师的要求」：2D 那套实验分类口径不参与，免得两边打架
+          params.scene_recipe = aiSceneRecipe
+          params.custom_prompt = aiCustomPrompt || aiTopic
+        } else {
+          params.experiment_params = {
+            实验分类: resourcesApi.EXPERIMENT_CATEGORIES.find(c => c.value === aiExpCategory)?.label || aiExpCategory,
+            参数要求: aiCustomPrompt,
+          }
         }
       }
 
@@ -360,7 +417,15 @@ const ResourceMgmtPage: React.FC = () => {
         } else {
           const fileUrl = `/api/files/${saved.url_path}`
           setAiDone({ fileUrl, fileName: saved.file_name || '', path: saved.url_path || '', locate: saved.file_name || '' })
-          message.success(t('resource.generatedSuccess'))
+          if (taskResult.result?.render === 'three') {
+            message.success(t(
+              taskResult.result?.scene_mode === 'json' ? 'resource.threeDoneJson' : 'resource.threeDone',
+            ))
+          } else {
+            message.success(t('resource.generatedSuccess'))
+          }
+          const warns = taskResult.result?.warnings
+          if (Array.isArray(warns) && warns.length) message.warning(warns.slice(0, 2).join('；'), 8)
         }
         loadTree()
         return
@@ -576,6 +641,15 @@ const ResourceMgmtPage: React.FC = () => {
                     style={{ minWidth: 180 }}
                     options={Object.keys(KIND_LABELS).map((k) => ({ value: k, label: resourceKindLabel(k) }))}
                   />
+                  {threeStats && threeStats.three_total > 0 && (
+                    <Tooltip title={t('resource.threeStatsTip', {
+                        n: threeStats.three_total, total: threeStats.marked_total,
+                      })}>
+                      <Tag color="geekblue" style={{ marginInlineEnd: 0 }}>
+                        {t('resource.threeStats', { n: threeStats.three_total })}
+                      </Tag>
+                    </Tooltip>
+                  )}
                   <Segmented
                     value={timeFilter}
                     onChange={(v) => { setTimeFilter(v as 'all' | '7d' | '30d' | 'semester'); setRange(null) }}
@@ -715,7 +789,10 @@ const ResourceMgmtPage: React.FC = () => {
                         {
                           title: t('resource.colKind'), key: 'kind', width: 140,
                           render: (_: unknown, node: any) => (node.isLeaf && node.sub_kind)
-                            ? <KindTag path={node.key} kind={node.sub_kind} setBy={node.sub_kind_set_by} onChanged={loadTree} />
+                            ? <Space size={4}>
+                              <KindTag path={node.key} kind={node.sub_kind} setBy={node.sub_kind_set_by} onChanged={loadTree} />
+                              <RenderTag render={node.render} />
+                            </Space>
                             : <Typography.Text type="secondary" style={{ fontSize: 12 }}>-</Typography.Text>,
                         },
                         {
@@ -802,7 +879,10 @@ const ResourceMgmtPage: React.FC = () => {
                           </div>
                           <div style={{ marginTop: 4, minHeight: 18 }}>
                             {file.sub_kind && (
-                              <KindTag path={file.path} kind={file.sub_kind} setBy={file.sub_kind_set_by} onChanged={loadTree} />
+                              <Space size={4}>
+                                <KindTag path={file.path} kind={file.sub_kind} setBy={file.sub_kind_set_by} onChanged={loadTree} />
+                                <RenderTag render={file.render} />
+                              </Space>
                             )}
                           </div>
                         </Card>
@@ -879,9 +959,43 @@ const ResourceMgmtPage: React.FC = () => {
             </div>
           </Space>
 
-          {/* 交互式实验 - 实验分类选择 */}
+          {/* 交互式实验 - 呈现方式（2D 画布 / 3D 场景）+ 各自的形态选择 */}
           {aiGenType === 'interactive' && (
             <>
+              <div>
+                <Typography.Text strong style={{ marginBottom: 4, display: 'block' }}>
+                  {t('resource.renderMode')}
+                </Typography.Text>
+                <Segmented
+                  value={aiRenderMode}
+                  onChange={(v) => setAiRenderMode(v as 'canvas2d' | 'three')}
+                  options={[
+                    { value: 'canvas2d', label: t('resource.renderCanvas') },
+                    { value: 'three', label: t('resource.renderThree') },
+                  ]}
+                />
+                {aiRenderMode === 'three' && (
+                  <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 6, lineHeight: 1.6 }}>
+                    {t('resource.threeHint')}
+                  </Typography.Text>
+                )}
+              </div>
+              {aiRenderMode === 'three' ? (
+                <div>
+                  <Typography.Text strong style={{ marginBottom: 4, display: 'block' }}>
+                    {t('resource.sceneRecipe')} <span style={{ color: '#ff4d4f' }}>*</span>
+                  </Typography.Text>
+                  <Select
+                    value={aiSceneRecipe}
+                    onChange={(v) => { setAiSceneRecipe(v); setAiRecipeTouched(true) }}
+                    style={{ width: '100%' }}
+                    placeholder={t('resource.sceneRecipePlaceholder')}
+                    optionFilterProp="label"
+                    showSearch
+                    options={aiRecipeOptions}
+                  />
+                </div>
+              ) : (
               <div>
                 <Typography.Text strong style={{ marginBottom: 4, display: 'block' }}>
                   {t('resource.expCategory')} <span style={{ color: '#ff4d4f' }}>*</span>
@@ -897,6 +1011,7 @@ const ResourceMgmtPage: React.FC = () => {
                   }))}
                 />
               </div>
+              )}
               <div>
                 <Typography.Text strong style={{ marginBottom: 4, display: 'block' }}>
                   {t('resource.expTopic')} <span style={{ color: '#ff4d4f' }}>*</span>

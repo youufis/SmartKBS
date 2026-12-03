@@ -539,6 +539,8 @@ const GLOBAL_CONFIG_FIELDS: ConfigField[] = [
   { key: 'AI_TOKENS_LESSON_PLAN', labelKey: 'field_AI_TOKENS_LESSON_PLAN', descKey: 'field_AI_TOKENS_LESSON_PLAN_desc', bucket: 'aiBucketLongtext', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
   { key: 'AI_TOKENS_COURSEWARE_HTML', labelKey: 'field_AI_TOKENS_COURSEWARE_HTML', descKey: 'field_AI_TOKENS_COURSEWARE_HTML_desc', bucket: 'aiBucketLongtext', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
   { key: 'AI_TOKENS_RESOURCE_HTML', labelKey: 'field_AI_TOKENS_RESOURCE_HTML', descKey: 'field_AI_TOKENS_RESOURCE_HTML_desc', bucket: 'aiBucketLongtext', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
+  { key: 'AI_TOKENS_THREE_HTML', labelKey: 'field_AI_TOKENS_THREE_HTML', descKey: 'field_AI_TOKENS_THREE_HTML_desc', longDescKey: 'field_AI_TOKENS_THREE_HTML_tip', bucket: 'aiBucketLongtext', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
+  { key: 'AI_TOKENS_OPENMAIC_IDEA', labelKey: 'field_AI_TOKENS_OPENMAIC_IDEA', descKey: 'field_AI_TOKENS_OPENMAIC_IDEA_desc', bucket: 'aiBucketLongtext', type: 'number', group: 'aioutput', level: 'advanced', required: false, unitKey: 'unitToken' },
   { key: 'AI_TOKENS_TASK_DRAFT', labelKey: 'field_AI_TOKENS_TASK_DRAFT', descKey: 'field_AI_TOKENS_TASK_DRAFT_desc', bucket: 'aiBucketLongtext', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
   // ── aiBucketGrading ──
   { key: 'AI_TOKENS_GRADING_SHORT', labelKey: 'field_AI_TOKENS_GRADING_SHORT', descKey: 'field_AI_TOKENS_GRADING_SHORT_desc', bucket: 'aiBucketGrading', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
