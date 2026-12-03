@@ -49,6 +49,32 @@ export interface KbStats {
   embed?: { provider: string; model: string; dim: number; sig: string }
 }
 
+// 目录（多级 + 拖动排序）：后端回扁平清单，前端按 parent_id 组树、按 sort_order 排同级
+export interface KbFolder {
+  id: number
+  name: string
+  owner?: string
+  created_at?: string
+  /** 上级目录，null/undefined = 顶级 */
+  parent_id?: number | null
+  /** 同级内的先后，间隙法（步长 100），拖动时只改被影响的那几条 */
+  sort_order?: number
+  /** 直属文档数（不含子目录里的） */
+  cnt: number
+}
+
+export interface KbFolderList {
+  items: KbFolder[]
+  uncategorized: number
+}
+
+/** 拖动排序项：parent_id 不传 = 只改序号；显式传（含 null）= 同时改层级 */
+export interface FolderReorderItem {
+  id: number
+  sort_order: number
+  parent_id?: number | null
+}
+
 // 链路状态（云端知识库 / 本地文库 / 直连大模型 哪一路生效）不再从这里读：
 // 统一走 /api/config/ai-runtime（见 api/aiRuntime.ts），由 AiRuntimeChips 一处呈现，
 // 免得同一个"哪一路生效"在前端留两个口径、迟早和真实调用链漂开。
@@ -94,8 +120,11 @@ export const kbApi = {
   refillVectors: () => apiClient.post('/api/kb/refill-vectors', {}, { timeout: 180000 }).then(r => r.data),
   searchTest: (q: string, topK?: number) =>
     apiClient.post('/api/kb/search-test', { q, top_k: topK }, { timeout: 60000 }).then(r => r.data),
-  folders: () => apiClient.get('/api/kb/folders').then(r => r.data),
-  createFolder: (name: string) => apiClient.post('/api/kb/folders', { name }).then(r => r.data),
+  folders: () => apiClient.get<KbFolderList>('/api/kb/folders').then(r => r.data),
+  createFolder: (name: string, parentId?: number | null) =>
+    apiClient.post('/api/kb/folders', { name, parent_id: parentId ?? null }).then(r => r.data),
+  reorderFolders: (items: FolderReorderItem[]) =>
+    apiClient.put('/api/kb/folders/reorder', { items }).then(r => r.data),
   renameFolder: (id: number, name: string) => apiClient.put(`/api/kb/folders/${id}`, { name }).then(r => r.data),
   deleteFolder: (id: number) => apiClient.delete(`/api/kb/folders/${id}`).then(r => r.data),
   moveDoc: (id: number, folderId: number | null) => apiClient.post(`/api/kb/docs/${id}/move`, { folder_id: folderId }).then(r => r.data),
