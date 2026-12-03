@@ -3,22 +3,31 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Alert, Button, Card, Col, Descriptions, Drawer, Dropdown, Empty, Grid, Input, Modal,
-  Progress, Row, Select, Space, Statistic, Table, Tabs, Tag, theme, Tooltip, Typography,
+  Progress, Row, Select, Space, Statistic, Table, Tabs, Tag, theme, Tooltip, Tree, TreeSelect, Typography,
 } from 'antd'
 import { message, modalApi } from '../utils/feedback'
 import type { ColumnsType } from 'antd/es/table'
 import {
-  CloudUploadOutlined, DatabaseOutlined, DeleteOutlined, DownloadOutlined, FolderOpenOutlined, FolderOutlined, PlusOutlined,
+  CloudUploadOutlined, ColumnWidthOutlined, DatabaseOutlined, DeleteOutlined, DownloadOutlined, ExpandAltOutlined, FolderOpenOutlined, FolderOutlined, PlusOutlined,
   ExclamationCircleOutlined, InfoCircleOutlined, MoreOutlined, ReloadOutlined, SearchOutlined, SettingOutlined,
 } from '@ant-design/icons'
 import { kbApi } from '../api/kb'
-import type { KbDoc, KbStats } from '../api/kb'
+import type { FolderReorderItem, KbDoc, KbStats } from '../api/kb'
 import AiRuntimeChips from '../components/AiRuntimeChips'
 import { useAiRuntimeStore } from '../stores/aiRuntimeStore'
 
 const EXT_OK_FALLBACK = ['.md', '.txt', '.docx', '.pdf']
 const MAX_MB_FALLBACK = 20
 const MAX_BATCH_FILES = 200
+
+// 目录层级上限与排序步长。步长留缝（100）是 curriculum 拖动排序的同一套做法：
+// 中间插一条只改那一行，缝隙不够才整组重排，避免每次拖动都写全表。
+const FOLDER_MAX_DEPTH = 5
+const FOLDER_SORT_GAP = 100
+// 目录栏宽度状态（窄 236 / 宽 clamp(300,42%,520)）记在本地：整理目录是"这段时间都要用"的场景，
+// 每次进来都要重新点开加宽就成了新的负担；也不放服务端——这是个人偏好，不是全校配置。
+const FOLDER_WIDE_KEY = 'kb:folders:wide'
+const FOLDER_NARROW_W = 236
 
 type QItem = {
   uid: string
@@ -61,7 +70,15 @@ export default function KnowledgeBasePage() {
   const [tab, setTab] = useState('docs')
   const [folders, setFolders] = useState<{ items: any[]; uncategorized: number }>({ items: [], uncategorized: 0 })
   const [folderId, setFolderId] = useState('all')
-  const [folderModal, setFolderModal] = useState<{ mode: 'create' | 'rename'; id?: number; name?: string } | null>(null)
+  const [folderModal, setFolderModal] = useState<{
+    mode: 'create' | 'rename'; id?: number; name?: string; parentId?: number | null
+  } | null>(null)
+  const [expandedFolderKeys, setExpandedFolderKeys] = useState<React.Key[]>([])
+  const [folderWide, setFolderWide] = useState(() => {
+    try { return localStorage.getItem(FOLDER_WIDE_KEY) === '1' } catch { return false }
+  })
+  const foldersInitRef = useRef(false)
+  const folderReorderingRef = useRef(false)
   const [folderName, setFolderName] = useState('')
   const [moveTarget, setMoveTarget] = useState<KbDoc | null>(null)
   const [moveFolder, setMoveFolder] = useState('none')
@@ -179,6 +196,203 @@ export default function KnowledgeBasePage() {
 
   useEffect(() => { loadFolders() }, [loadFolders])
 
+  // ── 目录树：后端回的是扁平清单（parent_id + sort_order），这里组树 ──
+  // 全局 ORDER BY sort_order, id 已经保证同一父级下的相对顺序正确，按出现顺序挂进父节点即可。
+  const folderTree = useMemo(() => {
+    const nodes = new Map<number, any>()
+    folders.items.forEach((f: any) => {
+      nodes.set(Number(f.id), {
+        ...f, id: Number(f.id),
+        parentId: f.parent_id ? Number(f.parent_id) : null, children: [],
+      })
+    })
+    const roots: any[] = []
+    nodes.forEach((n) => {
+      const parent = n.parentId ? nodes.get(n.parentId) : undefined
+      // 父级已被删干净的脏数据当顶级用：宁可多露一层，也不能让整棵子树从界面上消失
+      if (parent && parent !== n) parent.children.push(n)
+      else roots.push(n)
+    })
+    // 一次算完所有"渲染期要用的派生值"，别留到每个节点渲染时再去走查整棵树：
+    //   subCnt     含子树的文档数——徽标用。点父目录列的就是整棵子树（后端 folder 参数递归），
+    //              只显直属数的话"教材 0"点开却有一篇，看上去就是数字错了。
+    //   subFolders 含子树的目录数——"非空不让删"的判定之一
+    //   sibIdx/sibLen 同级位次——上移/下移的置灰条件
+    // 早先这三项是 findFolderList + folderSubCount 现算的，每个节点走查一遍全树，
+    // 整棵树渲染就是 O(n²)；目录几十条没感觉，但它每次渲染都跑，纯属白烧。
+    const rollUp = (n: any): { docs: number; folders: number } => {
+      let docs = Number(n.cnt || 0)
+      let folders = 0
+      n.children.forEach((c: any) => {
+        const sub = rollUp(c)
+        docs += sub.docs
+        folders += sub.folders + 1
+      })
+      n.subCnt = docs
+      n.subFolders = folders
+      return { docs, folders }
+    }
+    const indexSiblings = (list: any[]) => {
+      list.forEach((n, i) => {
+        n.sibIdx = i
+        n.sibLen = list.length
+        indexSiblings(n.children)
+      })
+    }
+    roots.forEach(rollUp)
+    indexSiblings(roots)
+    return { roots, nodes }
+  }, [folders])
+
+  const folderPath = useCallback((id?: number | string | null) => {
+    const parts: string[] = []
+    let cur = (id === null || id === undefined || id === '')
+      ? undefined : folderTree.nodes.get(Number(id))
+    for (let guard = 0; cur && guard < FOLDER_MAX_DEPTH + 2; guard += 1) {
+      parts.unshift(cur.name)
+      cur = cur.parentId ? folderTree.nodes.get(cur.parentId) : undefined
+    }
+    return parts.join(' / ')
+  }, [folderTree])
+
+  // TreeSelect 用的一份（移动到 / 批量移动 / 上传 / 新建时选上级目录），与左树同一套层级
+  // withCount：移动类弹窗要顺手看清里面有几篇，上级目录选择器里那就是噪音。
+  const buildFolderSelectData = (list: any[], withCount = false): any[] => list.map((n) => ({
+    value: String(n.id),
+    title: withCount ? `${n.name} (${n.subCnt})` : n.name,
+    ...(n.children.length ? { children: buildFolderSelectData(n.children, withCount) } : {}),
+  }))
+
+  // 第一次拿到"有子级的目录"时把树展开：多级目录折叠着等于看不见
+  useEffect(() => {
+    if (foldersInitRef.current) return
+    const keys: React.Key[] = []
+    const walk = (list: any[]) => list.forEach((n) => {
+      if (n.children.length) { keys.push(String(n.id)); walk(n.children) }
+    })
+    walk(folderTree.roots)
+    if (keys.length) { foldersInitRef.current = true; setExpandedFolderKeys(keys) }
+  }, [folderTree])
+
+  const canManageFolder = (f: any) => !!f && (isAdmin || f.owner === me?.username)
+
+  /** 找某个目录所在的同级数组，以及它所属的父级（顶级为 null） */
+  const findFolderList = (id: number): { list: any[]; parentId: number | null } | null => {
+    const walk = (nodes: any[], parentId: number | null) => {
+      if (nodes.some((n) => n.id === id)) return { list: nodes, parentId }
+      for (const n of nodes) {
+        const hit = walk(n.children, n.id)
+        if (hit) return hit
+      }
+      return null
+    }
+    return walk(folderTree.roots, null)
+  }
+
+  const isFolderDescendant = (maybeChildId: number, ancestorId: number) => {
+    const stack = [ancestorId]
+    for (let guard = 0; stack.length && guard < 500; guard += 1) {
+      const cur = stack.pop() as number
+      if (cur === maybeChildId) return true
+      const kids = folderTree.nodes.get(cur)?.children || []
+      kids.forEach((c: any) => stack.push(c.id))
+    }
+    return false
+  }
+
+  const orderBetween = (prev: number | null, next: number | null) => {
+    if (prev === null && next === null) return FOLDER_SORT_GAP
+    if (prev === null) return (next as number) - FOLDER_SORT_GAP
+    if (next === null) return (prev as number) + FOLDER_SORT_GAP
+    return Math.round(((prev as number) + (next as number)) / 2)
+  }
+
+  /** 目标顺序数组 -> 最小改动计划：缝隙够就只改被拖的那条，不够才整组按步长重排 */
+  const planFolderMove = (list: any[], movedId: number, parentId: number | null): FolderReorderItem[] => {
+    const idx = list.findIndex((x) => x.id === movedId)
+    if (idx < 0) return []
+    const prev = idx > 0 ? Number(list[idx - 1].sort_order ?? 0) : null
+    const next = idx < list.length - 1 ? Number(list[idx + 1].sort_order ?? 0) : null
+    const mk = (id: number, order: number): FolderReorderItem => ({ id, sort_order: order, parent_id: parentId })
+    const want = orderBetween(prev, next)
+    if ((prev === null || want > prev) && (next === null || want < next)) return [mk(movedId, want)]
+    const items: FolderReorderItem[] = []
+    list.forEach((x, i) => {
+      const order = i * FOLDER_SORT_GAP
+      if (Number(x.sort_order ?? -1) !== order) items.push(mk(x.id, order))
+    })
+    return items
+  }
+
+  const submitFolderReorder = async (items: FolderReorderItem[]) => {
+    if (!items.length) return
+    if (folderReorderingRef.current) { message.warning(t('sortInProgress')); return }
+    folderReorderingRef.current = true
+    try {
+      await kbApi.reorderFolders(items)
+      message.success(t('folderSorted'))
+    } catch (e: any) {
+      // 后端整批校验、要么全改要么都不改，被拒时把原因原样回给教师
+      message.error(e?.response?.data?.detail || t('opFailed'))
+    } finally {
+      folderReorderingRef.current = false
+      loadFolders()   // 无论成败都以服务端为准，本地不猜
+      // 改层级会改"当前目录的子树"到底是哪几棵，而列表筛的就是子树——只看树不变就够，列表会骗人
+      load(true)
+    }
+  }
+
+  /** 上移 / 下移：不依赖拖拽，触屏与键盘也能精确定位（与 curriculum 章节树同一做法） */
+  const moveFolderSibling = async (id: number, dir: -1 | 1) => {
+    const c = findFolderList(id)
+    if (!c) return
+    const idx = c.list.findIndex((x) => x.id === id)
+    const to = idx + dir
+    if (idx < 0 || to < 0 || to >= c.list.length) return
+    const swapped = [...c.list]
+    swapped[idx] = swapped[to]
+    swapped[to] = swapped[idx]
+    await submitFolderReorder(planFolderMove(swapped, id, c.parentId))
+  }
+
+  /** 移到顶级：误拖成子目录时一键还原，不必靠"拖到间隙"这种精度活 */
+  const moveFolderToTop = async (id: number) => {
+    const node = folderTree.nodes.get(id)
+    if (!node || node.parentId === null) return
+    const top = folderTree.roots.filter((x: any) => x.id !== id)
+    await submitFolderReorder(planFolderMove([...top, node], id, null))
+  }
+
+  // ── 拖动：落在上下间隙 = 同级重排（可跨父级），落在目录身上 = 成为它的子目录 ──
+  const handleFolderDrop = async (info: {
+    dragNode: { key: React.Key }; node: { key: React.Key }; dropPosition: number; dropToGap: boolean
+  }) => {
+    const dragId = Number(info.dragNode.key)
+    const dropId = Number(info.node.key)
+    const moved = folderTree.nodes.get(dragId)
+    const target = folderTree.nodes.get(dropId)
+    if (!moved || !target || dragId === dropId) return
+    if (isFolderDescendant(dropId, dragId)) {
+      message.warning(t('folderCycle'))   // 环，后端也会整批拒；这里先拦住，别让人白拖一次
+      return
+    }
+    if (info.dropToGap) {
+      const src = findFolderList(dragId)
+      const dst = findFolderList(dropId)
+      if (!src || !dst) return
+      const base = src.parentId === dst.parentId ? src.list.filter((x) => x.id !== dragId) : dst.list
+      const toIdx = base.findIndex((x) => x.id === dropId)
+      if (toIdx < 0) return
+      const insertAt = info.dropPosition === -1 ? toIdx : toIdx + 1
+      await submitFolderReorder(
+        planFolderMove([...base.slice(0, insertAt), moved, ...base.slice(insertAt)], dragId, dst.parentId))
+      return
+    }
+    const kids = target.children.filter((x: any) => x.id !== dragId)
+    setExpandedFolderKeys((prev) => (prev.includes(String(target.id)) ? prev : [...prev, String(target.id)]))
+    await submitFolderReorder(planFolderMove([...kids, moved], dragId, target.id))
+  }
+
   useEffect(() => { setSelected([]) }, [folderId, page, pageSize, dq, status, scope])
 
   // 状态轮询：仅当存在 pending/indexing 时启动；全终态即停
@@ -267,8 +481,12 @@ export default function KnowledgeBasePage() {
     if (files.length) processFiles(files)
   }
 
+  // 树的第一层图标落在 34px（24px switcher 列 + 8px 内边距 + 2px 间隙），固定项要跟着对齐，
+  // 否则"全部文档 / 未分类"比目录名整整靠左一截，眼睛会自动把它们读成父子关系。
+  const FOLDER_ROW_PAD = 34
   const folderRowStyle = (active: boolean) => ({
     display: 'flex', alignItems: 'center', gap: 6, padding: '6px 8px', borderRadius: 6,
+    paddingInlineStart: FOLDER_ROW_PAD,
     cursor: 'pointer', fontSize: 13, background: active ? token.colorPrimaryBg : 'transparent',
   })
 
@@ -278,7 +496,13 @@ export default function KnowledgeBasePage() {
         await kbApi.renameFolder(folderModal.id, folderName.trim())
         message.success(t('folderRenamed'))
       } else {
-        const res: any = await kbApi.createFolder(folderName.trim())
+        const parentId = folderModal?.parentId ?? null
+        const res: any = await kbApi.createFolder(folderName.trim(), parentId)
+        // 建在某个目录下时把父级展开：否则新目录藏在收起的分支里，看起来就像"没建上"
+        if (res?.id && parentId != null) {
+          const key = String(parentId)
+          setExpandedFolderKeys((prev) => (prev.includes(key) ? prev : [...prev, key]))
+        }
         // 从上传弹窗里新建：建完把目标目录切到新目录，省得再选一次
         if (res?.id && uploadOpen) setUploadFolder(String(res.id))
         message.success(t('folderCreated'))
@@ -291,12 +515,22 @@ export default function KnowledgeBasePage() {
     }
   }
 
-  const quickCreate = (name: string) => {
-    setFolderModal({ mode: 'create' })
+  const quickCreate = (name: string, parentId: number | null = null) => {
+    setFolderModal({ mode: 'create', parentId })
     setFolderName(name)
   }
 
   const removeFolder = (f: any) => {
+    // 菜单里已经把它置灰，这里再兜一层：列表数字可能是别人刚改过的，
+    // 判定只认这一份 folderDeleteBlock，不给一个注定失败的"确定"按钮。
+    const block = folderDeleteBlock(f)
+    if (block) {
+      modalApi.warning({
+        title: t('folderDeleteTitle', { name: f.name }),
+        content: block, okText: t('ok'),
+      })
+      return
+    }
     modalApi.confirm({
       title: t('folderDeleteTitle', { name: f.name }),
       content: t('folderDeleteConfirm'),
@@ -304,12 +538,13 @@ export default function KnowledgeBasePage() {
       okButtonProps: { danger: true },
       onOk: async () => {
         try {
-          const r = await kbApi.deleteFolder(f.id)
-          message.success(t('folderDeleted', { n: r?.moved_to_none ?? 0 }))
+          await kbApi.deleteFolder(f.id)
+          message.success(t('folderDeleted'))
           if (folderId === String(f.id)) setFolderId('all')
           loadFolders()
           load(true)
         } catch (e: any) {
+          // 以服务端为准：列表数字可能刚被别人改过，这里原样回后端那句"目录非空：还有 …"
           message.error(e?.response?.data?.detail || t('opFailed'))
         }
       },
@@ -470,6 +705,7 @@ export default function KnowledgeBasePage() {
       await kbApi.remove(d.id)
       message.success(t('removed'))
       load(true)
+      loadFolders()   // 目录可能刚被清空：徽标和"删除文件夹"的置灰判定都读目录计数
     } catch (e: any) {
       message.error(e?.response?.data?.detail || t('opFailed'))
     }
@@ -491,6 +727,7 @@ export default function KnowledgeBasePage() {
       message.success(t('restored'))
       loadTrash()
       load(true)
+      loadFolders()   // 恢复会落回原目录（目录没了才落未分类），两边计数都得跟上
     } catch (e: any) {
       message.error(e?.response?.data?.detail || t('opFailed'))
     }
@@ -664,8 +901,17 @@ export default function KnowledgeBasePage() {
       title: t('colFolder'), width: 110, key: 'folder',
       render: (_: any, d) => {
         if (!d.folder_id) return <span style={{ color: token.colorTextTertiary }}>{t('folderNone')}</span>
-        const f = folders.items.find((x: any) => String(x.id) === String(d.folder_id))
-        return <span>{f?.name || '-'}</span>
+        // 只显示末级名、完整路径进 Tooltip：三级目录把整列撑宽，最先看不全的反而是文档名
+        const name = folderTree.nodes.get(Number(d.folder_id))?.name
+        if (!name) return <span style={{ color: token.colorTextTertiary }}>-</span>
+        return (
+          <Tooltip title={folderPath(d.folder_id)}>
+            <span style={{
+              display: 'inline-block', maxWidth: 96, verticalAlign: 'bottom',
+              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            }}>{name}</span>
+          </Tooltip>
+        )
       },
     },
     { title: t('colStatus'), width: 150, render: (_: any, d) => statusCell(d) },
@@ -752,58 +998,177 @@ export default function KnowledgeBasePage() {
     return folders.items.find((x: any) => String(x.id) === folderId)?.name || t('folders')
   }, [folderId, folders, t])
 
-  const folderPanel = (
-  <Card size="small" styles={{ body: { padding: 8 } }}
-    title={<span style={{ fontSize: 13 }}>{t('folders')}</span>}
-    extra={<Button size="small" type="text" icon={<PlusOutlined />}
-      onClick={() => { setFolderModal({ mode: 'create' }); setFolderName('') }} />}>
-    <div style={folderRowStyle(folderId === 'all')} onClick={() => { setFolderId('all'); setPage(1); setFolderDrawer(false) }}>
-      <FolderOutlined /><span style={{ flex: 1 }}>{t('folderAll')}</span>
-      <span style={{ color: token.colorTextTertiary }}>{stats?.docs || 0}</span>
-    </div>
-    <div style={folderRowStyle(folderId === 'none')} onClick={() => { setFolderId('none'); setPage(1); setFolderDrawer(false) }}>
-      <FolderOutlined /><span style={{ flex: 1 }}>{t('folderNone')}</span>
-      <span style={{ color: token.colorTextTertiary }}>{folders.uncategorized}</span>
-    </div>
-    {folders.items.map((f) => (
-      <div key={f.id} style={folderRowStyle(folderId === String(f.id))}
-        onClick={() => { setFolderId(String(f.id)); setPage(1); setFolderDrawer(false) }}>
-        <FolderOpenOutlined />
-        <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-          title={f.name}>{f.name}</span>
-        <span style={{ color: token.colorTextTertiary }}>{f.cnt}</span>
-        {(isAdmin || f.owner === me?.username) && (
-          <Dropdown trigger={['click']} menu={{
-            items: [
-              { key: 'rename', label: t('folderRename') },
-              { key: 'del', label: t('folderDelete'), danger: true },
-            ],
-            onClick: ({ key, domEvent }) => {
-              domEvent.stopPropagation()
-              if (key === 'rename') {
-                setFolderModal({ mode: 'rename', id: f.id })
-                setFolderName(f.name)
-              } else {
-                removeFolder(f)
-              }
+  const toggleFolderWide = () => {
+    const next = !folderWide
+    setFolderWide(next)
+    try { localStorage.setItem(FOLDER_WIDE_KEY, next ? '1' : '0') } catch { /* 隐私模式下记住一次就够了 */ }
+  }
+
+  const canDragFolders = isAdmin || folders.items.some((f: any) => f.owner === me?.username)
+
+  /** 非空目录不让删：返回一句"还差什么"，空目录返回 undefined。
+      subCnt 是含子树的篇数，所以"父目录空不空"看的是整棵子树，不是只看直属那层。 */
+  const folderDeleteBlock = (n: any): string | undefined => {
+    const docs = Number(n?.subCnt || 0)
+    const subs = Number(n?.subFolders || 0)
+    if (docs > 0 && subs > 0) return t('folderDeleteHasBoth', { d: docs, s: subs })
+    if (docs > 0) return t('folderDeleteHasDocs', { n: docs })
+    if (subs > 0) return t('folderDeleteHasSubs', { n: subs })
+    return undefined
+  }
+
+  const folderNodeTitle = (n: any) => (
+    <span style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%' }}>
+      {n.children.length ? <FolderOpenOutlined /> : <FolderOutlined />}
+      <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+        title={folderPath(n.id)}>{n.name}</span>
+      <span style={{ color: token.colorTextTertiary, fontSize: 12 }}
+        title={n.children.length ? t('folderCntSub', { sub: n.cnt, all: n.subCnt }) : undefined}>{n.subCnt}</span>
+      {canManageFolder(n) && (() => {
+        const idx = Number(n.sibIdx ?? -1)
+        const last = Number(n.sibLen ?? 0) - 1
+        return (
+        <Dropdown trigger={['click']} menu={{
+          items: [
+            { key: 'sub', label: t('folderNewSub') },
+            { key: 'rename', label: t('folderRename') },
+            { type: 'divider' },
+            {
+              key: 'up', label: t('folderMoveUp'), disabled: idx <= 0,
+              title: idx <= 0 ? t('folderMoveUpEdge') : undefined,
             },
-          }}>
-            <MoreOutlined style={{ cursor: 'pointer' }} onClick={(e) => e.stopPropagation()} />
-          </Dropdown>
-        )}
+            {
+              key: 'down', label: t('folderMoveDown'), disabled: idx < 0 || idx >= last,
+              title: idx < 0 || idx >= last ? t('folderMoveDownEdge') : undefined,
+            },
+            {
+              key: 'top', label: t('folderMoveTop'), disabled: !n.parentId,
+              title: n.parentId ? undefined : t('folderMoveTopEdge'),
+            },
+            { type: 'divider' },
+            {
+              key: 'del', label: t('folderDelete'), danger: true,
+              disabled: !!folderDeleteBlock(n),
+              title: folderDeleteBlock(n),
+            },
+          ],
+          onClick: ({ key, domEvent }) => {
+            domEvent.stopPropagation()
+            if (key === 'sub') { setFolderModal({ mode: 'create', parentId: n.id }); setFolderName('') }
+            if (key === 'rename') {
+              setFolderModal({ mode: 'rename', id: n.id, parentId: n.parentId })
+              setFolderName(n.name)
+            }
+            if (key === 'up') void moveFolderSibling(n.id, -1)
+            if (key === 'down') void moveFolderSibling(n.id, 1)
+            if (key === 'top') void moveFolderToTop(n.id)
+            if (key === 'del') removeFolder(n)
+          },
+        }}>
+          {/* 裸图标不能 Tab 到、也读不出来——换成真 button，Enter/Space 就能开菜单。
+              keydown 只截 Enter/Space：这两个键会被 rc-tree 抢去"激活当前节点"（实测既开不了
+              菜单还顺手改了筛选）；方向键要继续冒泡给树，否则键盘用户从按钮上就出不去了。
+              stopPropagation 仍要留着：否则点菜单按钮会顺手把目录选中、把文档列表筛走。 */}
+          <Button type="text" size="small" className="kb-folder-more"
+            aria-label={t('folderActions')} aria-haspopup="menu"
+            icon={<MoreOutlined />}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation() }} />
+        </Dropdown>
+        )
+      })()}
+    </span>
+  )
+
+  const buildFolderTreeData = (list: any[]): Record<string, unknown>[] => list.map((n) => ({
+    key: String(n.id),
+    title: folderNodeTitle(n),
+    isLeaf: !n.children.length,
+    ...(n.children.length ? { children: buildFolderTreeData(n.children) } : {}),
+  }))
+
+  /* 长目录名撑破面板的根因：.ant-tree-node-content-wrapper 是 flex 子项且 min-width:auto，
+     不肯收缩到内容宽度以下，于是名字越长整行越宽，计数与 ⋮ 被顶出卡片。
+     给它 min-width:0，标题里那条 flex:1 + ellipsis 才真正生效。 */
+  const folderTreeStyle = `
+.kb-folder-tree { overflow: hidden; }
+.kb-folder-tree .ant-tree-treenode { max-width: 100%; }
+.kb-folder-tree .ant-tree-node-content-wrapper { min-width: 0; overflow: hidden; }
+.kb-folder-tree .ant-tree-title { display: block; min-width: 0; overflow: hidden; }
+.kb-folder-tree .kb-folder-more { flex: none; width: 22px; min-width: 22px; height: 22px; padding: 0; }
+`
+
+  const folderPanel = (
+    <Card size="small" styles={{ body: { padding: 8 } }}
+      title={(
+        <Space size={4}>
+          <span style={{ fontSize: 13 }}>{t('folders')}</span>
+          <Tooltip title={t('folderDragHint', { n: FOLDER_MAX_DEPTH })} styles={{ root: { maxWidth: 300, lineHeight: 1.7 } }}>
+            {/* 可聚焦：键盘 Tab 到它也能看到同一份说明，与卡头其它提示同判 */}
+            <span tabIndex={0} style={{ fontSize: 12, color: token.colorTextTertiary, cursor: 'default', display: 'inline-flex' }}>
+              <InfoCircleOutlined />
+            </span>
+          </Tooltip>
+        </Space>
+      )}
+      extra={(
+        <Space size={0}>
+          {screens.md !== false && (
+          <Tooltip title={t(folderWide ? 'folderPanelNarrow' : 'folderPanelWide')}>
+            <Button size="small" type="text"
+              aria-label={t(folderWide ? 'folderPanelNarrow' : 'folderPanelWide')}
+              icon={folderWide ? <ColumnWidthOutlined /> : <ExpandAltOutlined />}
+              style={folderWide ? { color: token.colorPrimary } : undefined}
+              onClick={toggleFolderWide} />
+          </Tooltip>
+          )}
+          <Button size="small" type="text" icon={<PlusOutlined />}
+            onClick={() => { setFolderModal({ mode: 'create', parentId: null }); setFolderName('') }} />
+        </Space>
+      )}>
+      <div style={folderRowStyle(folderId === 'all')}
+        onClick={() => { setFolderId('all'); setPage(1); setFolderDrawer(false) }}>
+        <FolderOutlined /><span style={{ flex: 1 }}>{t('folderAll')}</span>
+        <span style={{ color: token.colorTextTertiary }}>{stats?.docs || 0}</span>
       </div>
-    ))}
-    {folders.items.length === 0 && (
-      <div style={{ padding: '6px 4px', color: token.colorTextTertiary, fontSize: 12 }}>
-        {t('quickCreate')}
-        <div style={{ marginTop: 6, display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-          {[t('quickExam'), t('quickTextbook'), t('quickLessonPlan')].map((n) => (
-            <Tag key={n} style={{ cursor: 'pointer', margin: 0 }} onClick={() => quickCreate(n)}>+{n}</Tag>
-          ))}
+      <div style={folderRowStyle(folderId === 'none')}
+        onClick={() => { setFolderId('none'); setPage(1); setFolderDrawer(false) }}>
+        <FolderOutlined /><span style={{ flex: 1 }}>{t('folderNone')}</span>
+        <span style={{ color: token.colorTextTertiary }}>{folders.uncategorized}</span>
+      </div>
+      {folderTree.roots.length > 0 ? (
+        <>
+          <Tree
+            blockNode
+            className="kb-folder-tree"
+            style={{ background: 'transparent', marginTop: 4 }}
+            treeData={buildFolderTreeData(folderTree.roots)}
+            expandedKeys={expandedFolderKeys}
+            onExpand={(keys) => setExpandedFolderKeys(keys)}
+            selectedKeys={[folderId]}
+            onSelect={(keys) => {
+              // 再点一次已选中的目录时 antd 回的是空数组：那不该把筛选条件清掉
+              if (!keys.length) return
+              setFolderId(String(keys[0])); setPage(1); setFolderDrawer(false)
+            }}
+            draggable={canDragFolders
+              ? { icon: false, nodeDraggable: (node: any) => canManageFolder(folderTree.nodes.get(Number(node.key))) }
+              : false}
+            onDrop={(info) => { void handleFolderDrop(info as any) }}
+          />
+        </>
+      ) : (
+        <div style={{ padding: '6px 4px', color: token.colorTextTertiary, fontSize: 12 }}>
+          {t('quickCreate')}
+          <div style={{ marginTop: 6, display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+            {[t('quickExam'), t('quickTextbook'), t('quickLessonPlan'), t('quickStandard')].map((n) => (
+              <Tag key={n} style={{ cursor: 'pointer', margin: 0 }} onClick={() => quickCreate(n)}>+{n}</Tag>
+            ))}
+          </div>
         </div>
-      </div>
-    )}
-  </Card>
+      )}
+      <style>{folderTreeStyle}</style>
+    </Card>
   )
 
   if (disabled) {
@@ -947,7 +1312,10 @@ export default function KnowledgeBasePage() {
                 <>
                   <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
                     {screens.md !== false ? (
-                      <div style={{ width: 210, flexShrink: 0 }}>{folderPanel}</div>
+                      <div style={{
+                          width: folderWide ? 'clamp(300px, 42%, 520px)' : FOLDER_NARROW_W,
+                          flexShrink: 0, transition: 'width .18s ease',
+                        }}>{folderPanel}</div>
                     ) : null}
                     <div style={{ flex: 1, minWidth: screens.md !== false ? 320 : 0 }}>
                   <Space wrap style={{ marginBottom: 12 }}>
@@ -1101,11 +1469,14 @@ export default function KnowledgeBasePage() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
             <div style={{ fontSize: 12, color: token.colorTextTertiary, marginBottom: 6 }}>{t('moveTarget')}</div>
             <Button size="small" type="link" style={{ paddingInline: 4, marginBottom: 6 }}
-              onClick={() => { setFolderModal({ mode: 'create' }); setFolderName('') }}>{t('newFolder')}</Button>
+              onClick={() => {
+                setFolderModal({ mode: 'create', parentId: /^\d+$/.test(uploadFolder) ? Number(uploadFolder) : null })
+                setFolderName('')
+              }}>{t('newFolder')}</Button>
           </div>
-          <Select style={{ width: '100%' }} value={uploadFolder} onChange={setUploadFolder}
-            options={[{ value: 'none', label: t('folderNone') },
-              ...folders.items.map((f) => ({ value: String(f.id), label: f.name }))]} />
+          <TreeSelect style={{ width: '100%' }} value={uploadFolder} onChange={setUploadFolder}
+            treeDefaultExpandAll
+            treeData={[{ value: 'none', title: t('folderNone') }, ...buildFolderSelectData(folderTree.roots)]} />
         </div>
 
         {queue.length > 0 && (
@@ -1209,22 +1580,34 @@ export default function KnowledgeBasePage() {
         onOk={submitFolder}>
         <Input value={folderName} maxLength={30} placeholder={t('folderNamePh')}
           onChange={(e) => setFolderName(e.target.value)} onPressEnter={submitFolder} />
+        {folderModal?.mode === 'create' && (
+          <>
+            <div style={{ fontSize: 12, color: token.colorTextTertiary, margin: '14px 0 6px' }}>{t('folderParent')}</div>
+            <TreeSelect style={{ width: '100%' }} treeDefaultExpandAll
+              value={folderModal.parentId == null ? 'top' : String(folderModal.parentId)}
+              onChange={(v) => setFolderModal({ ...folderModal, parentId: v === 'top' ? null : Number(v) })}
+              treeData={[{ value: 'top', title: t('folderParentTop') }, ...buildFolderSelectData(folderTree.roots)]} />
+            <div style={{ fontSize: 12, color: token.colorTextTertiary, marginTop: 6, lineHeight: 1.6 }}>
+              {t('folderDepthHint', { n: FOLDER_MAX_DEPTH })}
+            </div>
+          </>
+        )}
       </Modal>
 
       <Modal open={!!moveTarget} onCancel={() => setMoveTarget(null)}
         title={t('moveTitle', { name: moveTarget?.name || '' })}
         okText={t('ok')} cancelText={t('cancel')} onOk={submitMove}>
-        <Select style={{ width: '100%' }} value={moveFolder} onChange={setMoveFolder}
-          options={[{ value: 'none', label: t('folderNone') },
-            ...folders.items.map((f) => ({ value: String(f.id), label: `${f.name} (${f.cnt})` }))]} />
+        <TreeSelect style={{ width: '100%' }} value={moveFolder} onChange={setMoveFolder}
+          treeDefaultExpandAll
+          treeData={[{ value: 'none', title: t('folderNone') }, ...buildFolderSelectData(folderTree.roots, true)]} />
       </Modal>
 
       <Modal open={batchMoveOpen} onCancel={() => setBatchMoveOpen(false)}
         title={t('batchMoveTitle', { n: selected.length })}
         okText={t('ok')} cancelText={t('cancel')} onOk={submitBatchMove}>
-        <Select style={{ width: '100%' }} value={batchFolder} onChange={setBatchFolder}
-          options={[{ value: 'none', label: t('folderNone') },
-            ...folders.items.map((f) => ({ value: String(f.id), label: `${f.name} (${f.cnt})` }))]} />
+        <TreeSelect style={{ width: '100%' }} value={batchFolder} onChange={setBatchFolder}
+          treeDefaultExpandAll
+          treeData={[{ value: 'none', title: t('folderNone') }, ...buildFolderSelectData(folderTree.roots, true)]} />
       </Modal>
 
       <Modal open={testOpen} onCancel={() => setTestOpen(false)} footer={null} title={t('testTitle')} width={680}>
@@ -1264,7 +1647,7 @@ export default function KnowledgeBasePage() {
         <Alert type="warning" showIcon title={t('rebuildWarn')} />
       </Modal>
 
-      <Drawer open={screens.md === false && folderDrawer} onClose={() => setFolderDrawer(false)} size={280} title={t('folders')}>
+      <Drawer open={screens.md === false && folderDrawer} onClose={() => setFolderDrawer(false)} size={300} title={t('folders')}>
         {folderPanel}
       </Drawer>
 
