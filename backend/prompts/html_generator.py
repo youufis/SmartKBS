@@ -1571,6 +1571,16 @@ CUSTOM_THEMES = [
     {"id": "digital-brutalist", "name": "数字粗野", "icon": "🏗️", "desc": "粗野边框+重型字体+裸露网格"},
 ]
 
+# ── 3D（three.js）课件主题 ──
+# 只列 three_skeleton.THEMES 里真有的四个：3D 页面的底色由场景接管，
+# 这里选错一个就会静默回落到默认主题，等于下拉框骗人。
+THREE_THEMES = [
+    {"id": "bright", "name": "亮底课堂", "icon": "🔆", "desc": "浅灰蓝底+高对比，投影仪上最清楚"},
+    {"id": "paper", "name": "纸质讲义", "icon": "📄", "desc": "暖米底+赭石强调，安静耐看"},
+    {"id": "lab", "name": "实验室冷光", "icon": "🧪", "desc": "冷白底+青色强调，理科实验感"},
+    {"id": "dark", "name": "深色沉浸", "icon": "🌌", "desc": "深蓝底+发光体，仅暗环境大屏"},
+]
+
 # ── 实验/交互式 HTML 主题 ──
 INTERACTIVE_THEMES = [
     {"id": "dark-lab", "name": "深色实验室", "icon": "🔬", "desc": "深蓝黑底+霓虹青/绿、科技感发光"},
@@ -1600,6 +1610,8 @@ def get_themes_for_type(prompt_type: str) -> list[dict[str, Any]]:
         return CUSTOM_THEMES
     elif prompt_type == "interactive":
         return INTERACTIVE_THEMES
+    elif prompt_type == "three":
+        return THREE_THEMES
     else:
         return []
 

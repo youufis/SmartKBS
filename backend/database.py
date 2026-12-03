@@ -1576,6 +1576,10 @@ def init_db():
                 set_by_user TEXT DEFAULT '',
                 updated_at TEXT NOT NULL
             )""")
+            # render：呈现方式（'' = 普通网页 / 'three' = 3D 场景）。
+            # 为什么不新建一张表：这条信息和 sub_kind 一样是「同一个物理文件只有一个口径」，
+            # 分表就要处理两边不同步；加列的成本只是旧行为空串（= 不是 3D），语义天然正确。
+            _ensure_column(c, "resource_kind_marks", "render", "TEXT DEFAULT ''")
 
             # ═══════════════════════════════════════════════
             # 资源查看日志表（v6.7）

@@ -767,8 +767,10 @@ async def assist_requirement(request: Request):
                   "\n\n" + _ASSIST_RULES + "\n\n老师的想法：\n" + idea[:1200])
     from backend.api.ai_service import call_ai_async
     try:
+        from backend.ai_budget import budget
         raw = await call_ai_async(prompt, api_key, json_mode=False, use_kb=with_kb,
-                                  kb_query=idea[:300], max_tokens=900, temperature=0.6)
+                                  kb_query=idea[:300], max_tokens=budget("openmaic_idea"),
+                                  temperature=0.6)
     except Exception as e:
         logger.warning(f"[openmaic] AI 辅助需求失败: {e}")
         raise HTTPException(status_code=502, detail=f"AI 调用失败：{e}")

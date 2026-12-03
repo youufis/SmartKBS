@@ -61,6 +61,7 @@ async def list_resources(request: Request):
         rels = {n: os.path.relpath(os.path.join(html_dir, n), str(STORAGE_DIR)).replace("\\", "/")
                 for n in names}
         marks = resource_kind.marks_for(rels.values())
+        renders = resource_kind.renders_for(rels.values())
         for fname in names:
             fpath = os.path.join(html_dir, fname)
             rel_path = rels[fname]
@@ -75,6 +76,7 @@ async def list_resources(request: Request):
                 # 内容类型，以及它是人工标的还是推断来的：前端据此决定给不给「撤销标注」
                 "sub_kind": mark[0] if mark else rr.sub_kind_of(fname),
                 "sub_kind_set_by": mark[1] if mark else "",
+                "render": renders.get(rel_path, ""),
             })
     except Exception as e:
         logger.error(f"获取资源列表失败: {e}")
@@ -91,7 +93,7 @@ _TREE_MAX_ENTRIES = 4000
 def _scan_tree(dirpath: str, base_rel: str = "", with_meta: bool = True,
                _depth: int = 0, _budget: list | None = None,
                kind_marks: dict[str, tuple[str, str]] | None = None,
-               kind_prefix: str = "") -> list[dict[str, Any]]:
+               kind_prefix: str = "", render_marks: dict[str, str] | None = None) -> list[dict[str, Any]]:
     """扫描目录树; 限制深度与条目数, 避免大目录把响应撑到几百 KB 并卡住前端渲染。"""
     if _budget is None:
         _budget = [0, False]        # [剩余条目, 是否截断]
@@ -128,10 +130,11 @@ def _scan_tree(dirpath: str, base_rel: str = "", with_meta: bool = True,
                     _m = (kind_marks or {}).get(_p)
                     entry["sub_kind"] = _m[0] if _m else rr.sub_kind_of(name)
                     entry["sub_kind_set_by"] = _m[1] if _m else ""
+                    entry["render"] = (render_marks or {}).get(_p, "")
             entries.append(entry)
         elif os.path.isdir(full):
             children = _scan_tree(full, rel, with_meta, _depth + 1, _budget,
-                                  kind_marks, kind_prefix)
+                                  kind_marks, kind_prefix, render_marks)
             entries.append({"title": name, "key": rel.replace("\\", "/"), "isLeaf": False, "children": children})
     return entries
 
@@ -146,8 +149,11 @@ async def get_resource_tree(request: Request):
         return {"tree": []}
     budget = [_TREE_MAX_ENTRIES, False]
     _root_rel = _html_root_rel(username)
+    # 呈现方式（3D 标记）与内容类型同批取：整棵树一次查完，不逐个文件问
+    _marks = resource_kind.marks_under(_root_rel)
     tree = _scan_tree(html_dir, with_meta=True, _budget=budget,
-                      kind_marks=resource_kind.marks_under(_root_rel), kind_prefix=_root_rel)
+                      kind_marks=_marks, kind_prefix=_root_rel,
+                      render_marks=resource_kind.renders_under(_root_rel))
     # T6: 不再返回服务器绝对路径(前端未使用)
     return {"tree": tree, "truncated": bool(budget[1])}
 
@@ -988,6 +994,32 @@ async def list_groups(request: Request):
     return {"groups": result}
 
 
+@router.get("/three-stats", summary="3D 互动资源占比")
+async def get_three_stats(request: Request, scope: str = Query("self", description="self=当前账号；all=全站（仅管理员）")):
+    """3D 占比。**默认只算当前账号名下的**，全站要显式传 scope=all 且必须是管理员。
+
+    为什么默认改成 self：这个数字挂在资源管理的工具栏上，而那个列表只显示本账号的文件。
+    管理员一登录就看到「全站有 1 个 3D」，可列表里一个都找不到 —— 第一反应必然是
+    「我是不是看到了别人的资源」。数字必须描述你正在看的那张表，跨账号的口径要另说。
+
+    分母是「已标注内容类型的网页」而不是磁盘上所有 html：没进过标注体系的历史文件
+    既不知道是不是 3D、也不该进分母，否则占比会被老数据稀释成一个看着合理的假数。
+    """
+    user = get_current_user(request)
+    is_admin = user.get("role", 2) == 0
+    want_all = (scope or "self").strip() == "all" and is_admin
+    prefix = "" if want_all else _html_root_rel(user["username"])
+    st = resource_kind.three_stats(prefix)
+    total = st.get("marked_total", 0)
+    three = st.get("three_total", 0)
+    return {
+        "three_total": three,
+        "marked_total": total,
+        "ratio": round(three / total, 4) if total else 0.0,
+        "scope": "all" if want_all else "self",
+    }
+
+
 @router.get("/kinds", summary="网页资源内容类型清单")
 async def list_resource_kinds(request: Request):
     """内容类型的唯一清单：键 + 中文兜底标签。
@@ -1383,6 +1415,17 @@ def _extract_html_title(html_content: str) -> str:
     return ""
 
 
+@router.get("/three-recipes", summary="3D 场景形态清单")
+async def list_three_recipes(subject: str = Query("", description="已选学科，用于给出建议顺序")):
+    """3D 形态清单的唯一来源。
+
+    前端那份常量只当兜底：形态与尺度约束的权威在 backend/prompts/three_recipes.py，
+    两边各写一遍迟早漂（内容小类当年就是这么露出裸键的）。
+    """
+    from backend.prompts.three_recipes import recipe_list, suggest_for_subject
+    return {"recipes": recipe_list(), "suggest": suggest_for_subject(subject) if subject else []}
+
+
 @router.get("/ai-themes")
 async def get_ai_themes(type: str = Query("animation", description="资源类型: animation/quiz/practice/custom/interactive")):
     """获取指定资源类型的可选视觉主题列表"""
@@ -1559,6 +1602,11 @@ async def ai_preview_html(request: Request):
     theme = body.get("theme", "").strip()
     experiment_params = body.get("experiment_params", {})
     enable_media = body.get("enable_media", True)
+    # 3D 只走异步生成：骨架拼装 + 双模式重试，同步接口那 5 分钟超时兜不住。
+    # 这里必须当场拒绝 —— 否则老师勾了「3D 场景」却拿回一张 2D 页面，只会当成功能没生效。
+    if (body.get("render_mode") or "").strip() == "three":
+        raise HTTPException(status_code=400,
+                            detail="3D 互动资源请走异步生成入口（/api/resources/ai-generate-async）")
     # 题量：老师说了算（越界明确报错，不静默夹取）
     question_count = _resolve_question_count(gen_type, body)
 
@@ -2189,6 +2237,77 @@ async def ai_save_multi_html(request: Request):
 # 异步 AI 生成（适用于复杂耗时的资源生成）
 # ═══════════════════════════════════════════════
 
+def _save_single_html(html_dir: str, dir_name: str, html_text: str,
+                      username: str) -> tuple[str, dict[str, Any]]:
+    """单文件资源落盘：重名自动加时间戳，返回 (相对路径, 前端要用的 saved_info)。"""
+    from backend.config import STORAGE_DIR as _STORAGE_DIR
+
+    # 目录可能还不存在（新账号 / 账号目录被清理过）。不建的话，
+    # 一次几十秒的模型调用会白烧在最后一步的 FileNotFoundError 上。
+    os.makedirs(html_dir, exist_ok=True)
+    filename = f"{_sanitize_filename(dir_name)}.html"
+    target_path = os.path.join(html_dir, filename)
+    if os.path.exists(target_path):
+        name, ext = os.path.splitext(filename)
+        filename = f"{name}_{time.strftime('%Y%m%d_%H%M%S')}{ext}"
+        target_path = os.path.join(html_dir, filename)
+    with open(target_path, "w", encoding="utf-8") as f:
+        f.write(html_text)
+    ensure_teacher_html_files(username)
+    rel_path = os.path.relpath(target_path, str(_STORAGE_DIR)).replace("\\", "/")
+    return rel_path, {
+        "is_subdir": False,
+        "file_name": filename,
+        "url_path": rel_path,
+        "registered": _register_own_html(username),
+    }
+
+
+async def _generate_three_html(*, username: str, api_key: str, topic: str, subject: str,
+                               grade: str, custom_prompt: str, theme: str, recipe: str,
+                               timeout: float) -> dict[str, Any]:
+    """生成 3D 互动资源：提示词只要场景描述，整页由 three_skeleton 拼装。
+
+    两档模式自动降级：先让模型写 three.js 代码（表达力强），体检不过再用同一主题
+    要求它只交 JSON 场景描述（骨架内置解释器执行）。当场报错重试比存下一个白屏页面
+    便宜得多 —— 3D 页面坏掉时学生不会报告，老师也看不出来。
+    """
+    from backend import ai_json  # noqa: F401  (与 2D 路径同一套产物留档口径)
+    from backend.ai_budget import budget
+    from backend.api.ai_service import call_ai_sync_with_timeout
+    from backend.prompts import three_generator
+
+    rag_context = ""
+    try:
+        from backend.rag import retrieve_knowledge
+        rag_context = retrieve_knowledge(topic or custom_prompt, username)
+    except Exception as e:
+        logger.warning(f"[3D] RAG 检索失败: {e}")
+
+    problems: list[str] = []
+    for mode in ("code", "json"):
+        prompt = three_generator.build_three_prompt(
+            topic=topic, subject=subject, grade=grade, custom_prompt=custom_prompt,
+            recipe=recipe, rag_context=rag_context, mode=mode,
+        )
+        ai_result = await call_ai_sync_with_timeout(prompt, api_key, timeout=timeout,
+                                                    max_tokens=budget("resource_three_html"),
+                                                    kb_query=(topic or "3D")[:60])
+        if not ai_result or len(ai_result.strip()) < 50:
+            problems.append(f"{mode} 模式：AI 返回内容为空")
+            continue
+        ok, html, why = three_generator.three_page_from_output(ai_result, theme=theme, recipe=recipe)
+        if ok:
+            if mode != "code":
+                logger.info("[3D] code 模式未过体检，已用 JSON 场景描述模式产出")
+            return {"html": html, "mode": mode, "warnings": [w for w in why if w]}
+        problems.append(f"{mode} 模式：" + "；".join(why[:3]))
+        logger.warning("[3D] %s 模式体检未过: %s", mode, why)
+        ai_json.dump_failed_raw(f"three-{mode}", ai_result or "")
+
+    return {"error": "3D 场景生成失败：" + " / ".join(problems) + "（可换个说法或改用实验交互的 2D 模式）"}
+
+
 @router.post("/ai-generate-async")
 async def ai_generate_async(request: Request):
     """异步启动 AI 生成 HTML 资源，立即返回 task_id
@@ -2211,6 +2330,9 @@ async def ai_generate_async(request: Request):
     theme = body.get("theme", "").strip()
     experiment_params = body.get("experiment_params", {})
     enable_media = body.get("enable_media", True)
+    # 呈现方式：canvas2d（默认，沿用整页生成）/ three（3D 互动，走骨架拼装）
+    render_mode = (body.get("render_mode") or "canvas2d").strip()
+    scene_recipe = (body.get("scene_recipe") or "free").strip()
     question_count = _resolve_question_count(gen_type, body)
 
     if not topic and not custom_prompt:
@@ -2248,6 +2370,33 @@ async def ai_generate_async(request: Request):
 
             # ── 异步任务用更长的超时（后台不阻塞 HTTP）──
             ASYNC_AI_TIMEOUT = 600  # 10 分钟，复杂资源可能需要更长时间
+
+            # ── 3D 互动资源：模型只填场景，整页由骨架拼装 ──
+            if render_mode == "three":
+                got = await _generate_three_html(
+                    username=username, api_key=api_key, topic=topic, subject=subject,
+                    grade=grade, custom_prompt=custom_prompt, theme=theme,
+                    recipe=scene_recipe, timeout=ASYNC_AI_TIMEOUT,
+                )
+                if got.get("error"):
+                    return {"error": got["error"]}
+                html_three = got["html"]
+                html_dir = get_account_html_dir(username)
+                title3 = _extract_html_title(html_three) or topic or "3D 互动资源"
+                rel_path, saved_info = _save_single_html(
+                    html_dir, f"{_sanitize_filename(title3)}_实验交互", html_three, username)
+                if resource_kind.valid_kind("interactive"):
+                    resource_kind.mark_file(rel_path, "interactive", "rule", username)
+                # 呈现方式单独写。以前它是跟着 mark_file 一起写的，而 mark_file 走的是
+                # 内容类型的优先级通道（manual > rule）：老师先前手工标过类型的文件，
+                # 整条写入被挡掉，结果这个 3D 资源在报表里根本不存在 —— 不是标错，是静默漏计。
+                resource_kind.mark_render(rel_path, "three", "rule", username)
+                logger.info(f"[3D] 生成完成（{got.get('mode')} 模式）: {saved_info.get('file_name')}")
+                out = {"saved": saved_info, "render": "three", "scene_mode": got.get("mode", "code"),
+                       "question_count": 0, "bank_used": 0, "db_saved": 0}
+                if got.get("warnings"):
+                    out["warnings"] = got["warnings"]
+                return out
 
             # 题库优先：异步生成路径以前**根本不查题库**（只有已无人调用的 /ai-preview 查），
             # 于是同一个知识点重复生成十次、每次都是全新的题，题库既没参与也没沉淀。
@@ -2296,8 +2445,8 @@ async def ai_generate_async(request: Request):
                     logger.warning(f"[异步] 单文件产物不合格: {why}（原文留档 {raw or '失败'}）")
                     return {"error": f"AI 生成的内容不可用：{why}，请重试"}
             main_html = (files.get("index.html") or next(iter(files.values()), "")) if files else html_cleaned
-            html_dir = get_account_html_dir(username)
 
+            html_dir = get_account_html_dir(username)
             # 确定目录名（多知识点用"、"连接时只取第一个，避免目录名又长又串）
             title = _extract_html_title(html_cleaned)
             if not title and topic:
@@ -2325,24 +2474,7 @@ async def ai_generate_async(request: Request):
                 }
             else:
                 # 单文件
-                from backend.config import STORAGE_DIR as _STORAGE_DIR
-                filename = f"{_sanitize_filename(dir_name)}.html"
-                target_path = os.path.join(html_dir, filename)
-                if os.path.exists(target_path):
-                    name, ext = os.path.splitext(filename)
-                    ts = time.strftime("%Y%m%d_%H%M%S")
-                    filename = f"{name}_{ts}{ext}"
-                    target_path = os.path.join(html_dir, filename)
-                with open(target_path, "w", encoding="utf-8") as f:
-                    f.write(html_cleaned)
-                ensure_teacher_html_files(username)
-                rel_path = os.path.relpath(target_path, str(_STORAGE_DIR)).replace("\\", "/")
-                saved_info = {
-                    "is_subdir": False,
-                    "file_name": filename,
-                    "url_path": rel_path,
-                    "registered": _register_own_html(username),
-                }
+                rel_path, saved_info = _save_single_html(html_dir, dir_name, html_cleaned, username)
 
             # 落盘即定类：这条链路知道 gen_type，直接写标注，之后改名也不掉标。
             # 只有 practice 要改名 —— 生成器的「练习题」页不留成绩，和知识点的课程练习不是一回事。
@@ -2419,10 +2551,11 @@ async def ai_generate_async(request: Request):
             logger.error(f"[异步] 生成任务整体超时（{OVERALL_TASK_TIMEOUT}s）")
             return {"error": f"生成任务超时（超过 {OVERALL_TASK_TIMEOUT//60} 分钟），请简化描述后重试"}
 
+    _kind_tag = "3D" if render_mode == "three" else gen_type
     task_id = await _task_manager.create_task(
-        description=f"AI 生成 {gen_type} 资源: {topic or custom_prompt[:30]}",
+        description=f"AI 生成 {_kind_tag} 资源: {topic or custom_prompt[:30]}",
         coro_factory=_generate_task,
-        dedupe_key=f"resources:ai-html:{username}:{gen_type}:{(topic or custom_prompt)[:40]}",
+        dedupe_key=f"resources:ai-html:{username}:{gen_type}:{render_mode}:{(topic or custom_prompt)[:40]}",
         reuse_completed=False,
     )
 
