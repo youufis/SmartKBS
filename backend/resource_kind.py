@@ -78,9 +78,10 @@ def norm_path(path: object) -> str:
     return raw.replace("\\", "/").lstrip("/")
 
 
-def mark_file(path: object, sub_kind: str, set_by: str = "manual", by_user: str = "") -> bool:
+def mark_file(path: object, sub_kind: str, set_by: str = "manual", by_user: str = "",
+              render: str = "") -> bool:
     # 按任意写法的路径写标注（产物落盘后调用，不用调用方自己算相对路径）
-    return set_mark(norm_path(path), sub_kind, set_by, by_user)
+    return set_mark(norm_path(path), sub_kind, set_by, by_user, render=render)
 
 
 def remap_mark(old_path: object, new_path: object) -> int:
@@ -168,35 +169,146 @@ def resolve(path: str, name: object, marks: dict[str, tuple[str, str]] | None = 
     return sub_kind_of(name)
 
 
-def set_mark(path: str, sub_kind: str, set_by: str = "manual", by_user: str = "") -> bool:
-    """写一条标注。低优先级不覆盖更高优先级的既有标注（人工标注不会被 AI 冲掉）。"""
+def set_mark(path: str, sub_kind: str, set_by: str = "manual", by_user: str = "",
+             render: str = "") -> bool:
+    """写一条标注。低优先级不覆盖更高优先级的既有标注（人工标注不会被 AI 冲掉）。
+
+    render（呈现方式）跟着同一条记录走：内容类型与「是不是 3D」是同一个物理文件的
+    两个属性，分两处写就会出现「类型改了、3D 标记还留在旧值」。
+    """
     key = str(path or "").replace("\\", "/")
     if not key or not valid_kind(sub_kind):
         return False
     who = set_by if set_by in PRIORITY else "manual"
+    render = (render or "").strip()
     try:
         rows = execute_query(
-            "SELECT sub_kind, set_by FROM resource_kind_marks WHERE file_path=?", (key,)
+            "SELECT sub_kind, set_by, render FROM resource_kind_marks WHERE file_path=?", (key,)
         ) or []
         if rows:
             cur_kind = str(rows[0][0] or "")
             cur_by = str(rows[0][1] or "manual")
+            cur_render = str(rows[0][2] or "") if len(rows[0]) > 2 else ""
             if PRIORITY.get(cur_by, 3) > PRIORITY.get(who, 3):
                 return False
             if cur_kind == sub_kind and cur_by == who:
+                # 类型没变但呈现方式变了（同一份文件重生成成 3D），render 仍要落
+                if render and render != cur_render:
+                    execute_insert_update(
+                        "UPDATE resource_kind_marks SET render=?, updated_at=? WHERE file_path=?",
+                        (render, time.strftime("%Y-%m-%d %H:%M:%S"), key))
                 return True
         execute_insert_update(
-            "INSERT INTO resource_kind_marks (file_path, sub_kind, set_by, set_by_user, updated_at) "
-            "VALUES (?, ?, ?, ?, ?) "
+            "INSERT INTO resource_kind_marks "
+            "(file_path, sub_kind, set_by, set_by_user, render, updated_at) VALUES (?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(file_path) DO UPDATE SET sub_kind=excluded.sub_kind, "
-            "set_by=excluded.set_by, set_by_user=excluded.set_by_user, updated_at=excluded.updated_at",
-            (key, sub_kind, who, by_user or "", time.strftime("%Y-%m-%d %H:%M:%S")),
+            "set_by=excluded.set_by, set_by_user=excluded.set_by_user, "
+            "render=CASE WHEN excluded.render='' THEN resource_kind_marks.render ELSE excluded.render END, "
+            "updated_at=excluded.updated_at",
+            (key, sub_kind, who, by_user or "", render, time.strftime("%Y-%m-%d %H:%M:%S")),
         )
         return True
     except Exception as e:
         logger.warning(f"写入资源内容类型标注失败 ({key} -> {sub_kind}): {e}")
         return False
 
+
+def renders_for(paths: Iterable[str]) -> dict[str, str]:
+    """批量取呈现方式：物理路径 -> render（'' = 普通网页）。一次查完，不做 N+1。"""
+    keys = [norm_path(p) for p in paths if p]
+    keys = [k for k in dict.fromkeys(keys) if k]
+    if not keys:
+        return {}
+    from backend.database import execute_query_dict
+    out: dict[str, str] = {}
+    ph = ",".join("?" * len(keys))
+    try:
+        for row in execute_query_dict(
+            f"SELECT file_path, render FROM resource_kind_marks WHERE file_path IN ({ph})", tuple(keys)
+        ) or []:
+            out[str(row.get("file_path") or "")] = str(row.get("render") or "")
+    except Exception as e:
+        logger.warning(f"批量读取资源呈现方式失败: {e}")
+    return out
+
+
+def mark_render(path: object, render: str, set_by: str = "rule", by_user: str = "") -> bool:
+    """只写呈现方式，不动内容类型 —— 两者的优先级规则本来就不该混在一起。
+
+    为什么单独一个入口：内容类型有 manual > ai > rule 的压制关系（人工标的不能被机器冲掉），
+    而呈现方式是「这份文件是 3D 生成的」这个事实。走 set_mark 的话，
+    老师只要先前手工把某个文件标成「课件」，之后把它重生成成 3D，
+    rule 级的写入会被整条挡掉 —— 结果不是标错，而是这个 3D 资源在报表里**根本不存在**。
+    """
+    key = norm_path(path)
+    if not key:
+        return False
+    render = (render or "").strip()
+    now = time.strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        rows = execute_query("SELECT sub_kind FROM resource_kind_marks WHERE file_path=?", (key,)) or []
+        if rows:
+            execute_insert_update(
+                "UPDATE resource_kind_marks SET render=?, updated_at=? WHERE file_path=?",
+                (render, now, key))
+            return True
+        # 没有标注行：按文件名给个初值把行建起来，render 才有地方待
+        kind = sub_kind_of(os.path.basename(key))
+        if not valid_kind(kind):
+            kind = "custom"
+        execute_insert_update(
+            "INSERT INTO resource_kind_marks "
+            "(file_path, sub_kind, set_by, set_by_user, render, updated_at) VALUES (?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(file_path) DO UPDATE SET render=excluded.render, updated_at=excluded.updated_at",
+            (key, kind, set_by, by_user or "", render, now))
+        return True
+    except Exception as e:
+        logger.warning(f"写入资源呈现方式失败 ({key} -> {render}): {e}")
+        return False
+
+
+def renders_under(prefix: str) -> dict[str, str]:
+    """整批取某目录下的呈现方式。与 marks_under 同口径：一次查完，不做 N+1。"""
+    root = norm_path(prefix).rstrip("/")
+    if not root:
+        return {}
+    try:
+        return {
+            str(fp or "").replace("\\", "/"): str(r or "")
+            for fp, r in execute_query(
+                "SELECT file_path, render FROM resource_kind_marks WHERE file_path LIKE ? "
+                "AND render <> ''", (root + "/%",),
+            ) or []
+        }
+    except Exception as e:
+        logger.warning(f"读取资源呈现方式失败（本请求不显示 3D 标记）: {e}")
+        return {}
+
+
+def three_stats(owner_prefix: str = "") -> dict[str, int]:
+    """3D 占比。口径：标注表里 render='three' 的文件数 / 已标注内容类型的网页数。
+
+    分母用「已标注的网页资源」而不是「磁盘上所有 html」：没进过标注体系的旧文件
+    既不知道是不是 3D、也不该被算进分母，否则占比会被历史数据稀释成假数字。
+    owner_prefix 传账号目录（如 "youufis/"）时只统计该账号名下的。
+    """
+    from backend.database import execute_query_dict
+    where, args = ("WHERE render='three'", ())
+    try:
+        three = len(execute_query_dict(
+            "SELECT file_path FROM resource_kind_marks " + where, args) or [])
+        total = len(execute_query_dict("SELECT file_path FROM resource_kind_marks", ()) or [])
+        if owner_prefix:
+            like = owner_prefix.rstrip("/") + "/%"
+            three = len(execute_query_dict(
+                "SELECT file_path FROM resource_kind_marks WHERE render='three' AND file_path LIKE ?",
+                (like,)) or [])
+            total = len(execute_query_dict(
+                "SELECT file_path FROM resource_kind_marks WHERE file_path LIKE ?", (like,)) or [])
+        return {"three_total": three, "marked_total": total}
+    except Exception as e:
+        logger.warning(f"统计 3D 占比失败: {e}")
+        return {"three_total": 0, "marked_total": 0}
 
 def clear_mark(path: str) -> int:
     """撤销标注，把这一条交回给文件名推断。"""

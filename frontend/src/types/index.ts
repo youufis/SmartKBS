@@ -96,6 +96,8 @@ export interface TreeNode {
   /** 内容类型（资源管理树用）：显式标注优先，其次后端按文件名推断 */
   sub_kind?: string;
   sub_kind_set_by?: string;
+  /** 呈现方式：'' = 普通网页，'three' = 3D 场景（生成时写入，不可手改） */
+  render?: string;
   /** 磁盘文件名（含前缀），用于区分智答/学伴/作业存档 */
   filename?: string;
   /** 消息条数（历史记录列表用） */

@@ -41,7 +41,15 @@ BUDGETS: dict[str, dict[str, Any]] = {
     "lesson_plan":      {"default": 8000,  "key": "AI_TOKENS_LESSON_PLAN",      "note": "AI 教案 / 教学设计正文"},
     "courseware_html":  {"default": 16000, "key": "AI_TOKENS_COURSEWARE_HTML",  "note": "AI 课件（整页 HTML）"},
     "resource_html":    {"default": 16000, "key": "AI_TOKENS_RESOURCE_HTML",    "note": "资源中心 AI 生成 HTML 页面"},
+    # 3D 课件：模型只交插槽，但 scene 代码动辄上万字符。
+    # 这条链路以前**根本不传 max_tokens**（沿用服务商默认），实测 print_3d 的 scene
+    # 写到 15,971 字符被腰斩，末尾半截函数直接 SyntaxError —— 长输出必须显式给额度。
+    "resource_three_html": {"default": 16000, "key": "AI_TOKENS_THREE_HTML",    "note": "资源中心 AI 生成 3D 课件（骨架插槽）"},
     "task_draft":       {"default": 1500,  "key": "AI_TOKENS_TASK_DRAFT",       "note": "作业 / 任务起草"},
+    # 互动课堂的「AI 辅助需求」：原来在调用点写死了 900（B4 全仓扫描扫出来的历史残留；
+# 注：这里不能把那个「关键字=数字」的写法原样抄进注释，扫描器分不清注释和代码，会自己把自己判红）。
+    # 数值原样搬进表里，行为不变，只是从此可在配置页调、也不会再被全仓扫描判红。
+    "openmaic_idea":    {"default": 900,   "key": "AI_TOKENS_OPENMAIC_IDEA",    "note": "互动课堂 AI 辅助需求描述"},
     # ── 出题链路（按题量估，见 ai_service.estimate_question_tokens）──
     "question_per_item": {"default": 1400, "key": "QUESTION_GEN_TOKENS_PER_ITEM", "note": "出题单题预算（含配图自动 x2）"},
     "question_min":      {"default": 4000, "key": "QUESTION_GEN_TOKENS_MIN",      "note": "出题单次下限"},
