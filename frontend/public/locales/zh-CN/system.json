@@ -100,11 +100,11 @@
   "updateFailed": "更新失败",
   "loadUserDetailFailed": "无法读取该用户的现有信息，已取消本次修改（以免覆盖掉原有资料）",
   "deleteFailed": "删除失败，请重试",
-  "batchDelete": "删除选中（{{count}}）",
+  "batchDelete": "批量删除",
   "batchDeleteConfirmTitle": "确认删除选中的 {{count}} 个文件？",
   "batchDeleteConfirmHint": "目录连同其下全部内容一并删除，共 {{size}}，删除后不可恢复。",
   "batchDeleteConfirmHintNoSize": "目录连同其下全部内容一并删除，删除后不可恢复。",
-  "batchDeleteDone": "已删除 {{count}} 项",
+  "batchDeleteDone": "批量删除完成",
   "batchDeletePartial": "成功 {{ok}} 项，失败 {{fail}} 项",
   "changePasswordFailed": "修改密码失败",
   "searchKeywordRequired": "请输入关键词",
@@ -961,7 +961,6 @@
   "startDeleteCount": "开始删除 {{count}} 个用户…",
   "prepareDeleteCount": "准备删除 {{count}} 个用户…",
   "deletingProgress": "正在删除 {{current}}/{{total}}…",
-  "batchDeleteDone": "批量删除完成",
   "batchDeleteFailed": "批量删除失败",
   "autoUpgradeByStage": "按学段自动升级",
   "gradeCountItem": "{{grade}}（{{count}}人）",
@@ -1104,7 +1103,6 @@
   "anEveryone": "所有人",
   "searchAnnouncementPh": "搜索公告标题 / 内容",
   "priorityFilterPh": "按优先级筛选",
-  "batchDelete": "批量删除",
   "batchDeleteAnnSuccess": "成功删除 {{count}} 条公告",
   "noDeleteTarget": "没有可删除的公告",
   "readCount": "已读",
@@ -2169,5 +2167,7 @@
   "field_OPENMAIC_KB_MATERIAL_ORDER": "资料包在素材列表中的位置",
   "field_OPENMAIC_KB_MATERIAL_ORDER_desc": "云端按给定顺序把素材当源文档。资料包短小且是事实锚点，默认放最前，不被大附件淹没",
   "optOmaiKbOrderFirst": "最前（默认）",
-  "optOmaiKbOrderLast": "最后"
+  "optOmaiKbOrderLast": "最后",
+  "field_AI_TOKENS_LESSON_NOTE": "课堂清单文本预算",
+  "field_AI_TOKENS_LESSON_NOTE_desc": "课堂清单 AI 生成开场语 / 便签 / 条目要求的单次输出上限"
 }
