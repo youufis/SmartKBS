@@ -99,11 +99,11 @@
   "updateFailed": "Update failed",
   "loadUserDetailFailed": "Could not read this user's current info; the update was cancelled to avoid overwriting existing data.",
   "deleteFailed": "Delete failed, please retry",
-  "batchDelete": "Delete selected ({{count}})",
+  "batchDelete": "Batch delete",
   "batchDeleteConfirmTitle": "Delete the selected {{count}} file(s)?",
   "batchDeleteConfirmHint": "Folders are deleted with all their contents ({{size}} in total). This cannot be undone.",
   "batchDeleteConfirmHintNoSize": "Folders are deleted with all their contents. This cannot be undone.",
-  "batchDeleteDone": "Deleted {{count}} item(s)",
+  "batchDeleteDone": "Bulk delete completed",
   "batchDeletePartial": "{{ok}} succeeded, {{fail}} failed",
   "changePasswordFailed": "Change password failed",
   "searchKeywordRequired": "Please enter a keyword",
@@ -961,7 +961,6 @@
   "startDeleteCount": "Deleting {{count}} users…",
   "prepareDeleteCount": "Preparing to delete {{count}} users…",
   "deletingProgress": "Deleting {{current}}/{{total}}…",
-  "batchDeleteDone": "Bulk delete completed",
   "batchDeleteFailed": "Bulk delete failed",
   "autoUpgradeByStage": "Auto-advance by school stage",
   "gradeCountItem": "{{grade}} ({{count}})",
@@ -1104,7 +1103,6 @@
   "anEveryone": "Everyone",
   "searchAnnouncementPh": "Search title / content",
   "priorityFilterPh": "Filter by priority",
-  "batchDelete": "Batch delete",
   "batchDeleteAnnSuccess": "Deleted {{count}} announcement(s)",
   "noDeleteTarget": "No announcements to delete",
   "readCount": "Read",
@@ -2169,5 +2167,7 @@
   "field_OPENMAIC_KB_MATERIAL_ORDER": "Digest position in materialIds",
   "field_OPENMAIC_KB_MATERIAL_ORDER_desc": "The cloud treats materials as source documents in the given order. The digest is short and factual, so it goes first by default instead of being buried behind large attachments",
   "optOmaiKbOrderFirst": "First (default)",
-  "optOmaiKbOrderLast": "Last"
+  "optOmaiKbOrderLast": "Last",
+  "field_AI_TOKENS_LESSON_NOTE": "Lesson checklist budget",
+  "field_AI_TOKENS_LESSON_NOTE_desc": "Per-run ceiling for lesson checklist AI text (intro, notes, item requirements)"
 }
