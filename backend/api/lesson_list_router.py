@@ -175,8 +175,54 @@ def _item_rows(list_id: str) -> list[dict[str, Any]]:
 
 # ── 完成判定（读取时现算，全部批量查询，避免逐条 N+1）──
 
+def _pct(score: Any, total: Any) -> float | None:
+    """原始分 → 百分制（保留 1 位小数）；满分非法/为 0 时返回 None。
+
+    与前端 utils/score.ts 的 toPercent 同口径：练习/考试满分是折算后的 100，
+    随堂测验是各题分值之和，清单里统一折算成「xx/100」才不会三种口径打架。
+    """
+    if score is None:
+        return None          # 未交/未批改：不要折算成 0 分
+    try:
+        sc, tot = float(score), float(total or 0)
+    except (TypeError, ValueError):
+        return None
+    if tot <= 0:
+        return None
+    return round(max(0.0, min(100.0, sc / tot * 100.0)) * 10) / 10
+
+
+_COLS_CACHE: dict[tuple[str, bool], set[str]] = {}
+
+
+def _cols_of(table: str, qdb: bool = False) -> set[str]:
+    """表字段探测（进程内缓存）：给完成判定做老库兜底，字段没迁移完也不至于整块判定失败。
+
+    学生端清单是 20s 轮询的，PRAGMA 每次都要开一次连接，缓存后只在首次付出成本；
+    失败结果不缓存，下次请求还会再试。
+    """
+    key = (table, bool(qdb))
+    hit = _COLS_CACHE.get(key)
+    if hit is not None:
+        return hit
+    try:
+        if qdb:
+            from backend.question_db import execute_query as _q
+            cols = {str(r.get("name") or "") for r in _q(f"PRAGMA table_info({table})")}
+        else:
+            # 主库 execute_query 返回元组行: (cid, name, type, ...)
+            cols = {str(r[1]) for r in execute_query(f"PRAGMA table_info({table})")}
+    except Exception:
+        return set()
+    _COLS_CACHE[key] = cols
+    return cols
+
+
 def _done_map(list_row: dict[str, Any], items: list[dict[str, Any]], username: str) -> dict[int, dict[str, Any]]:
-    """返回 {item_id: {done, text, score}}；未知类型一律未完成（不阻塞展示）"""
+    """返回 {item_id: {done, text, score, pct}}：score 是原始分，pct 是百分制（无分/未批改为 None）。
+
+    未知类型一律未完成（不阻塞展示）。
+    """
     result: dict[int, dict[str, Any]] = {}
     by_type: dict[str, list[dict[str, Any]]] = {}
     for it in items:
@@ -202,54 +248,111 @@ def _done_map(list_row: dict[str, Any], items: list[dict[str, Any]], username: s
                       AND COALESCE(teacher_score, ai_score) IS NOT NULL""",
                 tuple([username] + ids)):
                 scores[r[0]] = float(r[1])
+            # 作业满分：用于给「已批改 xx分」按百分比着色（满分不同不误判红/绿）
+            totals: dict[str, float] = {}
+            try:
+                for r in execute_query(f"SELECT id, total_score FROM tasks WHERE id IN ({ph})", tuple(ids)):
+                    totals[str(r[0])] = float(r[1] or 0)
+            except Exception as e:
+                logger.warning(f"[lesson-list] 作业满分读取失败: {e}")
             for it in rows:
                 rid = str(it["resource_id"] or "")
                 done = rid in submitted
-                if done:
-                    sc = scores.get(rid)
-                    text = (f"已批改 {sc:.0f}分" if sc is not None else "已交 · 等批改")
-                else:
-                    text = "未交"
-                result[int(it["id"])] = {"done": done, "text": text, "score": scores.get(rid)}
+                sc = scores.get(rid)
+                text = (f"已批改 {sc:.0f}分" if sc is not None else "已交 · 等批改") if done else "未交"
+                result[int(it["id"])] = {"done": done, "text": text, "score": sc,
+                                         "pct": _pct(sc, totals.get(rid))}
     except Exception as e:
         logger.warning(f"[lesson-list] 作业完成判定失败: {e}")
 
-    # 考试 / 练习（questions.db）
+    # 考试 / 练习（questions.db）——回显得分，主观题还在后台批改时显示「等批改」
     try:
         from backend.question_db import execute_query as q_query
-        for rt, table, col, ok_text, no_text in (
-            ("exam", "exam_attempts", "exam_id", "已完成", "未考"),
-            ("practice", "practice_attempts", "session_id", "已完成", "未做"),
+        for rt, table, col, no_text in (
+            ("exam", "exam_attempts", "exam_id", "未考"),
+            ("practice", "practice_attempts", "session_id", "未做"),
         ):
             rows = by_type.get(rt) or []
             ids = [int(x["resource_id"]) for x in rows if str(x["resource_id"] or "").isdigit()]
             if not ids:
                 continue
+            cols = _cols_of(table, qdb=True)
+            sel = [col, "score", "total_score"]
+            if "teacher_score" in cols:
+                sel.append("teacher_score")
+            if "ai_pending" in cols:
+                sel.append("ai_pending")
             ph = _ph(len(ids))
-            done = {int(r[col]) for r in q_query(
-                f"SELECT {col} FROM {table} WHERE student_username=? AND {col} IN ({ph})"
-                + (" AND submitted_at IS NOT NULL" if table == "exam_attempts" else ""),
-                tuple([username] + ids))}
+            # 重考取最高分（同分优先已判完的那次）；status<>'expired' 与考试结果页同口径
+            extra = (" AND submitted_at IS NOT NULL AND COALESCE(status,'') <> 'expired'"
+                     if table == "exam_attempts" else "")
+            got: dict[int, list] = {}   # rid -> [raw, total, pending, 次数]
+            for r in q_query(
+                    f"SELECT {', '.join(sel)} FROM {table} "
+                    f"WHERE student_username=? AND {col} IN ({ph}){extra} ORDER BY id",
+                    tuple([username] + ids)):
+                raw = float(r.get("score") or 0)
+                ts = r.get("teacher_score")
+                if ts is not None and float(ts) >= 0:   # -1 = 教师未调整
+                    raw = float(ts)
+                total, pending = float(r.get("total_score") or 0), bool(r.get("ai_pending"))
+                rid = int(r.get(col) or 0)
+                hit = got.get(rid)
+                if hit is None:
+                    got[rid] = [raw, total, pending, 1]
+                else:
+                    hit[3] += 1
+                    if raw > hit[0] or (raw == hit[0] and hit[2] and not pending):
+                        hit[0], hit[1], hit[2] = raw, total, pending
             for it in rows:
                 rid = int(it["resource_id"]) if str(it["resource_id"] or "").isdigit() else -1
-                result[int(it["id"])] = {"done": rid in done,
-                                         "text": ok_text if rid in done else no_text, "score": None}
+                hit = got.get(rid)
+                if not hit:
+                    result[int(it["id"])] = {"done": False, "text": no_text, "score": None, "pct": None}
+                    continue
+                raw, total, pending, tries = hit
+                pct = None if pending else _pct(raw, total)
+                label = "最高" if tries > 1 else "得分"
+                text = ("已交 · 等批改" if pending else
+                        f"{label} {pct:g}/100" if pct is not None else f"{label} {raw:g}")
+                result[int(it["id"])] = {"done": True, "text": text, "score": raw, "pct": pct}
     except Exception as e:
         logger.warning(f"[lesson-list] 考试/练习完成判定失败: {e}")
 
-    # 课堂测
+    # 课堂测——满分取各题分值之和，回显时同样折算成百分制
     try:
         rows = by_type.get("interaction_quiz") or []
         ids = [int(x["resource_id"]) for x in rows if str(x["resource_id"] or "").isdigit()]
         if ids:
             ph = _ph(len(ids))
-            done = {int(r[0]) for r in execute_query(
-                f"SELECT quiz_id FROM interaction_quiz_answers WHERE student_username=? AND quiz_id IN ({ph})",
-                tuple([username] + ids))}
+            totals: dict[int, float] = {}
+            for r in execute_query(
+                    f"SELECT id, questions FROM interaction_quizzes WHERE id IN ({ph})", tuple(ids)):
+                try:
+                    qs = json.loads(r[1] or "[]")
+                except (TypeError, ValueError):
+                    qs = []
+                totals[int(r[0])] = sum(float(q.get("score", 1) or 0)
+                                        for q in qs if isinstance(q, dict))
+            qcols = _cols_of("interaction_quiz_answers")
+            sel = ["quiz_id", "score"] + (["ai_pending"] if "ai_pending" in qcols else [])
+            answered: dict[int, tuple[float, bool]] = {}
+            for r in execute_query(
+                    f"SELECT {', '.join(sel)} FROM interaction_quiz_answers "
+                    f"WHERE student_username=? AND quiz_id IN ({ph})",
+                    tuple([username] + ids)):
+                answered[int(r[0])] = (float(r[1] or 0), bool(r[2]) if len(sel) > 2 else False)
             for it in rows:
                 rid = int(it["resource_id"]) if str(it["resource_id"] or "").isdigit() else -1
-                result[int(it["id"])] = {"done": rid in done,
-                                         "text": "已完成" if rid in done else "未做", "score": None}
+                hit = answered.get(rid)
+                if not hit:
+                    result[int(it["id"])] = {"done": False, "text": "未做", "score": None, "pct": None}
+                    continue
+                raw, pending = hit
+                pct = None if pending else _pct(raw, totals.get(rid, 0))
+                text = ("已交 · 等批改" if pending else
+                        f"得分 {pct:g}/100" if pct is not None else f"得分 {raw:g}")
+                result[int(it["id"])] = {"done": True, "text": text, "score": raw, "pct": pct}
     except Exception as e:
         logger.warning(f"[lesson-list] 课堂测完成判定失败: {e}")
 
@@ -413,15 +516,23 @@ def _done_map_batch(list_row: dict[str, Any], items: list[dict[str, Any]],
             m.setdefault(rid, []).append(int(x["id"]))
         return [k for k in m if k], m
 
-    def _set(u: str, iid: int, done: bool, text: str, score: float | None = None) -> None:
+    def _set(u: str, iid: int, done: bool, text: str,
+             score: float | None = None, pct: float | None = None) -> None:
         row = res.get(u)
         if row is not None and iid in row:
-            row[iid] = {"done": done, "text": text, "score": score}
+            row[iid] = {"done": done, "text": text, "score": score, "pct": pct}
 
     # 作业
     try:
         ids, ridmap = _rid_items("task")
         if ids:
+            totals: dict[str, float] = {}
+            try:
+                ph_ids = _ph(len(ids))
+                for r in execute_query(f"SELECT id, total_score FROM tasks WHERE id IN ({ph_ids})", tuple(ids)):
+                    totals[str(r[0])] = float(r[1] or 0)
+            except Exception as e:
+                logger.warning(f"[lesson-list] 批量作业满分读取失败: {e}")
             for part in _chunks(users):
                 phu, phi = _ph(len(part)), _ph(len(ids))
                 for r in execute_query(
@@ -436,51 +547,111 @@ def _done_map_batch(list_row: dict[str, Any], items: list[dict[str, Any]],
                         f"AND COALESCE(teacher_score, ai_score) IS NOT NULL",
                         tuple(part + ids)):
                     sc = float(r[2])
+                    pct = _pct(sc, totals.get(str(r[1])))
                     for iid in ridmap.get(str(r[1]), []):
-                        _set(str(r[0]), iid, True, f"已批改 {sc:.0f}分", sc)
+                        _set(str(r[0]), iid, True, f"已批改 {sc:.0f}分", sc, pct)
     except Exception as e:
         logger.warning(f"[lesson-list] 批量作业判定失败: {e}")
 
-    # 考试 / 练习 / 代码（questions.db）
+    # 考试 / 练习（questions.db）——与 _done_map 同口径：重考取最高分
     try:
         from backend.question_db import execute_query as qq
-        for rt, table, col, ok_text, extra in (
-            ("exam", "exam_attempts", "exam_id", "已完成", " AND submitted_at IS NOT NULL"),
-            ("practice", "practice_attempts", "session_id", "已完成", ""),
-            ("code", "code_submissions", "problem_id", "已提交", ""),
-        ):
+        for rt, table, col in (("exam", "exam_attempts", "exam_id"),
+                               ("practice", "practice_attempts", "session_id")):
             ids, ridmap = _rid_items(rt)
             if not ids:
                 continue
             ids_i = [int(x) for x in ids if x.isdigit()]
             if not ids_i:
                 continue
+            cols = _cols_of(table, qdb=True)
+            sel = ["student_username", col, "score", "total_score"]
+            if "teacher_score" in cols:
+                sel.append("teacher_score")
+            if "ai_pending" in cols:
+                sel.append("ai_pending")
+            extra = (" AND submitted_at IS NOT NULL AND COALESCE(status,'') <> 'expired'"
+                     if table == "exam_attempts" else "")
+            best: dict[tuple[str, int], list] = {}   # (user, rid) -> [raw, total, pending, 次数]
             for part in _chunks(users):
                 phu, phi = _ph(len(part)), _ph(len(ids_i))
                 for r in qq(
-                        f"SELECT student_username, {col} FROM {table} "
+                        f"SELECT {', '.join(sel)} FROM {table} "
                         f"WHERE student_username IN ({phu}) AND {col} IN ({phi}){extra}",
                         tuple(part + ids_i)):
-                    u = str(r[0]); rid = str(int(r[1]))
-                    for iid in ridmap.get(rid, []):
-                        _set(u, iid, True, ok_text)
+                    u = str(r.get("student_username") or "")
+                    rid = int(r.get(col) or 0)
+                    raw = float(r.get("score") or 0)
+                    ts = r.get("teacher_score")
+                    if ts is not None and float(ts) >= 0:
+                        raw = float(ts)
+                    total, pending = float(r.get("total_score") or 0), bool(r.get("ai_pending"))
+                    hit = best.get((u, rid))
+                    if hit is None:
+                        best[(u, rid)] = [raw, total, pending, 1]
+                    else:
+                        hit[3] += 1
+                        if raw > hit[0] or (raw == hit[0] and hit[2] and not pending):
+                            hit[0], hit[1], hit[2] = raw, total, pending
+            for (u, rid), (raw, total, pending, tries) in best.items():
+                pct = None if pending else _pct(raw, total)
+                label = "最高" if tries > 1 else "得分"
+                text = ("已交 · 等批改" if pending else
+                        f"{label} {pct:g}/100" if pct is not None else f"{label} {raw:g}")
+                for iid in ridmap.get(str(rid), []):
+                    _set(u, iid, True, text, raw, pct)
     except Exception as e:
-        logger.warning(f"[lesson-list] 批量考试/练习/代码判定失败: {e}")
+        logger.warning(f"[lesson-list] 批量考试/练习判定失败: {e}")
 
-    # 课堂测
+    # 代码练习（无分数）
     try:
-        ids, ridmap = _rid_items("interaction_quiz")
+        from backend.question_db import execute_query as qq2
+        ids, ridmap = _rid_items("code")
         ids_i = [int(x) for x in ids if x.isdigit()]
         if ids_i:
             for part in _chunks(users):
                 phu, phi = _ph(len(part)), _ph(len(ids_i))
-                for r in execute_query(
-                        f"SELECT student_username, quiz_id FROM interaction_quiz_answers "
-                        f"WHERE student_username IN ({phu}) AND quiz_id IN ({phi})",
+                for r in qq2(
+                        f"SELECT student_username, problem_id FROM code_submissions "
+                        f"WHERE student_username IN ({phu}) AND problem_id IN ({phi})",
                         tuple(part + ids_i)):
                     u = str(r[0]); rid = str(int(r[1]))
                     for iid in ridmap.get(rid, []):
-                        _set(u, iid, True, "已完成")
+                        _set(u, iid, True, "已提交")
+    except Exception as e:
+        logger.warning(f"[lesson-list] 批量代码练习判定失败: {e}")
+
+    # 课堂测（满分=各题分值之和，折算百分制）
+    try:
+        ids, ridmap = _rid_items("interaction_quiz")
+        ids_i = [int(x) for x in ids if x.isdigit()]
+        if ids_i:
+            totals: dict[int, float] = {}
+            for r in execute_query(
+                    f"SELECT id, questions FROM interaction_quizzes WHERE id IN ({_ph(len(ids_i))})",
+                    tuple(ids_i)):
+                try:
+                    qs = json.loads(r[1] or "[]")
+                except (TypeError, ValueError):
+                    qs = []
+                totals[int(r[0])] = sum(float(q.get("score", 1) or 0)
+                                        for q in qs if isinstance(q, dict))
+            qcols = _cols_of("interaction_quiz_answers")
+            sel = ["student_username", "quiz_id", "score"] + (["ai_pending"] if "ai_pending" in qcols else [])
+            for part in _chunks(users):
+                phu, phi = _ph(len(part)), _ph(len(ids_i))
+                for r in execute_query(
+                        f"SELECT {', '.join(sel)} FROM interaction_quiz_answers "
+                        f"WHERE student_username IN ({phu}) AND quiz_id IN ({phi})",
+                        tuple(part + ids_i)):
+                    u = str(r[0]); rid = str(int(r[1]))
+                    raw = float(r[2] or 0)
+                    pending = bool(r[3]) if len(sel) > 3 else False
+                    pct = None if pending else _pct(raw, totals.get(int(r[1]), 0))
+                    text = ("已交 · 等批改" if pending else
+                            f"得分 {pct:g}/100" if pct is not None else f"得分 {raw:g}")
+                    for iid in ridmap.get(rid, []):
+                        _set(u, iid, True, text, raw, pct)
     except Exception as e:
         logger.warning(f"[lesson-list] 批量课堂测判定失败: {e}")
 
@@ -703,6 +874,7 @@ def _build_student_list(row: dict[str, Any], stages: list[dict[str, Any]],
                 "done": bool(done.get(int(it["id"]), {}).get("done")),
                 "status_text": str(done.get(int(it["id"]), {}).get("text") or ""),
                 "score": done.get(int(it["id"]), {}).get("score"),
+                "score_pct": done.get(int(it["id"]), {}).get("pct"),
                 "payload": _parse_payload(it.get("payload")),
                 "url": (
                     # 学生侧考试直达作答页（/exam?open= 是只读预览弹窗）
@@ -886,6 +1058,27 @@ async def get_list(list_id: str, request: Request):
     return {"list": {**row,
                      "stages": _stage_rows(list_id),
                      "items": _item_rows(list_id)}}
+
+
+# 学生视角预览用的「假学号」：库里不存在这个用户，完成判定必然全部落到「未开始」，
+# 于是既能拿到各类型贴合学生端的占位文案（未考/未做/未看/未听…），又不读取任何真实学生数据。
+PREVIEW_FRESH_USER = "__lesson_preview__"
+
+
+@router.get("/preview/{list_id}", summary="学生视角预览（只读，不读取任何学生数据）")
+async def preview_list(list_id: str, request: Request):
+    user = get_current_user(request)
+    if not _can_manage(user):
+        raise HTTPException(status_code=403, detail="仅教师或管理员可预览")
+    row = _load_list(list_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="清单不存在")
+    _assert_owner(row, user)
+    items = _item_rows(list_id)
+    stages = _stage_rows(list_id)
+    done = _done_map(row, items, PREVIEW_FRESH_USER)
+    names = _teacher_names({str(row.get("creator_username") or "")})
+    return {"list": _build_student_list(row, stages, items, done, names), "preview": True}
 
 
 @router.put("/{list_id}", summary="全量保存（环节/条目整组替换，保留已存在 id）")
@@ -1236,6 +1429,15 @@ async def delete_list(list_id: str, request: Request):
     return {"ok": True}
 
 
+def _avg_pct(students: list[dict[str, Any]], item_id: int) -> float | None:
+    """条目级班级均分（百分制，保留 1 位小数）；无人有分返回 None。"""
+    vals = [s["scores"][str(item_id)] for s in students
+            if (s.get("scores") or {}).get(str(item_id)) is not None]
+    if not vals:
+        return None
+    return round(sum(vals) / len(vals), 1)
+
+
 def _progress_compute(row: dict[str, Any], items: list[dict[str, Any]], roster: list[dict[str, Any]]):
     """进度/导出共用：返回 (req_total, students, item_done_count, dm_all)"""
     req_total = sum(1 for it in items if int(it.get("required") or 0) == 1
@@ -1254,13 +1456,19 @@ def _progress_compute(row: dict[str, Any], items: list[dict[str, Any]], roster: 
                      and it.get("resource_type") != "activity"
                      and dm.get(int(it["id"]), {}).get("done"))
         ok = bool(req_total) and dcount >= req_total
+        scores: dict[str, float] = {}
         for it in items:
-            if dm.get(int(it["id"]), {}).get("done"):
-                item_done_count[int(it["id"])] += 1
+            iid = int(it["id"])
+            cell = dm.get(iid, {})
+            if cell.get("done"):
+                item_done_count[iid] += 1
+            if cell.get("pct") is not None:
+                scores[str(iid)] = float(cell["pct"])
         students.append({"username": uname, "name": stu.get("name") or "",
                          "grade": str(stu.get("grade") or ""),
                          "class_name": str(stu.get("class") or ""),
-                         "done": dcount, "total": req_total, "finished": ok})
+                         "done": dcount, "total": req_total, "finished": ok,
+                         "scores": scores})
     return req_total, students, item_done_count, dm_all
 
 
@@ -1296,7 +1504,8 @@ async def list_progress(list_id: str, request: Request):
         "finished_count": sum(1 for x in students if x["finished"]),
         "rewarded_count": rewarded,
         "items": [{"item_id": int(it["id"]), "title": it.get("title") or "",
-                   "done_count": item_done_count.get(int(it["id"]), 0)} for it in items],
+                   "done_count": item_done_count.get(int(it["id"]), 0),
+                   "avg_score": _avg_pct(students, int(it["id"]))} for it in items],
         "students": students,
     }
     # 只保留该清单最新版本的缓存，避免版本递增后堆积
@@ -1336,7 +1545,12 @@ async def export_progress(list_id: str, request: Request):
             if it.get("resource_type") == "activity":
                 line.append("—")
             else:
-                line.append("已完成" if dm.get(iid, {}).get("done") else "未完成")
+                cell = dm.get(iid, {})
+                pct = cell.get("pct")
+                if pct is not None:
+                    line.append(f"{pct:g}/100")
+                else:
+                    line.append("已完成" if cell.get("done") else "未完成")
         w.writerow(line)
 
     content = "﻿" + buf.getvalue()

@@ -3,9 +3,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Card, Empty, Input, Select, Skeleton, Tabs, Tag } from 'antd'
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { PlayCircleFilled, ReloadOutlined } from '@ant-design/icons'
+import { PlayCircleFilled, PushpinFilled, ReloadOutlined } from '@ant-design/icons'
 import { getCurrent, getCurrentVersions, getHistory, getPreview, markItemDone, type LessonItem, type LessonList } from '../api/lessonList'
 import LessonItemRow, { NoteModal } from '../components/LessonItemRow'
+import PageHeader from '../components/PageHeader'
 import { STAGE_TYPE_META } from '../utils/lessonStageTemplates'
 import { useAutoRefresh } from './dashboard/useAutoRefresh'
 import { useLessonLive } from '../hooks/useLessonLive'
@@ -201,11 +202,12 @@ const LessonListPage: React.FC = () => {
   }, [loading, openId, previewId, current, history])
 
   useEffect(() => {
-    if (!loading && openId) {
+    // 预览时保留页头（含「学生视角预览」说明），不跳到清单锚点
+    if (!loading && openId && !previewId) {
       const el = document.getElementById(`lesson-${openId}`)
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
     }
-  }, [loading, openId, tab])
+  }, [loading, openId, tab, previewId])
 
   const handleNoteDone = async (item: LessonItem) => {
     try {
@@ -234,62 +236,69 @@ const LessonListPage: React.FC = () => {
   const subjectOptions = Array.from(new Set([...current, ...history].map((l) => l.subject).filter(Boolean)))
 
   return (
-    <div style={{ maxWidth: 980, margin: '0 auto' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '4px 0 12px' }}>
-        <h2 style={{ margin: 0, fontSize: 18 }}>📌 {t('title')}</h2>
-        <span style={{ fontSize: 12, opacity: 0.55 }}>{t('subtitle')}</span>
-        <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
-          <Button size="small" icon={<ReloadOutlined />} onClick={() => load(true)}>{t('refresh')}</Button>
-          <Button size="small" onClick={() => navigate('/task-todo')}>{t('allTasks')}</Button>
-        </span>
-      </div>
-      {!previewId && (
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 8 }}>
-          <Input allowClear placeholder={t('searchPh')} style={{ width: 220 }}
-            value={fKw} onChange={(e) => setFKw(e.target.value)} />
-          <Select allowClear placeholder={t('allSubjects')} style={{ width: 140 }}
-            value={fSub} onChange={setFSub}
-            options={subjectOptions.map((s) => ({ label: s, value: s }))} />
-          <span style={{ fontSize: 12, opacity: 0.5, marginLeft: 'auto' }}>
-            {lastUpdated ? t('updatedAt', { time: lastUpdated }) : ''}
+    <div>
+      <PageHeader
+        icon={<PushpinFilled />}
+        title={t('title')}
+        subtitle={t('subtitle')}
+        extra={(
+          <>
+            <Button icon={<ReloadOutlined />} onClick={() => load(true)}>{t('refresh')}</Button>
+            <Button onClick={() => navigate('/task-todo')}>{t('allTasks')}</Button>
+          </>
+        )}
+      >
+        {previewId ? (
+          <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+            👁 学生视角预览：展示学生看到的清单结构，完成状态按“未完成”呈现（不会读取任何学生数据）。
           </span>
-        </div>
-      )}
-      {previewId && (
-        <div style={{ background: 'var(--primary-color)0d', borderRadius: 8, padding: '6px 10px', fontSize: 13, marginBottom: 10 }}>
-          👁 学生视角预览：展示学生看到的清单结构，完成状态按“未完成”呈现（不会读取任何学生数据）。
-        </div>
-      )}
-      {!previewId && <Tabs
-        activeKey={tab}
-        onChange={(k) => setTab(k as 'current' | 'history')}
-        items={[
-          { key: 'current', label: `${t('tabCurrent')} (${current.length})` },
-          { key: 'history', label: `${t('tabHistory')} (${history.length})` },
-        ]}
-      />}
-      {loading ? <Skeleton active /> : lists.length === 0 ? (
-        <Empty description={tab === 'current' ? t('emptyGuide') : t('emptyHistory')} />
-      ) : (
-        (() => {
-          const groups = new Map<string, LessonList[]>()
-          lists.forEach((l) => {
-            const k = l.subject || t('lesson')
-            groups.set(k, [...(groups.get(k) || []), l])
-          })
-          return Array.from(groups.entries()).map(([subj, arr]) => (
-            <div key={subj}>
-              <div style={{ fontSize: 13, fontWeight: 600, opacity: 0.6, margin: '6px 0' }}>
-                📚 {subj}（{arr.length}）
+        ) : (
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <Input allowClear placeholder={t('searchPh')} style={{ width: 220 }}
+              value={fKw} onChange={(e) => setFKw(e.target.value)} />
+            <Select allowClear placeholder={t('allSubjects')} style={{ width: 140 }}
+              value={fSub} onChange={setFSub}
+              options={subjectOptions.map((s) => ({ label: s, value: s }))} />
+            <span style={{ fontSize: 12, color: 'var(--text-secondary)', marginLeft: 'auto' }}>
+              {lastUpdated ? t('updatedAt', { time: lastUpdated }) : ''}
+            </span>
+          </div>
+        )}
+      </PageHeader>
+
+      <Card styles={{ body: { padding: '4px 20px 16px' } }}>
+        {!previewId && <Tabs
+          activeKey={tab}
+          onChange={(k) => setTab(k as 'current' | 'history')}
+          items={[
+            { key: 'current', label: `${t('tabCurrent')} (${current.length})` },
+            { key: 'history', label: `${t('tabHistory')} (${history.length})` },
+          ]}
+        />}
+        {loading ? <Skeleton active /> : lists.length === 0 ? (
+          <Empty description={tab === 'current' ? t('emptyGuide') : t('emptyHistory')} />
+        ) : (
+          (() => {
+            const groups = new Map<string, LessonList[]>()
+            lists.forEach((l) => {
+              const k = l.subject || t('lesson')
+              groups.set(k, [...(groups.get(k) || []), l])
+            })
+            return Array.from(groups.entries()).map(([subj, arr]) => (
+              <div key={subj}>
+                <div style={{ fontSize: 13, fontWeight: 600, opacity: 0.6, margin: '6px 0' }}>
+                  📚 {subj}（{arr.length}）
+                </div>
+                {arr.map((l) => (
+                  <ListCard key={l.id} list={l} highlight={l.id === openId} onChanged={() => load(true)} onOpenNote={setNoteItem}
+                    readonly={!!previewId || !!l.closed_at} />
+                ))}
               </div>
-              {arr.map((l) => (
-                <ListCard key={l.id} list={l} highlight={l.id === openId} onChanged={() => load(true)} onOpenNote={setNoteItem}
-                  readonly={!!previewId || !!l.closed_at} />
-              ))}
-            </div>
-          ))
-        })()
-      )}
+            ))
+          })()
+        )}
+      </Card>
+
       <NoteModal item={noteItem} onClose={() => setNoteItem(null)} onDone={handleNoteDone} canMark={!previewId && tab === 'current'} />
     </div>
   )

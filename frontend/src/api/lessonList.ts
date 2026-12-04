@@ -12,6 +12,8 @@ export interface LessonItem {
   done: boolean
   status_text: string
   score: number | null
+  /** 百分制得分（0-100），用于按 80/60 阈值着色；无分/未批改时 null */
+  score_pct: number | null
   payload: Record<string, any>
   url: string
 }
@@ -112,8 +114,13 @@ export interface ProgressResp {
   finished_count: number
   rewarded_count?: number
   truncated?: boolean
-  items: { item_id: number; title: string; done_count: number }[]
-  students: { username: string; name: string; grade: string; class_name: string; done: number; total: number; finished: boolean }[]
+  items: { item_id: number; title: string; done_count: number; avg_score?: number | null }[]
+  students: {
+    username: string; name: string; grade: string; class_name: string
+    done: number; total: number; finished: boolean
+    /** 条目级百分制得分：item_id -> 0-100（无分/未批改的条目不出现） */
+    scores?: Record<string, number>
+  }[]
 }
 
 export async function getCurrent(): Promise<{ lists: LessonList[]; server_time: string }> {
