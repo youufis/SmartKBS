@@ -862,6 +862,17 @@ def init_db():
                 UNIQUE(item_id, student_username)
             )""")
 
+            c.execute("""CREATE TABLE IF NOT EXISTS lesson_list_audit (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                list_id TEXT NOT NULL,
+                list_title TEXT DEFAULT '',
+                actor TEXT NOT NULL,
+                actor_name TEXT DEFAULT '',
+                action TEXT NOT NULL,
+                detail TEXT DEFAULT '',
+                created_at TEXT NOT NULL
+            )""")
+
             # ── 任务提交记录表 ──
             c.execute("""CREATE TABLE IF NOT EXISTS task_submissions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,

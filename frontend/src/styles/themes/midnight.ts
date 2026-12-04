@@ -81,6 +81,11 @@ export const midnightTheme: ThemeConfig = {
     Notification: {
       colorBgElevated: '#262830',
     },
+    // 深色下 Skeleton 默认仍是浅灰渐变，和底色反差刺眼；这里改成白色低透明度
+    Skeleton: {
+      gradientFromColor: 'rgba(255, 255, 255, 0.06)',
+      gradientToColor: 'rgba(255, 255, 255, 0.14)',
+    },
   },
 }
 

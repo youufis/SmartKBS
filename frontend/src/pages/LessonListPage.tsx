@@ -264,8 +264,8 @@ const LessonListPage: React.FC = () => {
         activeKey={tab}
         onChange={(k) => setTab(k as 'current' | 'history')}
         items={[
-          { key: 'current', label: `${t('tabCurrent')}（${current.length}）` },
-          { key: 'history', label: `${t('tabHistory')}（${history.length}）` },
+          { key: 'current', label: `${t('tabCurrent')} (${current.length})` },
+          { key: 'history', label: `${t('tabHistory')} (${history.length})` },
         ]}
       />}
       {loading ? <Skeleton active /> : lists.length === 0 ? (

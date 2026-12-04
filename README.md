@@ -1386,8 +1386,11 @@ pip install -r requirements.txt -i https://mirrors.aliyun.com/pypi/simple/
 # 方式一：直接启动
 python backend/main.py
 
-# 方式二：使用 Uvicorn 启动（开发模式，热重载）
-python -m uvicorn backend.main:app --host 0.0.0.0 --port 8086 --reload
+# 方式二：开发模式（改后端自动重启，推荐）
+python backend/dev_server.py
+
+# 或者直接用 Uvicorn（Windows 上后台线程可能卡住 --reload，停在 Reloading…）
+python -m uvicorn backend.main:app --host 0.0.0.0 --port 8086 --reload --timeout-graceful-shutdown 3
 ```
 
 后端默认运行在 `http://localhost:8086`（可用环境变量 `SMARTKB_PORT` 或启动参数 `--port` 更换端口，`python backend/main.py` 直跑时读前者），并自动托管 `frontend/dist` 的前端产物，无需额外配置。

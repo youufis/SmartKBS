@@ -54,6 +54,18 @@ def _now() -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _audit(list_id: str, title: str, user: dict[str, Any], action: str, detail: str = "") -> None:
+    """写一条清单操作记录（失败不影响主流程）。"""
+    try:
+        execute_insert_update(
+            "INSERT INTO lesson_list_audit (list_id, list_title, actor, actor_name, action, detail, created_at) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (str(list_id), str(title or "")[:120], str(user.get("username") or ""),
+             str(user.get("name") or ""), str(action), str(detail or "")[:500], _now()))
+    except Exception as e:
+        logger.warning(f"[lesson-list] 审计写入失败: {e}")
+
+
 def _row_to_list(row: dict[str, Any]) -> dict[str, Any]:
     out = dict(row)
     for k in ("course_id", "current_stage_id", "version"):
@@ -857,7 +869,9 @@ async def create_list(req: SaveListRequest, request: Request):
     if not _can_manage(user):
         raise HTTPException(status_code=403, detail="仅教师和管理员可创建清单")
     list_id = _save(None, req, user)
+    _audit(list_id, req.title, user, "create", f"环节 {len(req.stages)} · 条目 {len(req.items)}")
     if req.publish:
+        _audit(list_id, req.title, user, "publish", "创建时发布")
         await _broadcast_live(list_id, 0, 0, "publish")
     return {"id": list_id, "message": "已保存"}
 
@@ -886,7 +900,10 @@ async def update_list(list_id: str, req: SaveListRequest, request: Request):
     if req.version is not None and int(req.version) != int(row["version"]):
         raise HTTPException(status_code=409, detail="清单已被更新，请刷新后重试")
     _save(list_id, req, user)
+    _audit(list_id, req.title, user, "update",
+           f"环节 {len(req.stages)} · 条目 {len(req.items)}" + (" · 同时发布" if req.publish else ""))
     if req.publish:
+        _audit(list_id, req.title, user, "publish", "保存并发布")
         await _broadcast_live(list_id, 0, 0, "publish")
     elif row.get("status") == "active":
         # 进行中的清单保存后静默广播，让学生端尽快看到内容更新（不发通知）
@@ -1063,7 +1080,11 @@ def _do_publish(list_id: str, user: dict[str, Any], notify: bool = True) -> dict
 @router.post("/{list_id}/publish", summary="发布（同学科旧 active 自动结课）")
 async def publish_list(list_id: str, body: PublishBody, request: Request):
     user = get_current_user(request)
-    return _do_publish(list_id, user, notify=True)
+    res = _do_publish(list_id, user, notify=True)
+    row = _load_list(list_id)
+    _audit(list_id, (row or {}).get("title") or "", user, "publish",
+           f"同学科其他进行中 {int(res.get('other_active') or 0)} 张")
+    return res
 
 
 @router.post("/{list_id}/start", summary="开始上课")
@@ -1092,9 +1113,10 @@ async def start_live(list_id: str, request: Request):
             related_link=f"/lesson-list?open={list_id}",
             target_scope=row["target_scope"], target_grade=row["target_grade"],
             target_class=row["target_class"], target_users=row["target_users"],
-            source_type="lesson", source_id=list_id)
+            source_type="lesson", source_id=list_id, merge_unread=True)
     except Exception as e:
         logger.warning(f"[lesson-list] 开课通知失败: {e}")
+    _audit(list_id, row["title"], user, "start", "开始授课")
     await _broadcast_live(list_id, int(stages[0]["id"]), row["version"] + 1, "start")
     return {"ok": True, "current_stage_id": int(stages[0]["id"])}
 
@@ -1108,6 +1130,7 @@ async def end_live(list_id: str, request: Request):
     _assert_owner(row, user)
     execute_insert_update(
         "UPDATE lesson_lists SET live_status='ended', updated_at=? WHERE id=?", (_now(), list_id))
+    _audit(list_id, row["title"], user, "end", "结束授课")
     await _broadcast_live(list_id, 0, row["version"] + 1, "end")
     return {"ok": True}
 
@@ -1123,6 +1146,7 @@ async def close_list(list_id: str, request: Request):
     execute_insert_update(
         """UPDATE lesson_lists SET status='closed', live_status='', closed_at=?, updated_at=?
            WHERE id=?""", (now, now, list_id))
+    _audit(list_id, row["title"], user, "close", "结课归档")
     await _broadcast_live(list_id, 0, row["version"] + 1, "close")
     return {"ok": True}
 
@@ -1170,6 +1194,7 @@ async def clone_list(list_id: str, body: CloneBody, request: Request):
                  json.dumps(it["payload"], ensure_ascii=False),
                  it["title"], it["instruction"], it["minutes"], it["required"],
                  it["done_kind"], now))
+    _audit(new_id, title, user, "clone", f"克隆自 {list_id}")
     return {"id": new_id, "message": "已克隆为草稿"}
 
 
@@ -1180,6 +1205,7 @@ async def delete_list(list_id: str, request: Request):
     if not row:
         raise HTTPException(status_code=404, detail="清单不存在")
     _assert_owner(row, user)
+    _audit(list_id, row["title"], user, "delete", f"状态 {row.get('status')} / 授课 {row.get('live_status') or '未开始'}")
     # 进行中的清单允许删除；若学生可能已看到，先发“已取消”通知
     if row.get("status") == "active" and str(row.get("live_started_at") or ""):
         try:
@@ -1357,10 +1383,23 @@ async def remind_unfinished(list_id: str, request: Request):
             notify_users(missing, "lesson", f"请完成课堂清单：{row['title']}",
                          "还有未完成的条目，完成后进度会自动更新。",
                          related_link=f"/lesson-list?open={list_id}",
-                         source_type="lesson", source_id=list_id)
+                         source_type="lesson", source_id=list_id, merge_unread=True)
         except Exception as e:
             logger.warning(f"[lesson-list] 催办通知失败: {e}")
     return {"ok": True, "notified": len(missing)}
+
+
+@router.get("/{list_id}/audit", summary="清单操作记录（编辑审计）")
+async def list_audit(list_id: str, request: Request):
+    user = get_current_user(request)
+    row = _load_list(list_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="清单不存在")
+    _assert_owner(row, user)
+    rows = execute_query_dict(
+        "SELECT actor, actor_name, action, detail, created_at FROM lesson_list_audit "
+        "WHERE list_id=? ORDER BY id DESC LIMIT 100", (list_id,))
+    return {"list_id": list_id, "audit": rows}
 
 
 class TemplateBody(BaseModel):
