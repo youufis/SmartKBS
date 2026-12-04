@@ -872,6 +872,10 @@ def init_db():
                 detail TEXT DEFAULT '',
                 created_at TEXT NOT NULL
             )""")
+            try:
+                c.execute("CREATE INDEX IF NOT EXISTS idx_lla_list ON lesson_list_audit(list_id, id)")
+            except sqlite3.OperationalError:
+                pass
 
             # ── 任务提交记录表 ──
             c.execute("""CREATE TABLE IF NOT EXISTS task_submissions (

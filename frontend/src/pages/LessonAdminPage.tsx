@@ -304,6 +304,7 @@ const LessonAdminPage: React.FC = () => {
     items[idx] = items[other.i]
     items[other.i] = tmp
     setEditor({ ...editor, items })
+    clearSel()
   }
 
   const toggleSel = (idx: number) => {
@@ -336,9 +337,13 @@ const LessonAdminPage: React.FC = () => {
   const reorderItem = (from: number, to: number) => {
     if (!editor || from === to) return
     const arr = editor.items.slice()
-    const [m] = arr.splice(from, 1)
-    arr.splice(to, 0, m)
+    // 拖到另一个环节的条目上时，跟随目标条目的环节
+    const targetStage = arr[to].stage_idx
+    const [moved] = arr.splice(from, 1)
+    const item: ItemDraft = moved.stage_idx === targetStage ? moved : { ...moved, stage_idx: targetStage }
+    arr.splice(to, 0, item)
     setEditor({ ...editor, items: arr })
+    clearSel()
   }
 
   const openAudit = async () => {
@@ -371,6 +376,7 @@ const LessonAdminPage: React.FC = () => {
       .map((it) => ({ ...it, stage_idx: it.stage_idx > i ? it.stage_idx - 1 : it.stage_idx }))
     setEditor({ ...editor, stages: st, items })
     setStageIdx(Math.max(0, Math.min(stageIdx, st.length - 1)))
+    clearSel()
   }
 
   const moveStage = (from: number, to: number) => {
@@ -1041,7 +1047,7 @@ const LessonAdminPage: React.FC = () => {
                 {stageItems.map(({ it, idx }) => (
                   <div key={idx}
                     draggable
-                    onDragStart={(e) => { setDragItemIdx(idx); e.dataTransfer.effectAllowed = 'move' }}
+                    onDragStart={(e) => { setDragItemIdx(idx); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(idx)) }}
                     onDragEnd={() => setDragItemIdx(null)}
                     onDragOver={(e) => e.preventDefault()}
                     onDrop={(e) => {
@@ -1325,7 +1331,7 @@ const LessonAdminPage: React.FC = () => {
         onCancel={() => setAuditOpen(false)}>
         <Table
           size="small" loading={auditBusy} dataSource={auditRows}
-          rowKey={(r) => `${r.created_at}|${r.actor}|${r.action}`}
+          rowKey={(r) => `${r.created_at}|${r.actor}|${r.action}|${r.detail}`}
           pagination={{ pageSize: 8, hideOnSinglePage: true }}
           locale={{ emptyText: t('暂无记录') }}
           columns={[
