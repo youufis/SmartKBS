@@ -1,5 +1,5 @@
 /** 学生 · 本节课清单页（进行中 / 已结课） */
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Card, Empty, Skeleton, Tabs, Tag } from 'antd'
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -129,30 +129,49 @@ const LessonListPage: React.FC = () => {
   const [current, setCurrent] = useState<LessonList[]>([])
   const [history, setHistory] = useState<LessonList[]>([])
   const [loading, setLoading] = useState(true)
+  const busyRef = useRef(false)
+  const sigRef = useRef('')
   const [noteItem, setNoteItem] = useState<LessonItem | null>(null)
 
-  const load = useCallback(async () => {
-    setLoading(true)
+  const load = useCallback(async (silent = false) => {
+    if (busyRef.current) return
+    busyRef.current = true
+    if (!silent) setLoading(true)
     try {
       if (previewId) {
         const { list } = await getPreview(previewId)
-        setPreviewList(list)
+        const sig = JSON.stringify([list.id, list.version, list.progress?.done, list.live?.status])
+        if (sig !== sigRef.current) {
+          sigRef.current = sig
+          setPreviewList(list)
+        }
         setCurrent([]); setHistory([])
       } else {
         const [c, h] = await Promise.all([getCurrent(), getHistory()])
-        setCurrent(sortLists(c.lists || []))
-        setHistory(h.lists || [])
+        const nextCurrent = sortLists(c.lists || [])
+        const nextHistory = h.lists || []
+        const sig = JSON.stringify([
+          nextCurrent.map((x) => [x.id, x.version, x.progress?.done, x.live?.status]),
+          nextHistory.map((x) => [x.id, x.version, x.progress?.done, x.closed_at]),
+        ])
+        if (sig !== sigRef.current) {
+          sigRef.current = sig
+          setCurrent(nextCurrent)
+          setHistory(nextHistory)
+        }
       }
     } catch {
       setCurrent([]); setHistory([]); setPreviewList(null)
+      sigRef.current = ''
     } finally {
-      setLoading(false)
+      busyRef.current = false
+      if (!silent) setLoading(false)
     }
   }, [previewId])
 
-  useEffect(() => { load() }, [load])
-  useAutoRefresh(load, 20_000)
-  useLessonLive(load)
+  useEffect(() => { load(false) }, [load])
+  useAutoRefresh(() => load(true), 20_000)
+  useLessonLive(() => load(true))
 
   useEffect(() => {
     if (!loading && openId) {
@@ -183,7 +202,7 @@ const LessonListPage: React.FC = () => {
         <h2 style={{ margin: 0, fontSize: 18 }}>📌 {t('title')}</h2>
         <span style={{ fontSize: 12, opacity: 0.55 }}>{t('subtitle')}</span>
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
-          <Button size="small" icon={<ReloadOutlined />} onClick={load}>{t('refresh')}</Button>
+          <Button size="small" icon={<ReloadOutlined />} onClick={() => load(true)}>{t('refresh')}</Button>
           <Button size="small" onClick={() => navigate('/task-todo')}>{t('allTasks')}</Button>
         </span>
       </div>
