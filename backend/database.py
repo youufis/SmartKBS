@@ -825,11 +825,35 @@ def init_db():
 
             c.execute("""CREATE TABLE IF NOT EXISTS lesson_stage_templates (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                subject TEXT NOT NULL UNIQUE,
+                owner_username TEXT NOT NULL DEFAULT '',
+                subject TEXT NOT NULL,
                 stages_json TEXT NOT NULL DEFAULT '[]',
                 updated_by TEXT DEFAULT '',
-                updated_at TEXT NOT NULL
+                updated_at TEXT NOT NULL,
+                UNIQUE(owner_username, subject)
             )""")
+            try:
+                _tpl_sql = str((c.execute(
+                    "SELECT sql FROM sqlite_master WHERE type='table' AND name='lesson_stage_templates'"
+                ).fetchone() or [""])[0])
+                if "owner_username" not in _tpl_sql:
+                    c.execute("ALTER TABLE lesson_stage_templates RENAME TO lesson_stage_templates_old")
+                    c.execute("""CREATE TABLE lesson_stage_templates (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        owner_username TEXT NOT NULL DEFAULT '',
+                        subject TEXT NOT NULL,
+                        stages_json TEXT NOT NULL DEFAULT '[]',
+                        updated_by TEXT DEFAULT '',
+                        updated_at TEXT NOT NULL,
+                        UNIQUE(owner_username, subject)
+                    )""")
+                    c.execute("""INSERT INTO lesson_stage_templates
+                        (id, owner_username, subject, stages_json, updated_by, updated_at)
+                        SELECT id, '', subject, stages_json, updated_by, updated_at
+                        FROM lesson_stage_templates_old""")
+                    c.execute("DROP TABLE lesson_stage_templates_old")
+            except sqlite3.OperationalError:
+                pass
 
             c.execute("""CREATE TABLE IF NOT EXISTS lesson_list_done (
                 item_id INTEGER NOT NULL,
