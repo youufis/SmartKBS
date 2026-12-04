@@ -23,6 +23,7 @@ import { authedFileUrl } from '../api/client'
 
 interface EditorState {
   id?: string
+  version?: number
   subject: string
   title: string
   note: string
@@ -43,6 +44,19 @@ const KP_SUB_LABELS: Record<string, string> = {
   activity: '互动活动', handout: '讲义纲要', openmaic: '互动课堂', other: '未归类',
   img: '图片', video: '视频', audio: '音频', pdf: 'PDF', word: 'Word', excel: '表格',
   ppt: '演示文稿', zip: '压缩包', text: '文本/代码',
+}
+
+function fmtTime(s?: string): string {
+  if (!s) return ''
+  const d = new Date(String(s).replace(' ', 'T'))
+  if (isNaN(d.getTime())) return s
+  const now = new Date()
+  const same = d.toDateString() === now.toDateString()
+  const yst = new Date(now); yst.setDate(now.getDate() - 1)
+  const hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')
+  if (same) return '今天 ' + hm
+  if (d.toDateString() === yst.toDateString()) return '昨天 ' + hm
+  return (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + hm
 }
 
 const emptyScope = (): ActivityScopeValue => ({ target_scope: 'teacher_classes', target_grade: '', target_class: '', target_users: '' })
@@ -176,7 +190,8 @@ const LessonAdminPage: React.FC = () => {
       message.success('模板已保存（新建议程将按此预置）')
       setTplOpen(false)
     } catch (e: any) {
-      message.error(e?.response?.data?.detail || t('保存失败'))
+      const detail = e?.response?.data?.detail
+      message.error(detail === '清单已被更新，请刷新后重试' ? t('清单已被更新，请刷新后重试') : (detail || t('保存失败')))
     } finally { setTplBusy(false) }
   }
 
@@ -201,6 +216,7 @@ const LessonAdminPage: React.FC = () => {
       setAiUndo(null)
       setEditor({
         id: list.id,
+        version: Number((list as any).version || 0),
         subject: list.subject,
         title: list.title,
         note: list.note,
@@ -485,6 +501,7 @@ const LessonAdminPage: React.FC = () => {
     if (!editor.stages.length) { message.warning('至少需要一个环节'); return }
     if (publish && !editor.items.length) { message.warning('至少添加一个条目再发布'); return }
     const payload: api.SaveListPayload = {
+      version: editor.version,
       subject: editor.subject,
       title: editor.title.trim(),
       note: editor.note,
@@ -548,6 +565,17 @@ const LessonAdminPage: React.FC = () => {
     kpGroupsMap.set(x.resource_type, arr)
   })
   const kpSelectedCount = kpCandidates.filter((x) => kpChecked[`${x.resource_type}:${x.resource_id}`]).length
+
+  const refreshProgress = async (id: string) => {
+    try { setProgress(await api.getProgress(id)) } catch { /* 静默 */ }
+  }
+
+  useEffect(() => {
+    if (!progress) return
+    const timer = window.setInterval(() => { refreshProgress(progress.list_id) }, 30_000)
+    return () => window.clearInterval(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [progress?.list_id])
 
   const filtered = useMemo(() => {
     const kw = kwFilter.trim().toLowerCase()
@@ -662,7 +690,7 @@ const LessonAdminPage: React.FC = () => {
               <div style={{ fontSize: 12, opacity: 0.5, marginTop: 4 }}>
                 {l.stage_count} 环节 · {l.item_count} 条目
                 {l.status === 'active' ? ` · ${l.student_count} 人可见` : ''}
-                {' · '}{l.updated_at || l.created_at}
+                {' · '}{fmtTime(l.updated_at || l.created_at)}
               </div>
               {l.note && (
                 <div style={{ fontSize: 13, opacity: 0.72, marginTop: 6, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -1194,13 +1222,18 @@ const LessonAdminPage: React.FC = () => {
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 10 }}>
               <Progress type="circle" size={64} percent={progress.expected_count ? Math.round(progress.finished_count * 100 / progress.expected_count) : 0} />
               <div>
-                <div>{t('全部完成：{{a}} / {{b}} 人', { a: progress.finished_count, b: progress.expected_count })}</div>
+                <div>{t('全部完成：{{a}} / {{b}} 人', { a: progress.finished_count, b: progress.expected_count })}
+                  <span style={{ marginLeft: 8, opacity: 0.55 }}>· {t('已发奖')} {progress.rewarded_count || 0} 人</span>
+                </div>
                 <Button size="small" type="link" style={{ padding: 0 }} onClick={async () => {
                   try { const r = await api.remindList(progress.list_id); message.success(`已提醒 ${r.notified} 人`) } catch { message.error('提醒失败') }
                 }}>{t('一键提醒未完成')}</Button>
                 <Button size="small" type="link" style={{ padding: 0 }}
                   onClick={() => window.open(authedFileUrl(`/api/lesson-lists/${progress.list_id}/progress/export`), '_blank', 'noopener')}>
                   导出 CSV
+                </Button>
+                <Button size="small" type="link" style={{ padding: 0 }} onClick={() => refreshProgress(progress.list_id)}>
+                  {t('刷新')}
                 </Button>
               </div>
             </div>

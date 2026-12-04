@@ -91,6 +91,7 @@ export interface ItemDraft {
 }
 
 export interface SaveListPayload {
+  version?: number
   subject: string
   title: string
   note: string
@@ -109,6 +110,7 @@ export interface ProgressResp {
   list_id: string
   expected_count: number
   finished_count: number
+  rewarded_count?: number
   truncated?: boolean
   items: { item_id: number; title: string; done_count: number }[]
   students: { username: string; name: string; grade: string; class_name: string; done: number; total: number; finished: boolean }[]

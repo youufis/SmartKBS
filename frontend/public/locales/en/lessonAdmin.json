@@ -112,5 +112,7 @@
   "环节名称": "Stage name",
   "环节名称不能为空": "Stage name is required",
   "类型仅影响图标展示，名称可在左侧行内修改。": "Type only changes the icon; edit the name inline on the left.",
-  "先填写条目标题": "Enter the item title first"
+  "先填写条目标题": "Enter the item title first",
+  "清单已被更新，请刷新后重试": "This checklist was updated elsewhere. Refresh and retry.",
+  "已发奖": "Rewarded"
 }

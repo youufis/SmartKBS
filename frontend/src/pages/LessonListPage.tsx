@@ -1,6 +1,6 @@
 /** 学生 · 本节课清单页（进行中 / 已结课） */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Button, Card, Empty, Skeleton, Tabs, Tag } from 'antd'
+import { Button, Card, Empty, Input, Select, Skeleton, Tabs, Tag } from 'antd'
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { PlayCircleFilled, ReloadOutlined } from '@ant-design/icons'
@@ -27,7 +27,8 @@ const ListCard: React.FC<{
   highlight?: boolean
   onChanged: () => void
   onOpenNote: (it: LessonItem) => void
-}> = ({ list, highlight, onChanged, onOpenNote }) => {
+  readonly?: boolean
+}> = ({ list, highlight, onChanged, onOpenNote, readonly = false }) => {
   const { t } = useTranslation('lessonList')
   const navigate = useNavigate()
   const liveStageId = list.live?.status === 'running' ? list.live.stage_id : 0
@@ -65,7 +66,8 @@ const ListCard: React.FC<{
           {list.live?.status === 'running' && <Tag color="error"><PlayCircleFilled /> {t('liveNow')}</Tag>}
           {!!list.closed_at && <Tag color="default">{t('closed')}</Tag>}
           {list.progress.total > 0 && list.progress.done >= list.progress.total && (
-            <Tag color="gold" style={{ marginInlineEnd: 0 }}>{t('rewardEarned', { n: list.reward_points || 0 })}</Tag>
+            <Tag color="gold" style={{ marginInlineEnd: 0, cursor: 'pointer' }}
+              onClick={() => navigate('/score')}>{t('rewardEarned', { n: list.reward_points || 0 })}</Tag>
           )}
           <span style={{ marginLeft: 'auto', fontSize: 13, fontWeight: 400, opacity: 0.6 }}>
             {list.teacher?.name} · {list.progress.done}/{list.progress.total}
@@ -104,7 +106,7 @@ const ListCard: React.FC<{
             </div>
             {s.items.length === 0 && <div style={{ fontSize: 12, opacity: 0.45 }}>{t('noItems')}</div>}
             {s.items.map((it) => (
-              <LessonItemRow key={it.item_id} item={it} onOpen={handleOpen} />
+              <LessonItemRow key={it.item_id} item={it} onOpen={handleOpen} readonly={readonly} />
             ))}
           </div>
         ))}
@@ -132,6 +134,9 @@ const LessonListPage: React.FC = () => {
   const busyRef = useRef(false)
   const sigRef = useRef('')
   const [noteItem, setNoteItem] = useState<LessonItem | null>(null)
+  const [lastUpdated, setLastUpdated] = useState('')
+  const [fSub, setFSub] = useState<string | undefined>(undefined)
+  const [fKw, setFKw] = useState('')
 
   const load = useCallback(async (silent = false) => {
     if (busyRef.current) return
@@ -160,6 +165,7 @@ const LessonListPage: React.FC = () => {
           setHistory(nextHistory)
         }
       }
+      setLastUpdated(new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }))
     } catch {
       setCurrent([]); setHistory([]); setPreviewList(null)
       sigRef.current = ''
@@ -174,11 +180,19 @@ const LessonListPage: React.FC = () => {
   useLessonLive(() => load(true))
 
   useEffect(() => {
+    if (loading) return
+    if (openId && !previewId && current.length && history.length
+        && !current.some((x) => x.id === openId) && history.some((x) => x.id === openId)) {
+      setTab('history')
+    }
+  }, [loading, openId, previewId, current, history])
+
+  useEffect(() => {
     if (!loading && openId) {
       const el = document.getElementById(`lesson-${openId}`)
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
     }
-  }, [loading, openId, current])
+  }, [loading, openId, tab])
 
   const handleNoteDone = async (item: LessonItem) => {
     try {
@@ -194,7 +208,17 @@ const LessonListPage: React.FC = () => {
   if (!previewId && user && user.role !== 'student') {
     return <Navigate to="/dashboard" replace />
   }
-  const lists = previewId ? (previewList ? [previewList] : []) : (tab === 'current' ? current : history)
+  const baseLists = previewId ? (previewList ? [previewList] : []) : (tab === 'current' ? current : history)
+  const kw = fKw.trim().toLowerCase()
+  const lists = baseLists.filter((l) => {
+    if (fSub && l.subject !== fSub) return false
+    if (kw) {
+      const hay = `${l.title} ${l.teacher?.name || ''} ${l.subject || ''}`.toLowerCase()
+      if (!hay.includes(kw)) return false
+    }
+    return true
+  })
+  const subjectOptions = Array.from(new Set([...current, ...history].map((l) => l.subject).filter(Boolean)))
 
   return (
     <div style={{ maxWidth: 980, margin: '0 auto' }}>
@@ -206,6 +230,18 @@ const LessonListPage: React.FC = () => {
           <Button size="small" onClick={() => navigate('/task-todo')}>{t('allTasks')}</Button>
         </span>
       </div>
+      {!previewId && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 8 }}>
+          <Input allowClear placeholder={t('searchPh')} style={{ width: 220 }}
+            value={fKw} onChange={(e) => setFKw(e.target.value)} />
+          <Select allowClear placeholder={t('allSubjects')} style={{ width: 140 }}
+            value={fSub} onChange={setFSub}
+            options={subjectOptions.map((s) => ({ label: s, value: s }))} />
+          <span style={{ fontSize: 12, opacity: 0.5, marginLeft: 'auto' }}>
+            {lastUpdated ? t('updatedAt', { time: lastUpdated }) : ''}
+          </span>
+        </div>
+      )}
       {previewId && (
         <div style={{ background: 'var(--primary-color)0d', borderRadius: 8, padding: '6px 10px', fontSize: 13, marginBottom: 10 }}>
           👁 学生视角预览：展示学生看到的清单结构，完成状态按“未完成”呈现（不会读取任何学生数据）。
@@ -234,7 +270,8 @@ const LessonListPage: React.FC = () => {
                 📚 {subj}（{arr.length}）
               </div>
               {arr.map((l) => (
-                <ListCard key={l.id} list={l} highlight={l.id === openId} onChanged={load} onOpenNote={setNoteItem} />
+                <ListCard key={l.id} list={l} highlight={l.id === openId} onChanged={() => load(true)} onOpenNote={setNoteItem}
+                  readonly={!!previewId || !!l.closed_at} />
               ))}
             </div>
           ))

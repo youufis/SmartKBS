@@ -55,5 +55,8 @@
   "noteHint": "便签内容，点开阅读",
   "aboutMinutes": " · 约 {{n}} 分钟",
   "note": "便签",
-  "rewardEarned": "+{{n}} 积分"
+  "rewardEarned": "+{{n}} 积分",
+  "searchPh": "搜索标题 / 教师…",
+  "allSubjects": "全部学科",
+  "updatedAt": "更新于 {{time}}"
 }

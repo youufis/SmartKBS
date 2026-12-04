@@ -57,7 +57,11 @@ const LessonEntryCard: React.FC = () => {
         </div>
       ))}
       {more > 0 && (
-        <div style={{ fontSize: 12, opacity: 0.5, marginTop: 4 }}>{t('more', { n: more })}</div>
+        <div style={{ fontSize: 12, marginTop: 4 }}>
+          <a style={{ color: 'var(--primary-color)', cursor: 'pointer' }} onClick={() => navigate('/lesson-list')}>
+            {t('more', { n: more })} →
+          </a>
+        </div>
       )}
     </Card>
   )
