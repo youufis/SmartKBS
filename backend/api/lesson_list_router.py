@@ -778,6 +778,15 @@ class DoneBody(BaseModel):
     done: bool = True
 
 
+_PROGRESS_CACHE: dict[tuple[str, int], tuple[float, dict[str, Any]]] = {}
+_PROGRESS_TTL = 60
+
+
+def _invalidate_progress(list_id: str) -> None:
+    for k in [k for k in _PROGRESS_CACHE if k[0] == str(list_id)]:
+        _PROGRESS_CACHE.pop(k, None)
+
+
 async def _broadcast_live(list_id: str, stage_id: int = 0, version: int = 0, event: str = "") -> None:
     """向 /api/ws/lesson 广播课堂事件（学生端收到后刷新 /current）。"""
     try:
@@ -1196,6 +1205,7 @@ async def delete_list(list_id: str, request: Request):
         c.execute("DELETE FROM lesson_stages WHERE list_id=?", (list_id,))
         c.execute("DELETE FROM notifications WHERE source_type='lesson' AND source_id=?", (list_id,))
         c.execute("DELETE FROM lesson_lists WHERE id=?", (list_id,))
+    _invalidate_progress(list_id)
     await _broadcast_live(list_id, 0, 0, "delete")
     return {"ok": True}
 
@@ -1240,6 +1250,12 @@ async def list_progress(list_id: str, request: Request):
         row["creator_username"], target_scope=row["target_scope"],
         target_grade=row["target_grade"], target_class=row["target_class"],
         target_users=row["target_users"]) or []
+    cache_key = (list_id, int(row.get("version") or 0))
+    now_ts = time.time()
+    cached = _PROGRESS_CACHE.get(cache_key)
+    if cached and now_ts - cached[0] < _PROGRESS_TTL:
+        return cached[1]
+
     req_total, students, item_done_count, _dm = _progress_compute(row, items, roster)
     try:
         rewarded = int(execute_query(
@@ -1247,7 +1263,7 @@ async def list_progress(list_id: str, request: Request):
             (list_id,))[0][0])
     except Exception:
         rewarded = 0
-    return {
+    payload = {
         "list_id": list_id,
         "expected_count": len(students),
         "truncated": False,
@@ -1257,6 +1273,11 @@ async def list_progress(list_id: str, request: Request):
                    "done_count": item_done_count.get(int(it["id"]), 0)} for it in items],
         "students": students,
     }
+    # 只保留该清单最新版本的缓存，避免版本递增后堆积
+    for k in [k for k in _PROGRESS_CACHE if k[0] == list_id and k != cache_key]:
+        _PROGRESS_CACHE.pop(k, None)
+    _PROGRESS_CACHE[cache_key] = (now_ts, payload)
+    return payload
 
 
 @router.get("/{list_id}/progress/export", summary="导出进度 CSV")
@@ -1348,23 +1369,32 @@ class TemplateBody(BaseModel):
 
 @router.get("/templates", summary="学科环节模板（后台维护）")
 async def list_templates(request: Request):
-    get_current_user(request)
-    rows = execute_query_dict("SELECT subject, stages_json, updated_at FROM lesson_stage_templates ORDER BY subject")
-    out = []
+    user = get_current_user(request)
+    rows = execute_query_dict(
+        "SELECT owner_username, subject, stages_json, updated_at FROM lesson_stage_templates "
+        "WHERE owner_username='' OR owner_username=? ORDER BY subject",
+        (user["username"],))
+    merged: dict[str, dict[str, Any]] = {}
     for r in rows:
         try:
             stages = json.loads(r.get("stages_json") or "[]")
         except (ValueError, TypeError):
             stages = []
-        out.append({"subject": r["subject"], "stages": stages, "updated_at": r.get("updated_at") or ""})
-    return {"templates": out}
+        personal = bool(r.get("owner_username"))
+        item = {"subject": r["subject"], "stages": stages,
+                "updated_at": r.get("updated_at") or "", "personal": personal}
+        # 个人模板覆盖同科全局模板
+        if r["subject"] not in merged or personal:
+            merged[r["subject"]] = item
+    return {"templates": list(merged.values())}
 
 
-@router.put("/templates/{subject}", summary="保存学科模板（管理员）")
-async def save_template(subject: str, body: TemplateBody, request: Request):
+@router.put("/templates/{subject}", summary="保存学科模板（个人 / 全局）")
+async def save_template(subject: str, body: TemplateBody, request: Request, scope: str = "personal"):
     user = get_current_user(request)
-    if not _is_admin(user):
+    if scope == "global" and not _is_admin(user):
         raise HTTPException(status_code=403, detail="仅管理员可维护全局模板")
+    owner = "" if scope == "global" else str(user["username"])
     subj = str(subject or "").strip()[:30]
     if not subj:
         raise HTTPException(status_code=400, detail="学科不能为空")
@@ -1380,20 +1410,23 @@ async def save_template(subject: str, body: TemplateBody, request: Request):
         clean.append({"type": tp, "name": nm, "minutes": max(0, min(180, int(s.minutes or 0)))})
     now = _now()
     execute_insert_update(
-        """INSERT INTO lesson_stage_templates (subject, stages_json, updated_by, updated_at)
-           VALUES (?,?,?,?)
-           ON CONFLICT(subject) DO UPDATE SET
+        """INSERT INTO lesson_stage_templates (owner_username, subject, stages_json, updated_by, updated_at)
+           VALUES (?,?,?,?,?)
+           ON CONFLICT(owner_username, subject) DO UPDATE SET
              stages_json=excluded.stages_json, updated_by=excluded.updated_by, updated_at=excluded.updated_at""",
-        (subj, json.dumps(clean, ensure_ascii=False), user["username"], now))
-    return {"ok": True, "subject": subj, "stages": clean}
+        (owner, subj, json.dumps(clean, ensure_ascii=False), user["username"], now))
+    return {"ok": True, "subject": subj, "stages": clean, "scope": scope}
 
 
-@router.delete("/templates/{subject}", summary="恢复默认模板（管理员）")
-async def reset_template(subject: str, request: Request):
+@router.delete("/templates/{subject}", summary="删除模板（个人 / 全局）")
+async def reset_template(subject: str, request: Request, scope: str = "personal"):
     user = get_current_user(request)
-    if not _is_admin(user):
+    if scope == "global" and not _is_admin(user):
         raise HTTPException(status_code=403, detail="仅管理员可维护全局模板")
-    execute_insert_update("DELETE FROM lesson_stage_templates WHERE subject=?", (str(subject or "").strip(),))
+    owner = "" if scope == "global" else str(user["username"])
+    execute_insert_update(
+        "DELETE FROM lesson_stage_templates WHERE owner_username=? AND subject=?",
+        (owner, str(subject or "").strip()))
     return {"ok": True}
 
 
@@ -1876,6 +1909,23 @@ def _visible_lists(username: str) -> list[dict[str, Any]]:
     return out
 
 
+@router.get("/current/version", summary="学生可见清单的轻量版本号")
+async def current_versions(request: Request):
+    user = get_current_user(request)
+    if int(user.get("role", 2)) != 2:
+        return {"versions": {}}
+    username = user["username"]
+    s_grade, s_class = _student_ctx(username)
+    rows = execute_query_dict(
+        "SELECT * FROM lesson_lists WHERE status='active' AND live_status='running' LIMIT 200")
+    out: dict[str, int] = {}
+    for r in rows:
+        row = _row_to_list(r)
+        if _visibility_ok(row, username, s_grade, s_class):
+            out[row["id"]] = int(row.get("version") or 0)
+    return {"versions": out}
+
+
 @router.get("/current", summary="课堂清单（多学科，含我的完成状态）")
 async def current_lists(request: Request):
     user = get_current_user(request)
@@ -1946,4 +1996,5 @@ async def mark_item_done(item_id: int, body: DoneBody, request: Request):
         execute_insert_update(
             "DELETE FROM lesson_list_done WHERE item_id=? AND student_username=?",
             (item_id, username))
+    _invalidate_progress(str(item["list_id"]))
     return {"ok": True, "done": bool(body.done)}

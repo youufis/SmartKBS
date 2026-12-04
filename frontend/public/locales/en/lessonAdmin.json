@@ -1,6 +1,5 @@
 {
   "课堂清单": "Lesson Checklist",
-  "按环节编排内容与活动 · 发布即生效 · 上课中可随时推进和修改": "Organize content and activities by stage. Publishing takes effect immediately; you can edit anytime during class.",
   "刷新": "Refresh",
   "新建清单": "New checklist",
   "模板管理": "Templates",
@@ -114,5 +113,22 @@
   "类型仅影响图标展示，名称可在左侧行内修改。": "Type only changes the icon; edit the name inline on the left.",
   "先填写条目标题": "Enter the item title first",
   "清单已被更新，请刷新后重试": "This checklist was updated elsewhere. Refresh and retry.",
-  "已发奖": "Rewarded"
+  "已发奖": "Rewarded",
+  "全局模板": "Global",
+  "我的模板": "Mine",
+  "个人模板仅对自己生效": "Personal templates apply to you only",
+  "模板已保存（新建议程将按此预置）": "Template saved (new checklists will prefill)",
+  "已恢复内置默认模板": "Reset to built-in default",
+  "已选 {{n}} 项": "{{n}} selected",
+  "批量结课": "Close selected",
+  "已结课 {{n}} 项": "Closed {{n}}",
+  "批量删除清单？": "Delete selected checklists?",
+  "进行中的清单将立即从学生端移除并通知学生，且不可恢复。": "Live checklists will be removed from students immediately and they will be notified. This cannot be undone.",
+  "批量删除": "Delete selected",
+  "已删除 {{n}} 项": "Deleted {{n}}",
+  "清空选择": "Clear selection",
+  "管理员维护，全站生效": "Maintained by admins; applies to everyone",
+  "仅对自己生效，新建清单时自动预置": "Applies to you only; prefills new checklists",
+  "按环节编排内容与活动 · 发布即生效 · 上课中可随时修改": "Organize content and activities by stage. Publishing takes effect immediately; edit anytime during class.",
+  "选择学科": "Choose subject"
 }

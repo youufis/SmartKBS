@@ -311,18 +311,24 @@ export async function getTemplates(): Promise<{ templates: StageTemplate[] }> {
   return data
 }
 
-export async function saveTemplate(subject: string, stages: { type: StageType; name: string; minutes: number }[]) {
-  const { data } = await apiClient.put(`/api/lesson-lists/templates/${encodeURIComponent(subject)}`, { stages })
+export async function saveTemplate(subject: string, stages: { type: StageType; name: string; minutes: number }[], scope: 'personal' | 'global' = 'personal') {
+  const { data } = await apiClient.put(`/api/lesson-lists/templates/${encodeURIComponent(subject)}`, { stages }, { params: { scope } })
   return data
 }
 
-export async function deleteTemplate(subject: string) {
-  const { data } = await apiClient.delete(`/api/lesson-lists/templates/${encodeURIComponent(subject)}`)
+export async function deleteTemplate(subject: string, scope: 'personal' | 'global' = 'personal') {
+  const { data } = await apiClient.delete(`/api/lesson-lists/templates/${encodeURIComponent(subject)}`, { params: { scope } })
   return data
 }
 
 
 export async function aiInstruction(payload: { title: string; subject?: string; resource_type?: string }): Promise<{ text: string }> {
   const { data } = await apiClient.post('/api/lesson-lists/ai-instruction', payload)
+  return data
+}
+
+
+export async function getCurrentVersions(): Promise<{ versions: Record<string, number> }> {
+  const { data } = await apiClient.get('/api/lesson-lists/current/version')
   return data
 }

@@ -4,7 +4,7 @@ import { Button, Card, Empty, Input, Select, Skeleton, Tabs, Tag } from 'antd'
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { PlayCircleFilled, ReloadOutlined } from '@ant-design/icons'
-import { getCurrent, getHistory, getPreview, markItemDone, type LessonItem, type LessonList } from '../api/lessonList'
+import { getCurrent, getCurrentVersions, getHistory, getPreview, markItemDone, type LessonItem, type LessonList } from '../api/lessonList'
 import LessonItemRow, { NoteModal } from '../components/LessonItemRow'
 import { STAGE_TYPE_META } from '../utils/lessonStageTemplates'
 import { useAutoRefresh } from './dashboard/useAutoRefresh'
@@ -133,6 +133,7 @@ const LessonListPage: React.FC = () => {
   const [loading, setLoading] = useState(true)
   const busyRef = useRef(false)
   const sigRef = useRef('')
+  const verRef = useRef('')
   const [noteItem, setNoteItem] = useState<LessonItem | null>(null)
   const [lastUpdated, setLastUpdated] = useState('')
   const [fSub, setFSub] = useState<string | undefined>(undefined)
@@ -176,7 +177,19 @@ const LessonListPage: React.FC = () => {
   }, [previewId])
 
   useEffect(() => { load(false) }, [load])
-  useAutoRefresh(() => load(true), 20_000)
+  useAutoRefresh(async () => {
+    if (previewId) { load(true); return }
+    try {
+      const { versions } = await getCurrentVersions()
+      const sig = JSON.stringify(versions)
+      if (sig !== verRef.current) {
+        verRef.current = sig
+        load(true)
+      } else {
+        setLastUpdated(new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }))
+      }
+    } catch { /* 静默 */ }
+  }, 20_000)
   useLessonLive(() => load(true))
 
   useEffect(() => {

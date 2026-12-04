@@ -18,7 +18,7 @@ import { stageSeedsFor, STAGE_TYPE_META, type StageType } from '../utils/lessonS
 import useSubjectOptions from '../hooks/useSubjectOptions'
 import { useAuthStore } from '../stores/authStore'
 import { useTranslation } from 'react-i18next'
-import { message } from '../utils/feedback'
+import { message, modalApi } from '../utils/feedback'
 import { authedFileUrl } from '../api/client'
 
 interface EditorState {
@@ -74,6 +74,7 @@ const LessonAdminPage: React.FC = () => {
   const [kwFilter, setKwFilter] = useState('')
   const [subjectFilter, setSubjectFilter] = useState<string | undefined>(undefined)
   const [page, setPage] = useState(1)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [editor, setEditor] = useState<EditorState | null>(null)
   const [stageIdx, setStageIdx] = useState(0)
 
@@ -118,6 +119,7 @@ const LessonAdminPage: React.FC = () => {
   const [tplSubject, setTplSubject] = useState('')
   const [tplStages, setTplStages] = useState<{ type: StageType; name: string; minutes: number }[]>([])
   const [tplBusy, setTplBusy] = useState(false)
+  const [tplScope, setTplScope] = useState<'personal' | 'global'>('personal')
 
   useEffect(() => {
     api.getTemplates()
@@ -171,10 +173,21 @@ const LessonAdminPage: React.FC = () => {
 
   const openTplManager = () => {
     const s = tplSubject || defaultSubject || subjects[0] || ''
+    setTplScope(isAdmin ? 'global' : 'personal')
     setTplSubject(s)
     setTplStages((stageTpl[s] || stageSeedsFor(s)).map((x) => ({ ...x })))
     setTplOpen(true)
   }
+
+  // 学科列表是异步加载的：若打开模板弹窗时还没拿到学科，等列表到达后再补默认值
+  useEffect(() => {
+    if (!tplOpen || tplSubject) return
+    const s = defaultSubject || subjects[0]
+    if (!s) return
+    setTplSubject(s)
+    setTplStages((stageTpl[s] || stageSeedsFor(s)).map((x) => ({ ...x })))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tplOpen, tplSubject, defaultSubject, subjects])
 
   const switchTplSubject = (s: string) => {
     setTplSubject(s)
@@ -185,7 +198,7 @@ const LessonAdminPage: React.FC = () => {
     if (!tplStages.length) { message.warning(t('至少一个环节')); return }
     setTplBusy(true)
     try {
-      await api.saveTemplate(tplSubject, tplStages)
+      await api.saveTemplate(tplSubject, tplStages, tplScope)
       setStageTpl((m) => ({ ...m, [tplSubject]: tplStages.map((x) => ({ ...x })) }))
       message.success('模板已保存（新建议程将按此预置）')
       setTplOpen(false)
@@ -198,7 +211,7 @@ const LessonAdminPage: React.FC = () => {
   const resetTpl = async () => {
     setTplBusy(true)
     try {
-      await api.deleteTemplate(tplSubject)
+      await api.deleteTemplate(tplSubject, tplScope)
       setStageTpl((m) => { const n = { ...m }; delete n[tplSubject]; return n })
       setTplStages(stageSeedsFor(tplSubject).map((x) => ({ ...x })))
       message.success('已恢复内置默认模板')
@@ -630,14 +643,40 @@ const LessonAdminPage: React.FC = () => {
     <div style={{ maxWidth: 1080, margin: '0 auto' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '4px 0 12px' }}>
         <h2 style={{ margin: 0, fontSize: 18 }}>📌 {t('课堂清单')}</h2>
-        <span style={{ fontSize: 12, opacity: 0.55 }}>{t('按环节编排内容与活动 · 发布即生效 · 上课中可随时推进和修改')}</span>
+        <span style={{ fontSize: 12, opacity: 0.55 }}>{t('按环节编排内容与活动 · 发布即生效 · 上课中可随时修改')}</span>
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
           <Button size="small" icon={<ReloadOutlined />} onClick={load}>{t('刷新')}</Button>
-          {isAdmin && <Button size="small" onClick={openTplManager}>{t('模板管理')}</Button>}
+          <Button size="small" onClick={openTplManager}>{t('模板管理')}</Button>
           <Button size="small" type="primary" icon={<PlusOutlined />} onClick={openCreate}>{t('新建清单')}</Button>
         </span>
       </div>
 
+      {selectedIds.size > 0 && (
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '6px 0', padding: '6px 10px',
+          background: 'color-mix(in srgb, var(--primary-color) 6%, transparent)', borderRadius: 8, fontSize: 13 }}>
+          <span>{t('已选 {{n}} 项', { n: selectedIds.size })}</span>
+          <Button size="small" onClick={async () => {
+            const ids = Array.from(selectedIds)
+            let n = 0
+            for (const id of ids) { try { await api.closeList(id); n++ } catch { /* 跳过 */ } }
+            message.success(t('已结课 {{n}} 项', { n }))
+            setSelectedIds(new Set()); load()
+          }}>{t('批量结课')}</Button>
+          <Button size="small" danger onClick={() => { modalApi.confirm({
+            title: t('批量删除清单？'),
+            content: t('进行中的清单将立即从学生端移除并通知学生，且不可恢复。'),
+            okText: t('删除'), okButtonProps: { danger: true },
+            onOk: async () => {
+              const ids = Array.from(selectedIds)
+              let n = 0
+              for (const id of ids) { try { await api.deleteList(id); n++ } catch { /* 跳过 */ } }
+              message.success(t('已删除 {{n}} 项', { n }))
+              setSelectedIds(new Set()); load()
+            },
+          }) }}>{t('批量删除')}</Button>
+          <Button size="small" type="link" onClick={() => setSelectedIds(new Set())}>{t('清空选择')}</Button>
+        </div>
+      )}
       <div style={{ display: 'flex', gap: 8, marginBottom: 4, flexWrap: 'wrap', alignItems: 'center' }}>
         <Input allowClear placeholder={t('搜索标题 / 开场语…')} style={{ width: 240 }}
           value={kwFilter} onChange={(e) => setKwFilter(e.target.value)} />
@@ -671,6 +710,15 @@ const LessonAdminPage: React.FC = () => {
           styles={{ body: { padding: '12px 16px' } }}
         >
           <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+            <Checkbox
+              checked={selectedIds.has(l.id)}
+              onChange={(e) => setSelectedIds((prev) => {
+                const n = new Set(prev)
+                if (e.target.checked) n.add(l.id); else n.delete(l.id)
+                return n
+              })}
+              style={{ marginTop: 4 }}
+            />
             <div style={{ flex: '1 1 320px', minWidth: 260 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 {l.live_status === 'running' && (
@@ -1124,9 +1172,18 @@ const LessonAdminPage: React.FC = () => {
           <Button key="save" type="primary" loading={tplBusy} onClick={saveTpl}>{t('保存模板')}</Button>,
         ]}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-          <Select style={{ width: 180 }} value={tplSubject} onChange={switchTplSubject}
+          <Select style={{ width: 180 }} value={tplSubject || undefined} placeholder={t('选择学科')}
+            onChange={switchTplSubject}
             options={subjects.map((s) => ({ label: s, value: s }))} />
-          <span style={{ fontSize: 12, opacity: 0.5 }}>{t('仅管理员维护；新建清单时按学科自动预置')}</span>
+          {isAdmin && (
+            <Radio.Group size="small" value={tplScope} onChange={(e) => setTplScope(e.target.value)}>
+              <Radio.Button value="global">{t('全局模板')}</Radio.Button>
+              <Radio.Button value="personal">{t('我的模板')}</Radio.Button>
+            </Radio.Group>
+          )}
+          <span style={{ fontSize: 12, opacity: 0.5 }}>
+            {tplScope === 'global' ? t('管理员维护，全站生效') : t('仅对自己生效，新建清单时自动预置')}
+          </span>
         </div>
         {tplStages.map((s, i) => (
           <div key={i} style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6 }}>
@@ -1135,9 +1192,9 @@ const LessonAdminPage: React.FC = () => {
               options={(Object.keys(STAGE_TYPE_META) as StageType[]).map((k) => ({ label: `${STAGE_TYPE_META[k].emoji} ${STAGE_TYPE_META[k].label}`, value: k }))} />
             <Input size="small" value={s.name}
               onChange={(e) => setTplStages((arr) => { const n = arr.slice(); n[i] = { ...n[i], name: e.target.value }; return n })} />
-            <InputNumber size="small" min={0} max={180} value={s.minutes}
+            <InputNumber size="small" min={0} max={180} style={{ width: 78 }} value={s.minutes}
               onChange={(v) => setTplStages((arr) => { const n = arr.slice(); n[i] = { ...n[i], minutes: Number(v) || 0 }; return n })} />
-            <span style={{ fontSize: 12, opacity: 0.45 }}>{t('分钟')}</span>
+            <span style={{ fontSize: 12, opacity: 0.45, whiteSpace: 'nowrap', flex: 'none' }}>{t('分钟')}</span>
             <Button size="small" type="text" danger icon={<DeleteOutlined />}
               onClick={() => setTplStages((arr) => arr.filter((_, x) => x !== i))} />
           </div>
