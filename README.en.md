@@ -15,11 +15,7 @@
 >
 > Built with **FastAPI + React**, integrated with Alibaba Cloud DashScope (Qwen / Wanxiang), DeepSeek and a local Ollama engine (cloud / hybrid / local tiers). SSE streaming and WebSocket channels carry classroom concurrency; every byte of data stays in local SQLite files and local directories, so the platform can run fully offline.
 
-![Version](https://img.shields.io/badge/version-9.4.0-blue)
-![Backend](https://img.shields.io/badge/backend-FastAPI-green)
-![Frontend](https://img.shields.io/badge/frontend-React%2019%20%2B%20TypeScript-blue)
-![AI](https://img.shields.io/badge/AI-DashScope%20%7C%20DeepSeek%20%7C%20Ollama-orange)
-![License](https://img.shields.io/badge/license-AGPL--3.0-red)
+**Version 9.4.0** ｜ **Backend FastAPI** ｜ **Frontend React 19 + TypeScript** ｜ **AI: DashScope / DeepSeek / Ollama** ｜ **License AGPL-3.0**
 
 ---
 
@@ -108,7 +104,6 @@ Conversations and their attachments share one lifetime: images and documents upl
 | Purpose | URL |
 | --- | --- |
 | Development | [http://youufis.oicp.net:8086](http://youufis.oicp.net:8086)  |
-| Deployment | [http://183.239.51.37:8086](http://183.239.51.37:8086)  |
 
 **Test accounts**
 
@@ -1642,12 +1637,14 @@ grant both open-source and commercial licences.
 - ✅ You may use, modify and distribute it freely, including deploying it inside a school;
 - ⚠️ If you modify it and **offer it over a network**, you must publish your modified source under the same licence;
 - ℹ️ Systems that only talk to SmartKBS through its API and are independent of it are not affected.
+- 🔑 Under either licence: for production use the bundled tldraw component requires a License Key obtained **by the deploying party** under its own terms (empty keys work for development/testing, keeping tldraw badge); the OpenMAIC access code is likewise provisioned by the deployer. Full list: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 ### Third-party components
 
 | Component | Licence | Notes |
 | --- | --- | --- |
 | tldraw SDK 5.1.1 (collaborative whiteboard / exploration canvas) | [tldraw licence](https://github.com/tldraw/tldraw/blob/main/LICENSE.md) | **Not open source** — source available, commercially licensed. The licence key is entered by whoever deploys the app under System settings → Credentials (installers ship none, and **empty is fine**: the board works and shows the tldraw badge). The watermark and licence enforcement are kept intact (hiding them with CSS/JS is prohibited by the licence); the verbatim licence ships at `frontend/dist/THIRD-PARTY-NOTICES/tldraw-LICENSE.md`. **This component is not covered by AGPL-3.0 — its own terms prevail.** |
+| OpenMAIC (interactive-classroom engine plugin) | [THU-MAIC/OpenMAIC](https://github.com/THU-MAIC/OpenMAIC) (MIT) | **Service integration only**: this repository contains and redistributes no OpenMAIC source or build output. The plugin calls its official cloud endpoint (open.maic.chat) with an access code, is off by default (zero external requests when disabled) and keeps to the upstream daily quota; ownership and use of imported lessons and artefacts follow the upstream terms of service. |
 
 Copyright © 2026 youufis (UNET)
 
@@ -1680,7 +1677,7 @@ Copyright © 2026 youufis (UNET)
 
 - 👨‍💻 **Author:** youufis (UNET)
 - 📧 **Contact:** [youufis@sina.com](mailto:youufis@sina.com)
-- 💬 **WeChat:** UNET-WX
 - 📄 **License:** [AGPL-3.0](LICENSE)
+- 🙏 **Acknowledgements:** [THU-MAIC OpenMAIC](https://github.com/THU-MAIC/OpenMAIC) (Tsinghua University, MIT — the interactive-classroom cloud engine) and [tldraw](https://tldraw.dev) (whiteboard engine, integrated under its own licence)
 
 The project is developed and maintained by one person, with its release rhythm shaped by real classroom use — that is where decisions such as "question bank before AI" and "no idle compute" come from. Open an issue or write an email for bugs and feature requests.

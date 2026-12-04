@@ -11,6 +11,11 @@ Copyright (C) 2026 youufis (UNET)　·　邮箱 youufis@sina.com　·　GitHub h
   如需在「不开源」的前提下商用部署（校内以外的销售、集成、SaaS 交付），请向著作权人取得商业许可。
   著作权人本人不受本 AGPL 条款约束，可同时向不同主体分别授予开源或商业许可。
 
+  本程序还包含或随附受第三方独立许可约束的组件（典型如 tldraw SDK 的编译产物，
+  许可原文随包见 frontend/dist/THIRD-PARTY-NOTICES/）。该等组件不适用本文件授予的
+  AGPL-3.0 许可；对它们的使用与再分发遵循各自条款，本文件不构成对其的再授权。
+  完整清单与说明见仓库根目录 THIRD-PARTY-NOTICES.md。
+
 Copyright (C) 2026 youufis (UNET) · E-mail youufis@sina.com · GitHub https://github.com/youufis (User ID 52397655)
 
   SmartKBS Teaching Platform — the copyright of this program belongs to the attributed entity above.
@@ -30,6 +35,12 @@ Copyright (C) 2026 youufis (UNET) · E-mail youufis@sina.com · GitHub https://g
   your own school), obtain a commercial licence from the copyright holder.
   The copyright holder is not bound by the AGPL terms and may grant both open-source and commercial
   licences to different parties concurrently.
+
+  This program also bundles or ships third-party components under separate licences
+  (notably the compiled tldraw SDK; verbatim licence texts are kept under
+  frontend/dist/THIRD-PARTY-NOTICES/). The AGPL grant below does not apply to, and
+  does not re-license, those components; their use and redistribution remain
+  governed by their own terms. See THIRD-PARTY-NOTICES.md in the repository root.
 
   This English notice is provided for convenience only; in case of any discrepancy, the Chinese notice
   above prevails. The GNU AGPL-3.0 text below is the official English version published by the FSF
