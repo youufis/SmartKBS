@@ -28,6 +28,8 @@
   "attachments": "Attachments: ",
   "noContent": "(No content)",
   "graded": "Graded {{n}}",
+  "scored": "Score {{n}}/100",
+  "scoredBest": "Best {{n}}/100",
   "advice": "Whole lesson: all stages are open—go at your own pace.",
   "teacherLive": "Teacher is on this stage",
   "more": "and {{n}} more",

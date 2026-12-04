@@ -1,6 +1,6 @@
 {
   "title": "课堂清单",
-  "liveNow": "正在上课",
+  "liveNow": "授课中",
   "progress": "必做",
   "refresh": "刷新",
   "lesson": "课堂",
@@ -28,6 +28,8 @@
   "attachments": "附件：",
   "noContent": "（无内容）",
   "graded": "已批改 {{n}}分",
+  "scored": "得分 {{n}}/100",
+  "scoredBest": "最高 {{n}}/100",
   "advice": "整节课为单位：所有环节都可以做，按自己的节奏完成即可。",
   "teacherLive": "老师正在讲",
   "more": "还有 {{n}} 个",

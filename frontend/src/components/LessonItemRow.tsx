@@ -7,6 +7,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import { resourceIcon } from '../utils/resourceType'
 import type { LessonItem } from '../api/lessonList'
+import { percentStatus } from '../utils/score'
 
 const { Text } = Typography
 
@@ -33,10 +34,15 @@ const STATUS_KEYS: Record<string, string> = {
   '已参与': 'statusJoined', '已投票': 'statusVoted', '已提交': 'statusCodeSubmitted', '未完成': 'statusUndone',
 }
 
+/** 成绩类条目的成绩文案：「得分 85/100」；考试重考取最高分时显示「最高 85/100」 */
+const SCORED_RE = /^(得分|最高) ([\d.]+)\/100$/
+
 function statusLabel(raw: string | undefined, t: (k: string, o?: Record<string, unknown>) => string): string {
   const s = String(raw || '')
   const m = s.match(/^已批改 (\d+)分$/)
   if (m) return t('graded', { n: m[1] })
+  const sc = s.match(SCORED_RE)
+  if (sc) return sc[1] === '最高' ? t('scoredBest', { n: sc[2] }) : t('scored', { n: sc[2] })
   const key = STATUS_KEYS[s]
   return key ? t(key) : s
 }
@@ -46,6 +52,9 @@ const LessonItemRow: React.FC<Props> = ({ item, onOpen, compact, readonly = fals
   const done = item.done
   const isActivity = item.type === 'activity'
   const canAct = !readonly && !done && !isActivity && (item.type === 'note' || !!item.url)
+  // 成绩类条目（作业/练习/考试/课堂测）统一按百分制着色，80/60 阈值与全站结果页一致
+  const scoredPct = done && item.score_pct != null ? Number(item.score_pct) : null
+  const pendingGrading = done && String(item.status_text || '').includes('等批改')
   return (
     <div
       style={{
@@ -72,7 +81,11 @@ const LessonItemRow: React.FC<Props> = ({ item, onOpen, compact, readonly = fals
       </div>
       {done ? (
         <div style={{ display: 'flex', gap: 4, alignItems: 'center', flex: 'none' }}>
-          <Tag color="success" style={{ marginInlineEnd: 0 }}>
+          <Tag
+            color={pendingGrading ? 'warning'
+              : scoredPct != null ? percentStatus(scoredPct) : 'success'}
+            style={{ marginInlineEnd: 0 }}
+          >
             <CheckCircleFilled /> {statusLabel(item.status_text, t) || t('statusDone')}
           </Tag>
           {(item.type === 'note' || !!item.url) && (
