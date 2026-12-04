@@ -324,8 +324,14 @@ def create_notification(recipient: str, type_: str, title: str, content: str = "
 
 
 def notify_users(usernames: list[str], type_: str, title: str, content: str = "", related_link: str = "",
-                 source_type: str = "", source_id: str = "", payload: str = ""):
-    """批量通知多个用户（使用批量插入优化性能，会检查类型是否启用）"""
+                 source_type: str = "", source_id: str = "", payload: str = "",
+                 merge_unread: bool = False):
+    """批量通知多个用户（使用批量插入优化性能，会检查类型是否启用）。
+
+    merge_unread=True 时，若同一 type/source_type/source_id 在该用户下已有**未读**通知，
+    则原地更新那一条（更新标题/正文/时间），不再堆叠新行 —— 用于「同一节课反复开课/重开」
+    这类场景，学生通知里始终只有最新一条，按班合并、避免刷屏。
+    """
     _warn_missing_source("notify_users", type_, source_type, title)
     if not usernames:
         return
@@ -334,13 +340,43 @@ def notify_users(usernames: list[str], type_: str, title: str, content: str = ""
         logger.info(f"[通知] 类型 {type_} 未在系统配置(通知类型)中启用, "
                     f"本次未投递 {len(usernames)} 人: {title[:40]}")
         return
-    dup = _already_notified(list(usernames), type_, title, content, source_type, source_id)
-    if dup:
-        logger.info(f"[通知] 窗口内已投递过 {len(dup)} 人, 本次跳过: {title[:40]}")
-        usernames = [u for u in usernames if u not in dup]
-    if not usernames:
-        return
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    usernames = list(dict.fromkeys(usernames))
+    if merge_unread and source_type and source_id:
+        # 按 (type, source, id) 合并未读：同一节课只保留一条，内容更新为最新一次
+        existing: set[str] = set()
+        for i in range(0, len(usernames), 400):
+            part = usernames[i:i + 400]
+            ph = ",".join("?" for _ in part)
+            try:
+                for r in execute_query(
+                        f"SELECT recipient_username FROM notifications "
+                        f"WHERE type=? AND source_type=? AND source_id=? AND is_read=0 "
+                        f"AND recipient_username IN ({ph})",
+                        tuple([type_, source_type, source_id] + part)):
+                    existing.add(str(r[0]))
+            except Exception as e:
+                logger.warning(f"[通知] 合并检查失败: {e}")
+        if existing:
+            try:
+                execute_batch([
+                    ("UPDATE notifications SET title=?, content=?, related_link=?, created_at=? "
+                     "WHERE recipient_username=? AND type=? AND source_type=? AND source_id=? AND is_read=0",
+                     (title, content, related_link, now, u, type_, source_type, source_id))
+                    for u in existing])
+            except Exception as e:
+                logger.warning(f"[通知] 合并更新失败: {e}")
+            usernames = [u for u in usernames if u not in existing]
+        if not usernames:
+            logger.info(f"[通知] 已合并到未读通知 {len(existing)} 人: {title[:40]}")
+            return
+    else:
+        dup = _already_notified(list(usernames), type_, title, content, source_type, source_id)
+        if dup:
+            logger.info(f"[通知] 窗口内已投递过 {len(dup)} 人, 本次跳过: {title[:40]}")
+            usernames = [u for u in usernames if u not in dup]
+        if not usernames:
+            return
     sql = """INSERT INTO notifications
              (recipient_username, type, title, content, related_link, is_read, created_at, source_type, source_id, payload)
              VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)"""
@@ -364,6 +400,7 @@ def notify_users_by_scope(
     target_users: str = "",
     source_type: str = "",
     source_id: str = "",
+    merge_unread: bool = False,
 ):
     """
     根据目标范围参数向对应的学生发送通知
@@ -382,7 +419,8 @@ def notify_users_by_scope(
         return
 
     usernames = [s["username"] for s in students]
-    notify_users(usernames, type_, title, content, related_link, source_type=source_type, source_id=source_id)
+    notify_users(usernames, type_, title, content, related_link, source_type=source_type, source_id=source_id,
+                 merge_unread=merge_unread)
 
 
 # ── 通知 API ──

@@ -1,13 +1,13 @@
-/** 教师 · 本节课清单编排台（环节 + 条目 + 发布 + 授课推进） */
+/** 教师 · 课堂清单编排台（环节 + 条目 + 发布 + 授课控制） */
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  Alert, AutoComplete, Button, Card, Checkbox, Drawer, Empty, Input, InputNumber, Modal,
-  Pagination, Popconfirm, Progress, Radio, Select, Space, Tabs, Tag, Tooltip,
+  Alert, AutoComplete, Button, Card, Checkbox, Drawer, Empty, Grid, Input, InputNumber, Modal,
+  Pagination, Popconfirm, Progress, Radio, Select, Space, Table, Tabs, Tag, Tooltip,
 } from 'antd'
 import {
   ArrowDownOutlined, ArrowUpOutlined, CopyOutlined, DeleteOutlined, EditOutlined,
   LinkOutlined, PlayCircleFilled, PlusOutlined, ReloadOutlined, RobotOutlined,
-  SearchOutlined, SettingOutlined, TeamOutlined, ExpandAltOutlined, CloseOutlined,
+  SearchOutlined, SettingOutlined, TeamOutlined, ExpandAltOutlined, CloseOutlined, HistoryOutlined,
 } from '@ant-design/icons'
 import ActivityScopeSelector, { type ActivityScopeValue } from '../components/ActivityScopeSelector'
 import KnowledgePointSelect, { loadKnowledgePoints } from '../components/KnowledgePointSelect'
@@ -31,6 +31,11 @@ interface EditorState {
   stages: StageDraft[]
   items: ItemDraft[]
   status: '' | 'draft' | 'active' | 'closed'
+}
+
+const AUDIT_LABELS: Record<string, string> = {
+  create: '新建', update: '编辑', publish: '发布', start: '开始授课',
+  end: '结束授课', close: '结课', clone: '克隆', delete: '删除',
 }
 
 const KP_TYPE_LABELS: Record<string, string> = {
@@ -67,6 +72,8 @@ const LessonAdminPage: React.FC = () => {
   const { subjects, defaultSubject } = useSubjectOptions()
   const user = useAuthStore((s) => s.user)
   const isAdmin = user?.role === 'admin'
+  const screens = Grid.useBreakpoint()
+  const narrow = screens.lg === false
 
   const [lists, setLists] = useState<ManageList[]>([])
   const [loading, setLoading] = useState(true)
@@ -93,6 +100,11 @@ const LessonAdminPage: React.FC = () => {
   const [itemEdit, setItemEdit] = useState<{ idx: number; title: string; instruction: string; minutes: number; required: boolean; done_kind: string } | null>(null)
   const [stageAdd, setStageAdd] = useState<{ type: StageType; name: string; minutes: number } | null>(null)
   const [dragIdx, setDragIdx] = useState<number | null>(null)
+  const [dragItemIdx, setDragItemIdx] = useState<number | null>(null)
+  const [selItems, setSelItems] = useState<Set<number>>(new Set())
+  const [auditOpen, setAuditOpen] = useState(false)
+  const [auditRows, setAuditRows] = useState<api.AuditRow[]>([])
+  const [auditBusy, setAuditBusy] = useState(false)
   const [railWide, setRailWide] = useState<boolean>(() => {
     try { return localStorage.getItem('lesson_rail_wide') === '1' } catch { return false }
   })
@@ -293,6 +305,51 @@ const LessonAdminPage: React.FC = () => {
     items[other.i] = tmp
     setEditor({ ...editor, items })
   }
+
+  const toggleSel = (idx: number) => {
+    setSelItems((prev) => { const n = new Set(prev); if (n.has(idx)) n.delete(idx); else n.add(idx); return n })
+  }
+  const clearSel = () => setSelItems(new Set())
+
+  /** 批量移到目标环节（追加到该环节末尾） */
+  const moveItemsToStage = (idxs: number[], target: number) => {
+    if (!editor || !idxs.length) return
+    const set = new Set(idxs)
+    const stay = editor.items.filter((_, i) => !set.has(i))
+    const moving = editor.items.filter((_, i) => set.has(i)).map((it) => ({ ...it, stage_idx: target }))
+    setEditor({ ...editor, items: [...stay, ...moving] })
+    clearSel()
+  }
+
+  const setSelectedRequired = (required: boolean) => {
+    if (!editor || !selItems.size) return
+    setEditor({ ...editor, items: editor.items.map((it, i) => (selItems.has(i) ? { ...it, required: required ? 1 : 0 } : it)) })
+    clearSel()
+  }
+
+  const deleteSelected = () => {
+    if (!editor || !selItems.size) return
+    setEditor({ ...editor, items: editor.items.filter((_, i) => !selItems.has(i)) })
+    clearSel()
+  }
+
+  const reorderItem = (from: number, to: number) => {
+    if (!editor || from === to) return
+    const arr = editor.items.slice()
+    const [m] = arr.splice(from, 1)
+    arr.splice(to, 0, m)
+    setEditor({ ...editor, items: arr })
+  }
+
+  const openAudit = async () => {
+    if (!editor?.id) return
+    setAuditOpen(true); setAuditBusy(true)
+    try { const { audit } = await api.getAudit(editor.id); setAuditRows(audit || []) }
+    catch { setAuditRows([]); message.error(t('记录加载失败')) }
+    finally { setAuditBusy(false) }
+  }
+
+  useEffect(() => { setSelItems(new Set()); setDragItemIdx(null) }, [editor?.id])
 
   const appendItem = (it: Omit<ItemDraft, 'stage_idx'>) => {
     if (!editor) return
@@ -806,10 +863,11 @@ const LessonAdminPage: React.FC = () => {
       <Drawer
         open={!!editor}
         onClose={() => setEditor(null)}
-        size={1080}
+        size={narrow ? '100vw' : 1080}
         title={editor?.id ? t('编辑清单') : t('新建清单')}
         extra={editor && (
           <Space>
+            {editor.id && <Button icon={<HistoryOutlined />} onClick={openAudit}>{t('记录')}</Button>}
             {aiUndo && <Button onClick={undoAiApply}>{t('撤销 AI')}</Button>}
             <Button icon={<RobotOutlined />} onClick={() => { setAiIdea(''); setAiDraft(null); setAiRec([]); setAiQuery(''); setAiOpen(true) }}>{t('AI 生成')}</Button>
             <Button onClick={() => setEditor(null)}>{t('取消')}</Button>
@@ -849,8 +907,9 @@ const LessonAdminPage: React.FC = () => {
                 onClick={runAiNote}>✨ AI 生成</Button>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: `${railWide ? 360 : 280}px 1fr 230px`, gap: 12, alignItems: 'start' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: narrow ? '1fr' : `${railWide ? 360 : 280}px 1fr 230px`, gap: 12, alignItems: 'start' }}>
               {/* 环节 */}
+              {!narrow && (
               <Card
                 size="small"
                 title={(
@@ -875,13 +934,24 @@ const LessonAdminPage: React.FC = () => {
                     draggable
                     onDragStart={() => setDragIdx(i)}
                     onDragOver={(e) => e.preventDefault()}
-                    onDrop={() => { if (dragIdx !== null && dragIdx !== i) moveStage(dragIdx, i); setDragIdx(null) }}
+                    onDrop={() => {
+                      if (dragItemIdx !== null) {
+                        const ids = selItems.has(dragItemIdx) ? Array.from(selItems) : [dragItemIdx]
+                        moveItemsToStage(ids, i)
+                        setDragItemIdx(null)
+                        return
+                      }
+                      if (dragIdx !== null && dragIdx !== i) moveStage(dragIdx, i)
+                      setDragIdx(null)
+                    }}
                     onClick={() => setStageIdx(i)}
                     style={{
                       display: 'flex', alignItems: 'center', gap: 2, padding: '3px 4px', marginBottom: 4,
                       border: `1px solid ${i === stageIdx ? 'var(--primary-color)' : 'var(--border-color, #f0f0f0)'}`,
                       borderRadius: 8, cursor: 'pointer',
-                      background: i === stageIdx ? 'var(--primary-color)0d' : '#fff',
+                      background: i === stageIdx
+                        ? 'color-mix(in srgb, var(--primary-color) 8%, transparent)'
+                        : 'var(--bg-container, #fff)',
                       opacity: dragIdx === i ? 0.4 : 1,
                     }}
                   >
@@ -909,6 +979,7 @@ const LessonAdminPage: React.FC = () => {
                   加环节
                 </Button>
               </Card>
+              )}
 
               {/* 当前环节条目 */}
               <Card
@@ -934,13 +1005,57 @@ const LessonAdminPage: React.FC = () => {
                   </Space>
                 )}
               >
+                {narrow && (
+                  <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+                    <Select size="small" style={{ flex: 1 }} value={stageIdx} onChange={setStageIdx}
+                      options={editor.stages.map((st, i) => ({
+                        label: `${STAGE_TYPE_META[st.type]?.emoji || '🧩'} ${st.name}`, value: i,
+                      }))} />
+                    <Button size="small" icon={<PlusOutlined />} onClick={() => setStageAdd({ type: 'custom', name: '', minutes: 5 })}>
+                      {t('加环节')}
+                    </Button>
+                  </div>
+                )}
+                {selItems.size > 0 && (
+                  <div style={{
+                    display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8, padding: '6px 8px',
+                    background: 'color-mix(in srgb, var(--primary-color) 8%, transparent)', borderRadius: 8, fontSize: 12,
+                  }}>
+                    <span>{t('已选 {{n}} 项', { n: selItems.size })}</span>
+                    <Select size="small" style={{ width: 160 }} key={selItems.size} placeholder={t('移到环节…')}
+                      options={editor.stages.map((st, i) => ({
+                        label: `${STAGE_TYPE_META[st.type]?.emoji || '🧩'} ${st.name}`, value: i,
+                      }))}
+                      onChange={(v) => moveItemsToStage(Array.from(selItems), Number(v))} />
+                    <Button size="small" onClick={() => setSelectedRequired(true)}>{t('设为必做')}</Button>
+                    <Button size="small" onClick={() => setSelectedRequired(false)}>{t('设为选做')}</Button>
+                    <Button size="small" danger onClick={deleteSelected}>{t('删除')}</Button>
+                    <Button size="small" type="link" onClick={clearSel}>{t('清空选择')}</Button>
+                  </div>
+                )}
                 {stageItems.length === 0 && (
                   <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="这个环节还没有条目">
                     <Button type="primary" size="small" onClick={() => setPickOpen(true)}>{t('从资源库添加')}</Button>
                   </Empty>
                 )}
                 {stageItems.map(({ it, idx }) => (
-                  <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 8px', border: '1px solid var(--border-color, #f0f0f0)', borderRadius: 8, marginBottom: 6 }}>
+                  <div key={idx}
+                    draggable
+                    onDragStart={(e) => { setDragItemIdx(idx); e.dataTransfer.effectAllowed = 'move' }}
+                    onDragEnd={() => setDragItemIdx(null)}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault()
+                      if (dragItemIdx !== null && dragItemIdx !== idx) reorderItem(dragItemIdx, idx)
+                      setDragItemIdx(null)
+                    }}
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: 6, padding: '7px 8px', borderRadius: 8, marginBottom: 6,
+                      border: `1px solid ${selItems.has(idx) ? 'var(--primary-color)' : 'var(--border-color, #f0f0f0)'}`,
+                      background: selItems.has(idx) ? 'color-mix(in srgb, var(--primary-color) 7%, transparent)' : undefined,
+                      opacity: dragItemIdx === idx ? 0.4 : 1,
+                    }}>
+                    <Checkbox checked={selItems.has(idx)} onChange={() => toggleSel(idx)} />
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {it.title || `（${KP_TYPE_LABELS[it.resource_type] || it.resource_type}）`}
@@ -967,6 +1082,7 @@ const LessonAdminPage: React.FC = () => {
               </Card>
 
               {/* 快捷添加 */}
+              {!narrow && (
               <Card size="small" title={t('＋ 添加')}>
                 <Space orientation="vertical" style={{ width: '100%' }} size={6}>
                   <Button block size="small" icon={<SearchOutlined />} onClick={() => setPickOpen(true)}>{t('资源库检索')}</Button>
@@ -978,6 +1094,7 @@ const LessonAdminPage: React.FC = () => {
                   提示：条目可跨环节移动；同一资源可多次使用但各自计数。
                 </div>
               </Card>
+              )}
             </div>
           </div>
         )}
@@ -1201,6 +1318,25 @@ const LessonAdminPage: React.FC = () => {
         ))}
         <Button block type="dashed" icon={<PlusOutlined />}
           onClick={() => setTplStages((arr) => [...arr, { type: 'custom', name: t('新环节'), minutes: 5 }])}>{t('加环节')}</Button>
+      </Modal>
+
+      {/* 操作记录（编辑审计） */}
+      <Modal open={auditOpen} title={t('操作记录')} width={640} footer={null}
+        onCancel={() => setAuditOpen(false)}>
+        <Table
+          size="small" loading={auditBusy} dataSource={auditRows}
+          rowKey={(r) => `${r.created_at}|${r.actor}|${r.action}`}
+          pagination={{ pageSize: 8, hideOnSinglePage: true }}
+          locale={{ emptyText: t('暂无记录') }}
+          columns={[
+            { title: t('时间'), dataIndex: 'created_at', width: 150 },
+            { title: t('动作'), dataIndex: 'action', width: 90,
+              render: (v: string) => t(AUDIT_LABELS[v] || v) },
+            { title: t('操作人'), dataIndex: 'actor_name', width: 100,
+              render: (v: string, r: api.AuditRow) => v || r.actor },
+            { title: t('说明'), dataIndex: 'detail' },
+          ]}
+        />
       </Modal>
 
       {/* AI 生成 */}

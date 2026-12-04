@@ -332,3 +332,17 @@ export async function getCurrentVersions(): Promise<{ versions: Record<string, n
   const { data } = await apiClient.get('/api/lesson-lists/current/version')
   return data
 }
+
+
+export interface AuditRow {
+  actor: string
+  actor_name: string
+  action: string
+  detail: string
+  created_at: string
+}
+
+export async function getAudit(listId: string): Promise<{ list_id: string; audit: AuditRow[] }> {
+  const { data } = await apiClient.get(`/api/lesson-lists/${encodeURIComponent(listId)}/audit`)
+  return data
+}

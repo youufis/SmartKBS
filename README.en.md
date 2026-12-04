@@ -1394,8 +1394,11 @@ pip install -r requirements.txt -i https://mirrors.aliyun.com/pypi/simple/
 # Option 1: run directly
 python backend/main.py
 
-# Option 2: run with Uvicorn (dev mode, hot reload)
-python -m uvicorn backend.main:app --host 0.0.0.0 --port 8086 --reload
+# Option 2: dev mode with auto-restart on backend changes (recommended)
+python backend/dev_server.py
+
+# Or plain Uvicorn (on Windows the background threads can stall --reload at "Reloading…")
+python -m uvicorn backend.main:app --host 0.0.0.0 --port 8086 --reload --timeout-graceful-shutdown 3
 ```
 
 The backend listens on `http://localhost:8086` by default (override with the `SMARTKB_PORT` environment variable or the `--port` flag; `python backend/main.py` reads the former) and serves the prebuilt frontend in `frontend/dist`, so no extra setup is needed.
