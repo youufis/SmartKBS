@@ -1,4 +1,4 @@
-﻿# SmartKBS — 智慧教学平台
+# SmartKBS — 智慧教学平台
 
 > **🌐 [中文](README.md) | [English](README.en.md)**
 >
@@ -15,11 +15,7 @@
 >
 > 基于 **FastAPI + React** 构建，接入阿里云 DashScope（通义千问 / 通义万相）、DeepSeek 与本地 Ollama 引擎（云端/混合/本地三档）；SSE 流式输出与 WebSocket 实时链路支撑课堂并发，数据全部落在本地 SQLite 与本地目录，可完全离线部署。
 
-![版本](https://img.shields.io/badge/版本-9.4.0-blue)
-![后端](https://img.shields.io/badge/后端-FastAPI-green)
-![前端](https://img.shields.io/badge/前端-React%2019%20%2B%20TypeScript-blue)
-![AI](https://img.shields.io/badge/AI-DashScope%20%7C%20DeepSeek%20%7C%20Ollama-orange)
-![许可证](https://img.shields.io/badge/许可证-AGPL--3.0-red)
+**版本 9.4.0** ｜ **后端 FastAPI** ｜ **前端 React 19 + TypeScript** ｜ **AI 引擎 DashScope / DeepSeek / Ollama** ｜ **许可证 AGPL-3.0**
 
 ---
 
@@ -108,7 +104,6 @@ AI 能力经统一调用服务接入，按优先级自动接管、逐级降级�
 | 用途 | 地址 |
 | --- | --- |
 | 开发环境 | [http://youufis.oicp.net:8086](http://youufis.oicp.net:8086)  |
-| 部署环境 | [http://183.239.51.37:8086](http://183.239.51.37:8086) |
 
 **测试账号**
 
@@ -1632,12 +1627,14 @@ SmartKBS/
 - ✅ 可自由使用、修改、分发，校内直接部署不受限制；
 - ⚠️ 若修改本系统后**通过网络对外提供服务**，须以相同许可证公开你的修改源码；
 - ℹ️ 独立于本项目、仅通过接口通信的自有系统不受此约束。
+- 🔑 无论开源还是商业授权：仓库捆绑的 tldraw 组件在**生产部署**时须由部署方按其许可自行取得 License Key（开发/测试留空可用，届时保留其自带提示）；OpenMAIC 云接口的访问码同样由部署方自行申请。第三方组件完整清单见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
 
 ### 第三方组件
 
 | 组件 | 许可 | 说明 |
 | --- | --- | --- |
 | tldraw SDK 5.1.1（协作白板 / 探索画布） | [tldraw license](https://github.com/tldraw/tldraw/blob/main/LICENSE.md) | **非开源**：源码可见但按商业授权。授权 key 由部署者在「系统配置 → 接入凭证」自行填写（安装包不内置，**可不填**，白板照常可用并显示 tldraw 自带提示）；按条款要求保留其水印与授权校验，不得用 CSS/JS 遮蔽；许可原文随包在 `frontend/dist/THIRD-PARTY-NOTICES/tldraw-LICENSE.md`。**该组件不受 AGPL-3.0 覆盖，其自身条款优先。** |
+| OpenMAIC（互动课堂 · 外部引擎插件） | [THU-MAIC/OpenMAIC](https://github.com/THU-MAIC/OpenMAIC)（MIT） | **仅服务集成**：本仓库不包含、不再分发 OpenMAIC 的任何源码或构建产物；「互动课堂」插件仅凭访问码调用其官方云端接口（open.maic.chat），默认关闭、关闭态零外部请求，日额度与并发对齐上游政策；导入云端课堂正文与课件产物的权属及使用遵循其服务条款。 |
 
 Copyright © 2026 youufis (UNET)
 
@@ -1678,7 +1675,7 @@ Copyright © 2026 youufis (UNET)
 
 - 👨‍💻 **作者：** youufis (UNET)
 - 📧 **联系：** [youufis@sina.com](mailto:youufis@sina.com)
-- 💬 **微信：** UNET-WX
 - 📄 **许可证：** [AGPL-3.0](LICENSE)
+- 🙏 **致谢：** [THU-MAIC OpenMAIC](https://github.com/THU-MAIC/OpenMAIC)（清华大学，MIT，互动课堂云端引擎）与 [tldraw](https://tldraw.dev)（白板引擎，按其许可集成）
 
 项目由个人独立开发维护，迭代以真实课堂反馈为驱动 —— 版本节奏、功能取舍、乃至「按需调用不烧钱」这类设计，都来自一线使用中的问题。遇到 bug 或有想加的功能，欢迎开 Issue 或邮件联系。
