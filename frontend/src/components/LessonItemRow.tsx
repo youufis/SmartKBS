@@ -21,6 +21,8 @@ interface Props {
   item: LessonItem
   onOpen: (item: LessonItem) => void
   compact?: boolean
+  /** 历史/预览只读：不提供参与动作，仅可查看已完成内容 */
+  readonly?: boolean
 }
 
 const STATUS_KEYS: Record<string, string> = {
@@ -39,11 +41,11 @@ function statusLabel(raw: string | undefined, t: (k: string, o?: Record<string, 
   return key ? t(key) : s
 }
 
-const LessonItemRow: React.FC<Props> = ({ item, onOpen, compact }) => {
+const LessonItemRow: React.FC<Props> = ({ item, onOpen, compact, readonly = false }) => {
   const { t } = useTranslation('lessonList')
   const done = item.done
   const isActivity = item.type === 'activity'
-  const canAct = !done && !isActivity && (item.type === 'note' || !!item.url)
+  const canAct = !readonly && !done && !isActivity && (item.type === 'note' || !!item.url)
   return (
     <div
       style={{

@@ -747,6 +747,7 @@ class ItemIn(BaseModel):
 
 
 class SaveListRequest(BaseModel):
+    version: int | None = None
     subject: str = ""
     title: str
     note: str = ""
@@ -873,6 +874,8 @@ async def update_list(list_id: str, req: SaveListRequest, request: Request):
     _assert_owner(row, user)
     if row["status"] == "closed":
         raise HTTPException(status_code=400, detail="已结课的清单不可编辑，请克隆后再改")
+    if req.version is not None and int(req.version) != int(row["version"]):
+        raise HTTPException(status_code=409, detail="清单已被更新，请刷新后重试")
     _save(list_id, req, user)
     if req.publish:
         await _broadcast_live(list_id, 0, 0, "publish")
@@ -1168,7 +1171,20 @@ async def delete_list(list_id: str, request: Request):
     if not row:
         raise HTTPException(status_code=404, detail="清单不存在")
     _assert_owner(row, user)
-    # 2026-12-03：进行中的清单也允许删除（误发时不必先结课）；前端二次确认。
+    # 进行中的清单允许删除；若学生可能已看到，先发“已取消”通知
+    if row.get("status") == "active" and str(row.get("live_started_at") or ""):
+        try:
+            from backend.api.notification_router import notify_users_by_scope
+            notify_users_by_scope(
+                row["creator_username"], "lesson",
+                f"课堂清单已取消：{row['title']}",
+                "老师撤回了本节课的课堂清单。",
+                related_link="/lesson-list",
+                target_scope=row["target_scope"], target_grade=row["target_grade"],
+                target_class=row["target_class"], target_users=row["target_users"],
+                source_type="lesson_cancel", source_id=list_id)
+        except Exception as e:
+            logger.warning(f"[lesson-list] 取消通知失败: {e}")
     with get_transaction() as conn:
         c = conn.cursor()
         c.execute("SELECT id FROM lesson_list_items WHERE list_id=?", (list_id,))
@@ -1225,11 +1241,18 @@ async def list_progress(list_id: str, request: Request):
         target_grade=row["target_grade"], target_class=row["target_class"],
         target_users=row["target_users"]) or []
     req_total, students, item_done_count, _dm = _progress_compute(row, items, roster)
+    try:
+        rewarded = int(execute_query(
+            "SELECT COUNT(*) FROM activity_rewards WHERE activity_type='lesson' AND activity_id=?",
+            (list_id,))[0][0])
+    except Exception:
+        rewarded = 0
     return {
         "list_id": list_id,
         "expected_count": len(students),
         "truncated": False,
         "finished_count": sum(1 for x in students if x["finished"]),
+        "rewarded_count": rewarded,
         "items": [{"item_id": int(it["id"]), "title": it.get("title") or "",
                    "done_count": item_done_count.get(int(it["id"]), 0)} for it in items],
         "students": students,

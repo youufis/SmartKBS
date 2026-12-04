@@ -55,5 +55,8 @@
   "noteHint": "Note content, tap to read",
   "aboutMinutes": " · ~{{n}} min",
   "note": "Note",
-  "rewardEarned": "+{{n}} pts"
+  "rewardEarned": "+{{n}} pts",
+  "searchPh": "Search title / teacher…",
+  "allSubjects": "All subjects",
+  "updatedAt": "Updated {{time}}"
 }
