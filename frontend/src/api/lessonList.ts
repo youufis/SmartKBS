@@ -65,6 +65,7 @@ export interface ManageList {
   closed_at: string
   created_at: string
   updated_at: string
+  sort_order?: number
   stage_count: number
   item_count: number
   required_count: number
@@ -140,6 +141,11 @@ export async function markItemDone(itemId: number, done = true) {
 
 export async function getManage(): Promise<{ lists: ManageList[] }> {
   const { data } = await apiClient.get('/api/lesson-lists/manage')
+  return data
+}
+
+export async function reorderLists(ids: string[]) {
+  const { data } = await apiClient.post('/api/lesson-lists/manage/reorder', { ids })
   return data
 }
 

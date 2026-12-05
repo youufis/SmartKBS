@@ -818,6 +818,11 @@ def init_db():
                 pass
 
             _ensure_column(c, "lesson_lists", "auto_minutes", "INTEGER")
+            _ensure_column(c, "lesson_lists", "sort_order", "INTEGER")
+            try:
+                c.execute("UPDATE lesson_lists SET sort_order=0 WHERE sort_order IS NULL")
+            except sqlite3.OperationalError:
+                pass
             try:
                 c.execute("UPDATE lesson_lists SET auto_minutes=NULL WHERE auto_minutes=0")
             except sqlite3.OperationalError:

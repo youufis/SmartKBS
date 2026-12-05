@@ -28,6 +28,7 @@ import { useTranslation } from 'react-i18next'
 import apiClient from '../api/client'
 
 export interface KpOption {
+  id?: number
   value: string
   label: string
   subject: string
@@ -47,7 +48,7 @@ export function flattenKnowledgePoints(courses: any[]): KpOption[] {
         const name = String(kp?.name || '').trim()
         if (!name || seen.has(name)) continue
         seen.add(name)
-        out.push({ value: name, label: `${name}（${courseName}）`, subject })
+        out.push({ id: Number(kp?.id) || undefined, value: name, label: `${name}（${courseName}）`, subject })
       }
     }
   }

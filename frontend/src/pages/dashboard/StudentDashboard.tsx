@@ -6,7 +6,7 @@ import { Button, Col, Empty, Row } from 'antd'
 import {
   CheckCircleOutlined, FireOutlined, RiseOutlined, TrophyOutlined,
 } from '@ant-design/icons'
-import { computeTodayDone, computeTodayMust, computeWeeklyDone, pickEncouragement } from './encourage'
+import { computeTodayDone, computeTodayMust, computeWeeklyDone } from './encourage'
 import { getTaskTodo, type TaskTodoResponse } from '../../api/taskTodo'
 import { useCompanionStore } from '../../stores/companionStore'
 import { useDashboardData } from './useDashboardData'
@@ -61,21 +61,10 @@ const StudentDashboard: React.FC = () => {
 
   // 逾期/紧急随时间走动（原来在数据回调里算一次，长开页面冻结）
   const now = useNow()
-  /** 降噪口径（与任务清单一致）：今天要做 N / 本周完成 X / 鼓励句 */
+  /** 降噪口径（与任务清单一致）：今天要做 N / 本周完成 X / 今日完成 X */
   const todayMust = useMemo(() => (todo ? computeTodayMust(todo.items, now) : 0), [todo, now])
   const weekly = useMemo(() => computeWeeklyDone(todo, now), [todo, now])
   const todayDone = useMemo(() => computeTodayDone(todo, now), [todo, now])
-  const enc = useMemo(() => (todo && summary ? pickEncouragement({
-    todayMust,
-    activeTotal: todo.items.filter((i) => i.status !== 'completed').length,
-    weeklyDone: weekly.thisWeek,
-    streak: summary.streak_days ?? 0,
-    titleProgress: summary.title_progress ?? 0,
-    nextTitle: summary.next_title_name,
-    wrongPending: summary.wrong_book_pending ?? 0,
-    wrongTotal: summary.wrong_book_total ?? 0,
-    approvedAnswers: summary.my_approved_answers_count ?? 0,
-  }) : null), [todo, summary, todayMust, weekly])
 
   if (loading) return <DashboardSkeleton isStudent />
   if (!summary) return (
@@ -91,12 +80,12 @@ const StudentDashboard: React.FC = () => {
       <WelcomeBanner summary={summary} todoTotal={todoTotal} isStudent isTeacher={false} isAdmin={false} />
       <RefreshHint updatedAt={updatedAt} refreshing={refreshing} onRefresh={refresh} />
 
-      {/* 今日要事 + "我的进展"四卡（2×2）占左列，成长档案占右列：
-          四卡上移填掉"今日要事只露 3 行"后的大块空白，左右两列高度自然对齐 */}
+      {/* 课堂清单 + 今日要事条 + "我的进展"四卡（2×2）占左列，成长档案占右列：
+          今日要事压成一行后不再占版面，明细交给任务清单页，首屏留给进展数据 */}
       <Row gutter={[16, 16]} align="stretch" className="dash-stagger" style={{ marginBottom: 16 }}>
         <Col xs={24} lg={16}>
           <LessonEntryCard />
-          <TodoFocusCard todo={todo} loading={todoLoading} todayMust={todayMust} enc={enc} />
+          <TodoFocusCard loading={todoLoading} todayMust={todayMust} />
           <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
             {/* 今日完成：与"今天要做 N 项"徽标形成投入→产出闭环，不再重复库存数 */}
             <StatCard

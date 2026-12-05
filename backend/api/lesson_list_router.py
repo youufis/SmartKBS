@@ -68,7 +68,7 @@ def _audit(list_id: str, title: str, user: dict[str, Any], action: str, detail: 
 
 def _row_to_list(row: dict[str, Any]) -> dict[str, Any]:
     out = dict(row)
-    for k in ("course_id", "current_stage_id", "version"):
+    for k in ("course_id", "current_stage_id", "version", "sort_order"):
         try:
             out[k] = int(out.get(k) or 0)
         except (TypeError, ValueError):
@@ -993,12 +993,12 @@ async def manage_lists(request: Request):
         rows = execute_query_dict(
             """SELECT * FROM lesson_lists
                ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'draft' THEN 1 ELSE 2 END,
-                        updated_at DESC, created_at DESC LIMIT 100""")
+                        COALESCE(sort_order,0) ASC, updated_at DESC, created_at DESC LIMIT 100""")
     else:
         rows = execute_query_dict(
             """SELECT * FROM lesson_lists WHERE creator_username=?
                ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'draft' THEN 1 ELSE 2 END,
-                        updated_at DESC, created_at DESC LIMIT 100""",
+                        COALESCE(sort_order,0) ASC, updated_at DESC, created_at DESC LIMIT 100""",
             (user["username"],))
     rows = [_row_to_list(r) for r in rows]
     ids = [r["id"] for r in rows]
@@ -1033,6 +1033,38 @@ async def manage_lists(request: Request):
             d["student_count"] = 0
         out.append(d)
     return {"lists": out}
+
+
+class ReorderBody(BaseModel):
+    ids: list[str] = []
+
+
+@router.post("/manage/reorder", summary="清单拖拽排序（按传入顺序写 sort_order）")
+async def reorder_lists(body: ReorderBody, request: Request):
+    """教师/管理员拖动卡片后调用；只改展示顺序，不动 updated_at（避免排序后卡片显示"刚更新"）。"""
+    user = get_current_user(request)
+    if not _can_manage(user):
+        raise HTTPException(status_code=403, detail="仅教师和管理员可调整顺序")
+    ids = [str(x) for x in (body.ids or [])]
+    if not ids:
+        return {"ok": True, "n": 0}
+    if len(ids) > 200:
+        raise HTTPException(status_code=400, detail="一次最多调整 200 条")
+    uniq = list(dict.fromkeys(ids))
+    ph = ",".join("?" for _ in uniq)
+    rows = execute_query_dict(
+        f"SELECT id, creator_username FROM lesson_lists WHERE id IN ({ph})", tuple(uniq))
+    by_id = {str(r["id"]): r for r in rows}
+    if len(by_id) != len(uniq):
+        raise HTTPException(status_code=400, detail="包含不存在或不可见的清单")
+    if not _is_admin(user):
+        if any(str(r["creator_username"]) != user["username"] for r in rows):
+            raise HTTPException(status_code=403, detail="只能调整自己的清单顺序")
+    with get_transaction() as conn:
+        c = conn.cursor()
+        for i, lid in enumerate(uniq):
+            c.execute("UPDATE lesson_lists SET sort_order=? WHERE id=?", ((i + 1) * 10, lid))
+    return {"ok": True, "n": len(uniq)}
 
 
 @router.post("", summary="创建清单（整单保存）")
@@ -1152,16 +1184,19 @@ def _save(list_id: str | None, req: SaveListRequest, user: dict[str, Any]) -> st
         c = conn.cursor()
         if list_id is None:
             list_id = f"ll_{user['username']}_{int(time.time())}_{uuid.uuid4().hex[:8]}"
+            c.execute("SELECT COALESCE(MAX(sort_order),0)+1 FROM lesson_lists WHERE creator_username=?",
+                      (user["username"],))
+            next_order = int(c.fetchone()[0] or 1)
             c.execute(
                 """INSERT INTO lesson_lists
                    (id, creator_username, subject, title, note, course_id, kp_ids,
                     target_scope, target_grade, target_class, target_users,
-                    status, version, created_at, updated_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,'draft',1,?,?)""",
+                    status, version, sort_order, created_at, updated_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,'draft',1,?,?,?)""",
                 (list_id, user["username"], str(req.subject or "").strip(), title,
                  str(req.note or ""), int(req.course_id or 0), str(req.kp_ids or ""),
                  req.target_scope, req.target_grade, req.target_class, req.target_users,
-                 now, now))
+                 next_order, now, now))
         else:
             c.execute(
                 """UPDATE lesson_lists SET subject=?, title=?, note=?, course_id=?, kp_ids=?,
@@ -1361,14 +1396,17 @@ async def clone_list(list_id: str, body: CloneBody, request: Request):
     title = (body.title or f"{row['title']}（副本）").strip()[:LIST_TITLE_MAX]
     with get_transaction() as conn:
         c = conn.cursor()
+        c.execute("SELECT COALESCE(MAX(sort_order),0)+1 FROM lesson_lists WHERE creator_username=?",
+                  (row["creator_username"],))
+        next_order = int(c.fetchone()[0] or 1)
         c.execute(
             """INSERT INTO lesson_lists
                (id, creator_username, subject, title, note, course_id, kp_ids,
                 target_scope, target_grade, target_class, target_users,
-                status, version, created_at, updated_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,'draft',1,?,?)""",
+                status, version, sort_order, created_at, updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,'draft',1,?,?,?)""",
             (new_id, row["creator_username"], row["subject"], title, row["note"],
-             row["course_id"], row["kp_ids"], scope, grade, cls, users, now, now))
+             row["course_id"], row["kp_ids"], scope, grade, cls, users, next_order, now, now))
         stage_map: dict[int, int] = {}
         for s in _stage_rows(list_id):
             c.execute(
@@ -1700,9 +1738,10 @@ async def list_types(request: Request):
         "groups": [{"key": g, "label": group_labels.get(g, g)} for g in rr.GROUP_ORDER],
         "types": [{"key": s.key, "label": labels.get(s.key, s.key), "group": s.group}
                   for s in sorted((x for x in rr.SPECS if x.on_shelf and x.bindable), key=lambda x: x.order)],
+        # 外链/便签是「清单自有内容」，不是可选资源：选择器里点击即打开新建弹窗；
+        # 现场活动占位已按 2026-12-03 晚方案移除——抢答/投票/讨论/白板/课堂测走互动资源。
         "local": [{"key": "link", "label": "外链", "group": "extend"},
-                  {"key": "note", "label": "便签", "group": "extend"},
-                  {"key": "activity", "label": "现场活动", "group": "interaction"}],
+                  {"key": "note", "label": "便签", "group": "extend"}],
     }
 
 

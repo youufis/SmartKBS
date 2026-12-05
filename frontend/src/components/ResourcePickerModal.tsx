@@ -26,9 +26,11 @@ interface Props {
   open: boolean
   onClose: () => void
   onAdd: (items: PickItem[]) => void
+  /** 外链/便签不是可选资源：点对应标签时交给父组件打开新建弹窗 */
+  onCreateLocal?: (kind: 'link' | 'note') => void
 }
 
-const ResourcePickerModal: React.FC<Props> = ({ open, onClose, onAdd }) => {
+const ResourcePickerModal: React.FC<Props> = ({ open, onClose, onAdd, onCreateLocal }) => {
   const me = useAuthStore((s) => s.user?.username || '')
   const [group, setGroup] = useState('')
   const [type, setType] = useState('')
@@ -72,7 +74,6 @@ const ResourcePickerModal: React.FC<Props> = ({ open, onClose, onAdd }) => {
         .catch(() => { setItems([]); setTotal(0) })
         .finally(() => setLoading(false))
     }
-    /* eslint-disable-next-line react-hooks/exhaustive-deps */
   }, [open])
 
   // 输入即搜（350ms 防抖）
@@ -136,17 +137,21 @@ const ResourcePickerModal: React.FC<Props> = ({ open, onClose, onAdd }) => {
       />
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
         <Tag.CheckableTag checked={!type} onChange={() => { setType(''); setSubkind(''); refresh(group, '', '', kw, 1) }}>全部类型</Tag.CheckableTag>
-        {typeChips.map((x) => (
-          <Tag.CheckableTag key={x.key} checked={type === x.key}
-            onChange={() => {
-              const next = type === x.key ? '' : x.key
-              setType(next)
-              setSubkind('')
-              refresh(group, next, '', kw, 1)
-            }}>
-            {x.label}
-          </Tag.CheckableTag>
-        ))}
+        {typeChips.map((x) => {
+          const local = x.key === 'link' || x.key === 'note'
+          return (
+            <Tag.CheckableTag key={x.key} checked={type === x.key}
+              onChange={() => {
+                if (local) { onCreateLocal?.(x.key as 'link' | 'note'); return }
+                const next = type === x.key ? '' : x.key
+                setType(next)
+                setSubkind('')
+                refresh(group, next, '', kw, 1)
+              }}>
+              {x.label}{local ? ' ＋' : ''}
+            </Tag.CheckableTag>
+          )
+        })}
       </div>
       {subChips.length > 0 && (
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6, paddingLeft: 2 }}>

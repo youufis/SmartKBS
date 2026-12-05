@@ -54,7 +54,15 @@ export const FALLBACK_RESOURCE_TYPES: ResourceTypeMeta[] = [
   { key: 'question', label_key: 'resourceType.question', group: 'practice', icon: 'question', order: 900 },
 ]
 
-/** 类型标签：优先 resourceType.<key>，兼容后端给了别的键，最后退回原始 key */
+/** 语言包缺键时的兜底文案：界面上永远不该出现 lesson_cast / quick_quiz 这种裸键 */
+const FALLBACK_TYPE_LABELS: Record<string, string> = {
+  html: '网页资源', download: '文件', task: '作业', practice: '同步练习',
+  interaction_quiz: '随堂测验', exam: '考试', discussion: '分组讨论',
+  lesson_cast: 'AI 讲演', quick_quiz: '抢答', poll: '投票', whiteboard: '白板',
+  code: '代码练习', news: '热点文章', canvas: '画布分享', question: '试题',
+}
+
+/** 类型标签：优先 resourceType.<key>，兼容后端给了别的键，最后退回内置中文名/key */
 export function resourceTypeLabel(
   t: (key: string) => string,
   key: string,
@@ -65,7 +73,7 @@ export function resourceTypeLabel(
     const v = t(k)
     if (v && v !== k) return v
   }
-  return key
+  return FALLBACK_TYPE_LABELS[key] || key
 }
 
 /** 生成时间戳片段：AI 产物文件名里会带 _20260616_102943 */
