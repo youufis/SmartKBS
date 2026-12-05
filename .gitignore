@@ -135,3 +135,5 @@ work/
 kb_files/
 kb_vectors/
 outputs/
+# 运行时数据目录（含部署端设置与日志，绝不入库）
+/data/
