@@ -1,6 +1,7 @@
 /** 课堂清单实时通道：/api/ws/lesson（收到事件即回调刷新） */
 import { useEffect, useRef } from 'react'
 import { getToken } from '../api/client'
+import { isNonRetryableClose } from '../utils/wsClose'
 
 export function useLessonLive(onEvent: () => void) {
   const cbRef = useRef(onEvent)
@@ -27,8 +28,9 @@ export function useLessonLive(onEvent: () => void) {
           if (d?.type === 'lesson_live') cbRef.current()
         } catch { /* ignore */ }
       }
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         if (heartbeat) window.clearInterval(heartbeat)
+        if (isNonRetryableClose(event.code)) return
         if (!closed) {
           retry += 1
           window.setTimeout(connect, Math.min(30_000, 1000 * 2 ** Math.min(retry, 5)))

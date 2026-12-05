@@ -361,10 +361,16 @@ class _WsHandshakeNoiseFilter(logging.Filter):
             path = hit.group("path").split("?", 1)[0]
             return f"ws|{path}|{hit.group('result')}"
         stripped = msg.strip()
-        # "connection rejected (...)" / "connection closed" 不带任何上下文：
-        # 前者是 403 的复述，后者每条连接（含正常断开）都打，留着只会稀释日志。
+        # "connection rejected (...)" / "connection open" / "connection closed" 都不带
+        # 任何上下文：前者是 403 的复述；后两者是 websockets 对**每一次**握手/断开各打
+        # 的一行（uvicorn 把 websockets 的 logger 绑在 uvicorn.error 上，直接进终端）。
+        # 握手成功的访问日志已由上面的 _HANDSHAKE 分支接管，这里再来一行毫无信息量；
+        # 挂机页面 3 秒一轮重连时，终端就会被 "INFO: connection open" 刷成一面墙。
         # "connection handler failed" 是带堆栈的异常，绝不属于噪音。
-        if stripped.startswith("connection rejected (") or stripped == "connection closed":
+        if stripped.startswith("connection rejected (") or stripped in (
+            "connection open",
+            "connection closed",
+        ):
             return "ws|handshake-tail"
         return None
 
