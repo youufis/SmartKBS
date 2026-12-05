@@ -694,6 +694,31 @@ var DATA = %%DATA%%;
   var totalEst = acc;
   var pendingSeek = -1;
 
+  // ── 听完埋点：按"实际播放到的媒体秒数"累计，80% 上报（清单据此判"已听完"）──
+  // 拖动进度条跳过的不算：timeupdate 的增量超过 2 秒直接丢弃。
+  var played = 0, lastCT = 0, lastSent = 0, reportedDone = false;
+  function reportPlayback(){
+    try {
+      var pct = totalEst > 0 ? Math.min(100, played / totalEst * 100) : 0;
+      var fp = location.pathname.replace(/^\/api\/files\//, '').replace(/^\//, '');
+      if (!fp) return;
+      var tk = '', pairs = (location.search || '').replace(/^\?/, '').split('&');
+      for (var pi = 0; pi < pairs.length; pi++) {
+        var kv = pairs[pi].split('=');
+        if (kv[0] === 'token') { tk = kv.slice(1).join('='); break; }
+      }
+      var url = '/api/tracking/podcast-progress' + (tk ? '?token=' + tk : '');
+      var body = JSON.stringify({ file_path: fp, percent: pct });
+      if (navigator.sendBeacon && pct >= 80) {
+        try { navigator.sendBeacon(url, new Blob([body], { type: 'application/json' })); return; } catch (e) {}
+      }
+      fetch(url, {
+        method: 'POST', credentials: 'include', keepalive: true,
+        headers: { 'Content-Type': 'application/json' }, body: body
+      }).catch(function(){});
+    } catch (e) {}
+  }
+
   function fmt(s){ s = Math.max(0, Math.round(s)); var m = Math.floor(s/60);
     return (m<10?'0':'')+m+':'+((s%60)<10?'0':'')+(s%60); }
   function paint(){
@@ -708,6 +733,7 @@ var DATA = %%DATA%%;
     idx = Math.max(0, Math.min(n-1, i));
     audio.src = segs[idx].url;
     audio.playbackRate = speed;
+    lastCT = 0;
     if (pendingSeek >= 0) {
       var target = pendingSeek; pendingSeek = -1;
       audio.addEventListener('loadedmetadata', function once(){
@@ -722,7 +748,17 @@ var DATA = %%DATA%%;
     // 元数据到手才知道真实时长，先把 UI 校准一次（估计值只差几个百分点）
     paint();
   });
-  audio.addEventListener('timeupdate', paint);
+  audio.addEventListener('timeupdate', function(){
+    var ct = audio.currentTime || 0, d = ct - lastCT;
+    if (!audio.paused && d > 0 && d < 2) played += d;
+    lastCT = ct;
+    paint();
+    if (!reportedDone && totalEst > 0 && played >= totalEst * 0.8) {
+      reportedDone = true; reportPlayback();
+    } else if (played - lastSent >= 15) {
+      lastSent = played; reportPlayback();
+    }
+  });
   audio.addEventListener('ended', function(){
     // 用真实时长修正这一段（估计值有几 % 误差，逐段校正避免累积漂移）
     if (isFinite(audio.duration) && audio.duration > 0) {
@@ -732,7 +768,7 @@ var DATA = %%DATA%%;
       totalEst += diff;
     }
     if (idx + 1 < n) load(idx + 1, true);
-    else { playBtn.textContent = '▶'; paint(); }
+    else { playBtn.textContent = '▶'; paint(); reportPlayback(); }
   });
   playBtn.addEventListener('click', function(){
     // 按钮文案由 play/pause 事件统一维护，这里只管动作，避免 play() 被拒时文案说谎
@@ -761,6 +797,7 @@ var DATA = %%DATA%%;
   for (var q = 0; q < lines.length; q++) (function(el, i){
     el.addEventListener('click', function(){ load(i, true); });
   })(lines[q], q);
+  window.addEventListener('pagehide', reportPlayback);
   load(0, false);
 })();
 </script>

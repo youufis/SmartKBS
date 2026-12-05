@@ -306,6 +306,7 @@ def _delete_user_completely(username: str):
         ("DELETE FROM interaction_questions WHERE student_username=?", (username,)),
         ("DELETE FROM interaction_question_answers WHERE student_username=?", (username,)),
         ("DELETE FROM learning_progress WHERE student_username=?", (username,)),
+        ("DELETE FROM resource_listen_progress WHERE student_username=?", (username,)),
         ("DELETE FROM task_submissions WHERE student_username=?", (username,)),
         ("DELETE FROM task_grades WHERE student_username=?", (username,)),
         ("DELETE FROM practice_attempts WHERE student_username=?", (username,)),

@@ -918,6 +918,30 @@ async def save_progress(body: PlaybackIn, request: Request):
     _guard_kp_open(user, body.kp_id)
     now = _now()
 
+    # done_pages 只增不减：前端新会话从空集合起步，直接覆盖会把上一轮的页擦掉
+    # （现场：听到第 8 页、历史也学过几页，却始终显示「未听」）。
+    # 讲演重合成后 cast_id 变了，旧页号不再可信，这时才整体重置。
+    done_pages = {int(x) for x in (body.done_pages or [])}
+    prev = execute_query_one(
+        "SELECT cast_id, done_pages FROM cast_playback WHERE kp_id = ? AND username = ?",
+        (body.kp_id, username))
+    if prev and int(prev.get("cast_id") or 0) == int(body.cast_id):
+        try:
+            done_pages |= {int(x) for x in json.loads(prev.get("done_pages") or "[]")}
+        except (ValueError, TypeError):
+            pass
+
+    # 页号越界（换过讲演、旧数据）的不算，避免完成度虚高
+    total_pages = 0
+    row = execute_query_one("SELECT pages_json FROM lesson_casts WHERE id = ?", (body.cast_id,))
+    if row:
+        try:
+            total_pages = len(json.loads(row.get("pages_json") or "[]"))
+        except (ValueError, TypeError):
+            total_pages = 0
+    if total_pages:
+        done_pages = {i for i in done_pages if 0 <= i < total_pages}
+
     execute_insert_update(
         """INSERT INTO cast_playback
            (kp_id, username, cast_id, page_idx, seg_idx, pos, done_pages, updated_at)
@@ -927,21 +951,13 @@ async def save_progress(body: PlaybackIn, request: Request):
              seg_idx = excluded.seg_idx, pos = excluded.pos,
              done_pages = excluded.done_pages, updated_at = excluded.updated_at""",
         (body.kp_id, username, body.cast_id, max(0, body.page_idx), max(0, body.seg_idx),
-         max(0.0, float(body.pos)), json.dumps(sorted(set(body.done_pages))), now),
+         max(0.0, float(body.pos)), json.dumps(sorted(done_pages)), now),
     )
 
     # 完成度 → learning_progress（只对学生，且只升不降）
-    total_pages = 0
-    row = execute_query_one("SELECT pages_json FROM lesson_casts WHERE id = ?", (body.cast_id,))
-    if row:
-        try:
-            total_pages = len(json.loads(row.get("pages_json") or "[]"))
-        except (ValueError, TypeError):
-            total_pages = 0
-
     completed = False
     if (user.get("role") == 2 and total_pages > 0
-            and len(set(body.done_pages)) / total_pages >= DONE_RATIO):
+            and len(done_pages) / total_pages >= DONE_RATIO):
         completed = _mark_kp_completed(username, body.kp_id)
 
     return {"ok": True, "completed": completed, "total_pages": total_pages}

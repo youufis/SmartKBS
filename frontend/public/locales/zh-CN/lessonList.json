@@ -61,5 +61,13 @@
   "rewardEarned": "+{{n}} 积分",
   "searchPh": "搜索标题 / 教师…",
   "allSubjects": "全部学科",
-  "updatedAt": "更新于 {{time}}"
+  "updatedAt": "更新于 {{time}}",
+  "manage": "管理",
+  "openProgress": "看进度",
+  "peopleCount": "{{n}} 人",
+  "itemsCount": "{{n}} 项",
+  "doneOf": "完成 {{n}}/{{total}} 人",
+  "teacherEmpty": "暂无授课中的课堂；开始上课后会出现在这里。",
+  "liveEnded": "已下课",
+  "statusUnfinished": "未听完"
 }

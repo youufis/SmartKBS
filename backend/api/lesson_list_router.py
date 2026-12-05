@@ -66,6 +66,51 @@ def _audit(list_id: str, title: str, user: dict[str, Any], action: str, detail: 
         logger.warning(f"[lesson-list] 审计写入失败: {e}")
 
 
+def _compress_class_nums(tokens: list[str]) -> str:
+    """["1","2","3","5"] -> "1-3,5"；非数字 token 原样保留"""
+    nums = sorted({int(t) for t in tokens if str(t).isdigit()})
+    if not nums:
+        return ",".join(str(t) for t in tokens)
+    parts: list[str] = []
+    start = prev = nums[0]
+    for n in nums[1:]:
+        if n == prev + 1:
+            prev = n
+            continue
+        parts.append(str(start) if start == prev else f"{start}-{prev}")
+        start = prev = n
+    parts.append(str(start) if start == prev else f"{start}-{prev}")
+    return ",".join(parts)
+
+
+def _scope_text_of(row: dict[str, Any], teacher_scope: list[dict[str, Any]]) -> str:
+    """清单的授课范围一句话：全校 / 高一 / 高一7班 / 高一1-7班，高二1-8班"""
+    scope = str(row.get("target_scope") or "teacher_classes")
+    if scope == "all":
+        return "全校"
+    if scope == "grade":
+        return str(row.get("target_grade") or "指定年级")
+    if scope == "class":
+        g = str(row.get("target_grade") or "")
+        c = str(row.get("target_class") or "")
+        return f"{g}{c}班" if (g or c) else "指定班级"
+    if scope == "individual":
+        n = len([u for u in str(row.get("target_users") or "").split(",") if u.strip()])
+        return f"{n} 名学生" if n else "指定学生"
+    parts: list[str] = []
+    for group in teacher_scope or []:
+        for gr in group.get("grades") or []:
+            name = str(gr.get("grade_name") or "")
+            cls = [str(c) for c in (gr.get("classes") or [])]
+            if gr.get("all_classes") or not cls:
+                text = f"{name}全部班级" if name else "全部班级"
+            else:
+                text = f"{name}{_compress_class_nums(cls)}班" if name else f"{_compress_class_nums(cls)}班"
+            if text not in parts:
+                parts.append(text)
+    return "，".join(parts)
+
+
 def _row_to_list(row: dict[str, Any]) -> dict[str, Any]:
     out = dict(row)
     for k in ("course_id", "current_stage_id", "version", "sort_order"):
@@ -356,7 +401,7 @@ def _done_map(list_row: dict[str, Any], items: list[dict[str, Any]], username: s
     except Exception as e:
         logger.warning(f"[lesson-list] 课堂测完成判定失败: {e}")
 
-    # 课件 / 文件
+    # 课件 / 文件（播客页另按"听到 80%"判定）
     try:
         for rt in ("html", "download"):
             rows = by_type.get(rt) or []
@@ -368,8 +413,28 @@ def _done_map(list_row: dict[str, Any], items: list[dict[str, Any]], username: s
                 f"""SELECT DISTINCT resource_id FROM resource_view_logs
                     WHERE student_username=? AND resource_type=? AND resource_id IN ({ph})""",
                 tuple([username, rt] + ids))}
+            paths: dict[int, str] = {}
+            podcast: set[int] = set()
+            if rt == "html":
+                paths = {int(r[0]): str(r[1] or "") for r in execute_query(
+                    f"SELECT id, file_path FROM shared_resources WHERE id IN ({ph})", tuple(ids))}
+                podcast = {rid for rid, fp in paths.items() if fp.endswith("_播客.html")}
+            listened: set[str] = set()
+            if podcast:
+                fps = [paths[r] for r in podcast if paths.get(r)]
+                if fps:
+                    phf = _ph(len(fps))
+                    listened = {str(r[0]) for r in execute_query(
+                        f"""SELECT file_path FROM resource_listen_progress
+                            WHERE student_username=? AND completed=1 AND file_path IN ({phf})""",
+                        tuple([username] + fps))}
             for it in rows:
                 rid = int(it["resource_id"]) if str(it["resource_id"] or "").isdigit() else -1
+                if rid in podcast:
+                    ok = paths.get(rid, "") in listened
+                    text = "已听完" if ok else ("未听完" if rid in viewed else "未听")
+                    result[int(it["id"])] = {"done": ok, "text": text, "score": None}
+                    continue
                 result[int(it["id"])] = {"done": rid in viewed,
                                          "text": "已学习" if rid in viewed else "未看", "score": None}
     except Exception as e:
@@ -655,22 +720,50 @@ def _done_map_batch(list_row: dict[str, Any], items: list[dict[str, Any]],
     except Exception as e:
         logger.warning(f"[lesson-list] 批量课堂测判定失败: {e}")
 
-    # 课件 / 文件
+    # 课件 / 文件（播客页按"听到 80%"判定，与个人清单同口径）
     try:
         for rt in ("html", "download"):
             ids, ridmap = _rid_items(rt)
             ids_i = [int(x) for x in ids if x.isdigit()]
             if not ids_i:
                 continue
+            paths: dict[int, str] = {}
+            podcast: set[int] = set()
+            if rt == "html":
+                phx = _ph(len(ids_i))
+                paths = {int(r[0]): str(r[1] or "") for r in execute_query(
+                    f"SELECT id, file_path FROM shared_resources WHERE id IN ({phx})", tuple(ids_i))}
+                podcast = {rid for rid, fp in paths.items() if fp.endswith("_播客.html")}
             for part in _chunks(users):
                 phu, phi = _ph(len(part)), _ph(len(ids_i))
+                viewed: dict[str, set[str]] = {}
                 for r in execute_query(
                         f"SELECT student_username, resource_id FROM resource_view_logs "
                         f"WHERE student_username IN ({phu}) AND resource_type=? AND resource_id IN ({phi})",
                         tuple(part + [rt] + ids_i)):
                     u = str(r[0]); rid = str(int(r[1]))
+                    viewed.setdefault(u, set()).add(rid)
+                    if int(rid) in podcast:
+                        continue
                     for iid in ridmap.get(rid, []):
                         _set(u, iid, True, "已学习")
+                if podcast:
+                    fps = [paths[q] for q in podcast if paths.get(q)]
+                    if fps:
+                        phf = _ph(len(fps))
+                        finished: dict[tuple[str, str], bool] = {}
+                        for r in execute_query(
+                                f"""SELECT student_username, file_path FROM resource_listen_progress
+                                    WHERE student_username IN ({phu}) AND completed=1
+                                      AND file_path IN ({phf})""",
+                                tuple(part + fps)):
+                            finished[(str(r[0]), str(r[1]))] = True
+                        for rid in podcast:
+                            for u in part:
+                                ok = finished.get((u, paths.get(rid, "")), False)
+                                has_view = str(rid) in viewed.get(u, set())
+                                for iid in ridmap.get(str(rid), []):
+                                    _set(u, iid, ok, "已听完" if ok else ("未听完" if has_view else "未听"))
     except Exception as e:
         logger.warning(f"[lesson-list] 批量课件查看判定失败: {e}")
 
@@ -962,6 +1055,8 @@ class DoneBody(BaseModel):
     done: bool = True
 
 
+# /manage 卡片用的完成人数缓存：(list_id, version) -> (ts, finished, expected)
+_MANAGE_PROGRESS_CACHE: dict[tuple[str, int], tuple[float, int, int]] = {}
 _PROGRESS_CACHE: dict[tuple[str, int], tuple[float, dict[str, Any]]] = {}
 _PROGRESS_TTL = 60
 
@@ -985,7 +1080,8 @@ async def _broadcast_live(list_id: str, stage_id: int = 0, version: int = 0, eve
 # ── 教师端 ──
 
 @router.get("/manage", summary="我的清单（active/draft/history）")
-async def manage_lists(request: Request):
+async def manage_lists(request: Request, progress: int = 0):
+    """progress=1 时顺带算"授课中"清单的完成人数（首页卡专用，最多 3 条，60 秒缓存）。"""
     user = get_current_user(request)
     if not _can_manage(user):
         raise HTTPException(status_code=403, detail="仅教师和管理员可管理清单")
@@ -1002,6 +1098,16 @@ async def manage_lists(request: Request):
             (user["username"],))
     rows = [_row_to_list(r) for r in rows]
     ids = [r["id"] for r in rows]
+    names = _teacher_names({str(r.get("creator_username") or "") for r in rows})
+    _scope_cache: dict[str, list[dict[str, Any]]] = {}
+    _progress_budget = 3
+    course_ids = sorted({int(r.get("course_id") or 0) for r in rows} - {0})
+    course_names: dict[int, str] = {}
+    if course_ids:
+        _phc = ",".join("?" for _ in course_ids)
+        course_names = {int(x[0]): str(x[1] or "")
+                        for x in execute_query(f"SELECT id, name FROM courses WHERE id IN ({_phc})",
+                                               tuple(course_ids))}
     stage_counts: dict[str, int] = {}
     item_counts: dict[str, tuple[int, int]] = {}
     if ids:
@@ -1021,16 +1127,50 @@ async def manage_lists(request: Request):
         d["stage_count"] = stage_counts.get(r["id"], 0)
         d["item_count"] = item_counts.get(r["id"], (0, 0))[0]
         d["required_count"] = item_counts.get(r["id"], (0, 0))[1]
+        roster: list[dict[str, Any]] = []
         if r["status"] == "active":
             try:
-                d["student_count"] = len(get_students_by_scope(
+                roster = get_students_by_scope(
                     r["creator_username"], target_scope=r["target_scope"],
                     target_grade=r["target_grade"], target_class=r["target_class"],
-                    target_users=r["target_users"]) or [])
+                    target_users=r["target_users"]) or []
             except Exception:
-                d["student_count"] = 0
+                roster = []
+            d["student_count"] = len(roster)
         else:
             d["student_count"] = 0
+        # 完成人数：只算授课中的清单（首页卡最多显示 3 条）；859 人实测 0.1s 以内
+        if roster and progress and d.get("live_status") == "running" and _progress_budget > 0:
+            _progress_budget -= 1
+            _key = (str(r["id"]), int(d.get("version") or 0))
+            _hit = _MANAGE_PROGRESS_CACHE.get(_key)
+            _now_ts = time.time()
+            if _hit and _now_ts - _hit[0] < 60:
+                d["finished_count"], d["expected_count"] = _hit[1], _hit[2]
+            else:
+                try:
+                    _req, _students, _ic, _dm = _progress_compute(d, _item_rows(str(r["id"])), roster)
+                    _fin, _exp = sum(1 for x in _students if x["finished"]), len(_students)
+                except Exception as e:
+                    logger.warning(f"[lesson-list] 卡片完成人数计算失败: {e}")
+                    _fin, _exp = 0, d["student_count"]
+                d["finished_count"], d["expected_count"] = _fin, _exp
+                _MANAGE_PROGRESS_CACHE[_key] = (_now_ts, _fin, _exp)
+                if len(_MANAGE_PROGRESS_CACHE) > 300:
+                    _cut_ts = _now_ts - 600
+                    for _k in [k for k, v in _MANAGE_PROGRESS_CACHE.items() if v[0] < _cut_ts]:
+                        _MANAGE_PROGRESS_CACHE.pop(_k, None)
+        d["teacher_name"] = names.get(str(d.get("creator_username") or ""),
+                                      str(d.get("creator_username") or ""))
+        d["course_name"] = course_names.get(int(d.get("course_id") or 0), "")
+        _creator = str(d.get("creator_username") or "")
+        if _creator not in _scope_cache:
+            try:
+                from backend.permission_service import get_teacher_scope
+                _scope_cache[_creator] = get_teacher_scope(_creator)
+            except Exception:
+                _scope_cache[_creator] = []
+        d["scope_text"] = _scope_text_of(d, _scope_cache[_creator])
         out.append(d)
     return {"lists": out}
 

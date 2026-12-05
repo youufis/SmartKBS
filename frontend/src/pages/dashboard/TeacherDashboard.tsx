@@ -21,6 +21,7 @@ import AnnouncementsCard from './AnnouncementsCard'
 import QuickActionsCard from './QuickActionsCard'
 import ActivityTimelineCard from './ActivityTimelineCard'
 import TeacherTodoBar from './TeacherTodoBar'
+import TeacherLessonCard from './TeacherLessonCard'
 import ClassStarsCard from './ClassStarsCard'
 import DailyQuoteCard from './DailyQuoteCard'
 import { reportLoadError } from '../../utils/loadError'
@@ -242,6 +243,8 @@ const TeacherDashboard: React.FC<{ isAdmin: boolean }> = ({ isAdmin }) => {
       <RefreshHint updatedAt={updatedAt} refreshing={refreshing} onRefresh={refresh} />
 
       <TeacherTodoBar data={todo} />
+
+      <TeacherLessonCard />
 
       {/* 关键数字 */}
       <Row gutter={[16, 16]} className="dash-stagger" style={{ marginBottom: 16 }}>

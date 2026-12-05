@@ -29,7 +29,7 @@ interface Props {
 const STATUS_KEYS: Record<string, string> = {
   '未交': 'statusUnsubmitted', '已交 · 等批改': 'statusSubmitted', '未考': 'statusNotTaken',
   '已完成': 'statusDone', '未做': 'statusNotDone', '未看': 'statusUnviewed', '已学习': 'statusViewed',
-  '未听': 'statusUnheard', '已听完': 'statusHeard', '未发言': 'statusUnspoken', '已发言': 'statusSpoken',
+  '未听': 'statusUnheard', '未听完': 'statusUnfinished', '已听完': 'statusHeard', '未发言': 'statusUnspoken', '已发言': 'statusSpoken',
   '未打开': 'statusUnopened', '已打开': 'statusOpened', '未读': 'statusUnread', '待开始': 'statusWaiting',
   '已参与': 'statusJoined', '已投票': 'statusVoted', '已提交': 'statusCodeSubmitted', '未完成': 'statusUndone',
 }

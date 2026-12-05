@@ -1,5 +1,5 @@
 /** 教师 · 课堂清单编排台（环节 + 条目 + 发布 + 授课控制） */
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AutoComplete, Button, Card, Checkbox, Dropdown, Empty, Grid, Input, InputNumber, Modal,
   Pagination, Popconfirm, Progress, Radio, Select, Space, Table, Tabs, Tag, Tooltip,
@@ -22,6 +22,7 @@ import type { ItemDraft, ManageList, ProgressResp, StageDraft, PickItem } from '
 import { stageSeedsFor, STAGE_TYPE_META, type StageType } from '../utils/lessonStageTemplates'
 import useSubjectOptions from '../hooks/useSubjectOptions'
 import './lessonAdmin.css'
+import { useSearchParams } from 'react-router-dom'
 import { useAuthStore } from '../stores/authStore'
 import { useTranslation } from 'react-i18next'
 import { message, modalApi } from '../utils/feedback'
@@ -650,6 +651,17 @@ const LessonAdminPage: React.FC = () => {
       setProgress(await api.getProgress(id))
     } catch { message.error('读取进度失败') } finally { setProgressLoading(false) }
   }
+
+  // 首页卡片 / 外链带 ?open=<list_id> 进来时，直接弹出这张清单的完成进度
+  const [searchParams] = useSearchParams()
+  const openedOnceRef = useRef(false)
+  useEffect(() => {
+    const id = searchParams.get('open')
+    if (!id || openedOnceRef.current) return
+    openedOnceRef.current = true
+    void openProgress(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams])
 
   const editorSubject = editor?.subject
   const recommendTopic = useMemo(() => {

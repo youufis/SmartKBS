@@ -1661,6 +1661,16 @@ def init_db():
                 PRIMARY KEY (kp_id, username)
             )""")
 
+            # ── 播客（html 页）收听进度：只记"实际听到的媒体秒数"折算的百分比 ──
+            c.execute("""CREATE TABLE IF NOT EXISTS resource_listen_progress (
+                student_username TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                percent REAL DEFAULT 0,
+                completed INTEGER DEFAULT 0,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (student_username, file_path)
+            )""")
+
             try:
                 c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_cast_kp_mode_ver "
                           "ON lesson_casts(kp_id, speaker_mode, version)")

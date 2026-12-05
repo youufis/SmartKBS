@@ -61,5 +61,13 @@
   "rewardEarned": "+{{n}} pts",
   "searchPh": "Search title / teacher…",
   "allSubjects": "All subjects",
-  "updatedAt": "Updated {{time}}"
+  "updatedAt": "Updated {{time}}",
+  "manage": "Manage",
+  "openProgress": "Progress",
+  "peopleCount": "{{n}} students",
+  "itemsCount": "{{n}} items",
+  "doneOf": "{{n}}/{{total}} done",
+  "teacherEmpty": "No class in session. It will appear here once you start one.",
+  "liveEnded": "Ended",
+  "statusUnfinished": "Not finished"
 }

@@ -157,32 +157,50 @@ const LessonCastPage: React.FC = () => {
     return { seg: pb.seg_idx, pos: pb.pos, page: pb.page_idx };
   }, [cast, data?.playback]);
 
+  // 断点里的「已学页」要回填：新会话的 donePages 从空集合起步，第一次上报
+  // 就会把历史上已学完的页覆盖掉（现场：听到第 8 页却一直显示「未听」）。
+  useEffect(() => {
+    const pb = data?.playback;
+    if (!cast || !pb || pb.cast_id !== cast.id) return;
+    const done = (pb.done_pages || [])
+      .filter((i) => Number.isInteger(i) && i >= 0 && i < cast.pages.length);
+    // 取并集：断点回来时本次会话已听过的页不能被服务端旧值抹掉
+    setDonePages((old) => new Set([...old, ...done]));
+  }, [cast, data?.playback]);
+
   const player = useCastPlayer(cast, { startAt });
 
-  // ── 逐页累计实际播放时长：页切换时判断上一页是否算学完 ──
+  // ── 逐页累计实际播放时长：边播边判断，别拖到翻页才结算 ──
+  // 只在翻页时结算有两个漏洞：最后一页永远不会被扫到；断点续播停在某页时，
+  // 这一页听满 80% 也不会记。
   const playedRef = useRef<Record<number, number>>({});
   const lastElapsedRef = useRef(0);
   const prevPageRef = useRef(0);
+
+  const tryMarkPage = useCallback((pi: number) => {
+    const pageSelf = cast?.pages?.[pi];
+    if (!pageSelf) return;
+    const dur = (pageSelf.audio || []).reduce((s, a) => s + (Number(a.seconds) || 0), 0);
+    if (dur <= 0 || (playedRef.current[pi] || 0) < dur * PAGE_DONE_RATIO) return;
+    setDonePages((old) => (old.has(pi) ? old : new Set(old).add(pi)));
+  }, [cast]);
 
   useEffect(() => {
     const delta = player.elapsed - lastElapsedRef.current;
     lastElapsedRef.current = player.elapsed;
     if (player.playing && delta > 0 && delta < 2) {
       playedRef.current[player.page] = (playedRef.current[player.page] || 0) + delta;
+      tryMarkPage(player.page);
     }
-  }, [player.elapsed, player.playing, player.page]);
+  }, [player.elapsed, player.playing, player.page, tryMarkPage]);
 
   useEffect(() => {
     const prev = prevPageRef.current;
     if (player.page === prev) return;
     prevPageRef.current = player.page;
     if (!cast) return;
-    const pageSelf = cast.pages[prev];
-    const dur = (pageSelf?.audio || []).reduce((s, a) => s + (Number(a.seconds) || 0), 0);
-    if (dur > 0 && (playedRef.current[prev] || 0) >= dur * PAGE_DONE_RATIO) {
-      setDonePages((old) => (old.has(prev) ? old : new Set(old).add(prev)));
-    }
-  }, [player.page, cast]);
+    tryMarkPage(prev);
+  }, [player.page, cast, tryMarkPage]);
 
   // ── 断点上报（页变化或完成集变化时，5s 最小间隔）──
   const lastSaveRef = useRef(0);
@@ -195,13 +213,20 @@ const LessonCastPage: React.FC = () => {
     if (!force && now - lastSaveRef.current < 5000) return;
     lastSaveRef.current = now;
     const s = stateRef.current;
+    // 当前页可能刚好听到 80%：离开前的最后一次上报也要把它算上
+    const done = new Set(s.done);
+    const pageDur = (cast.pages[s.page]?.audio || [])
+      .reduce((sum, a) => sum + (Number(a.seconds) || 0), 0);
+    if (pageDur > 0 && (playedRef.current[s.page] || 0) >= pageDur * PAGE_DONE_RATIO) {
+      done.add(s.page);
+    }
     void saveCastProgress({
       kp_id: kpId,
       cast_id: cast.id,
       page_idx: s.page,
       seg_idx: s.seg,
       pos: s.pos,
-      done_pages: [...s.done],
+      done_pages: [...done],
     }).catch(() => { /* 进度上报失败不打扰学习 */ });
   }, [cast, kpId]);
 
