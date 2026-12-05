@@ -70,6 +70,11 @@ export interface ManageList {
   item_count: number
   required_count: number
   student_count: number
+  teacher_name?: string
+  course_name?: string
+  scope_text?: string
+  finished_count?: number
+  expected_count?: number
 }
 
 export interface StageDraft {
@@ -139,8 +144,10 @@ export async function markItemDone(itemId: number, done = true) {
   return data
 }
 
-export async function getManage(): Promise<{ lists: ManageList[] }> {
-  const { data } = await apiClient.get('/api/lesson-lists/manage')
+export async function getManage(opts: { progress?: boolean } = {}): Promise<{ lists: ManageList[] }> {
+  const { data } = await apiClient.get('/api/lesson-lists/manage', {
+    params: opts.progress ? { progress: 1 } : undefined,
+  })
   return data
 }
 

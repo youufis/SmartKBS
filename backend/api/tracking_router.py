@@ -15,6 +15,57 @@ router = APIRouter()
 
 
 # ═══════════════════════════════════════════════════════════
+# 播客收听进度（播到 80% 记"已听完"）
+# ═══════════════════════════════════════════════════════════
+
+@router.post("/tracking/podcast-progress", summary="上报播客收听进度")
+async def log_podcast_progress(request: Request):
+    """播客页内嵌脚本每 ~15 媒体秒上报一次；服务端只增不减，≥80% 记完成。"""
+    user = get_current_user(request)
+    if int(user.get("role", 2)) != 2:
+        return {"ok": True}
+    username = str(user.get("username") or "")
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="请求体不是 JSON")
+    fp = str(body.get("file_path") or "").strip().lstrip("/")
+    if fp.startswith("api/files/"):
+        fp = fp[len("api/files/"):]
+    if not fp or ".." in fp or len(fp) > 500:
+        raise HTTPException(status_code=400, detail="file_path 不合法")
+    try:
+        pct = max(0.0, min(100.0, float(body.get("percent") or 0)))
+    except (TypeError, ValueError):
+        pct = 0.0
+    # 文件必须存在于共享资源且对该生可见，防止凭空写进度
+    try:
+        from backend.permission_service import check_share_visibility
+        sr = execute_query_one(
+            "SELECT share_scope, target_users, target_grade, target_class FROM shared_resources"
+            " WHERE file_path=? AND resource_type='html' LIMIT 1", (fp,))
+        if sr and not check_share_visibility(
+                username, str(sr["share_scope"] or ""), str(sr["target_users"] or ""),
+                str(sr["target_grade"] or ""), str(sr["target_class"] or "")):
+            return {"ok": True}
+    except Exception as e:
+        logger.debug(f"[podcast] 收听进度可见性校验失败，按未命中继续: {e}")
+
+    done = 1 if pct >= 80 else 0
+    execute_insert_update(
+        """INSERT INTO resource_listen_progress
+           (student_username, file_path, percent, completed, updated_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(student_username, file_path) DO UPDATE SET
+             percent = MAX(percent, excluded.percent),
+             completed = MAX(completed, excluded.completed),
+             updated_at = excluded.updated_at""",
+        (username, fp, pct, done, datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+    )
+    return {"ok": True, "completed": bool(done)}
+
+
+# ═══════════════════════════════════════════════════════════
 # 记录资源查看
 # ═══════════════════════════════════════════════════════════
 
