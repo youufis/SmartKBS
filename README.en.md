@@ -6,10 +6,10 @@
 >
 > It covers the five tracks **teach · learn · practise · assess · manage**, with one chapter per track across the 54 feature areas and 60+ capabilities:
 >
-> - 🏠 **Entry · Home and To-Dos** — role-aware dashboard, student task list (multi-facet filters · views · focus mode)
+> - 🏠 **Entry · Home and To-Dos** — role-aware dashboard, student task list (multi-facet filters · views · focus mode), always-visible lesson checklist
 > - 🧑‍🏫 **Teach · Teaching and Resources** — course syllabus (five-level tree · three view modes), AI lesson cast, AI podcast, AI interactive classroom (OpenMAIC cloud engine · multi-agent lessons · lesson materials · cloud import), AI teaching assistant (teaching snapshot), smart question bank (generate / extract / manual entry / id link · cross-subject formula and chemical-equation rendering), deterministic figure rendering (function graphs / charts / geometry) with tag maintenance, online exams (pre-publish checklist · zero-attempt unpublish · per-student question & option shuffling), paper composing with Word export (native formulas, no dropped questions), AI resource recommendations, AI-generated HTML resources (2D canvas / 3D interactive scenes), resource centre and management (tree table · filters · bulk delete), file centre (bulk delete), local library (standalone knowledge base)
 > - 🎓 **Learn · Learning and Practice** — AI knowledge Q&A, AI learning companion (profile · memory · care), explore canvas (AI-powered infinite canvas), course exercises, targeted practice (AI-graded subjective answers · roster reminders), wrong-answer review, daily picks and trending news, code practice
-> - 🎪 **Practise · Classroom Activities** — class quiz (AI-graded subjective answers · manual re-grading · pick from question bank), classroom voting, question management, class drill, class ladder, buzzer rounds, group discussions, collaborative whiteboard, smart roll call and attendance, knowledge quests, assignments (chat / files, AI grading, expected roster & reminders), lesson checklist (stages · in-class visibility · scores · progress matrix)
+> - 🎪 **Practise · Classroom Activities** — class quiz (AI-graded subjective answers · manual re-grading · pick from question bank), classroom voting, question management, class drill, class ladder, buzzer rounds, group discussions, collaborative whiteboard, smart roll call and attendance, knowledge quests, assignments (chat / files, AI grading, expected roster & reminders), lesson checklist (modal editor · drag-to-order · just-in-time prep · recommendations · in-class visibility · scores · progress matrix)
 > - 📊 **Assess · Analytics and Motivation** — AI learning analytics, AI class summary, teaching briefing, progress and activity monitoring, data export, growth portfolio and the AI portrait, plus 12-level titles, achievement badges and the automatic points engine
 > - ⚙️ **Manage · System Management** — users and permissions (CSV import in seconds · grade promotion & graduation archive by class of), announcements, notification centre, AI skill management, system configuration (cloud/local dual engine + briefing policy + log rotation), online incremental upgrade, multi-theme appearance
 >
@@ -33,16 +33,17 @@
 
 > 📌 **Highlights of V9.4.0** (outline · grouped by feature)
 >
-> - 📌 **Lesson Checklist**: organize resources and activities by stage, with item multi-select and cross-stage drag; "Start / End class" controls student visibility, students work at their own pace and can review closed checklists
+> - 📌 **Lesson Checklist**: stage-based planning with a centered modal editor, drag-to-order checklist cards, item multi-select and cross-stage drag
+> - 🧑‍🏫 **Just-in-time prep**: knowledge-point tools generate AI courseware / practice into the current stage; AI-generated resources and AI-written requirements; recommendations reuse existing resources first
+> - 🧩 **Resources & picker**: every resource type (sub-kinds / filters / instant search / paging / de-duplication); quick-create links and notes; complete type labels
 > - 📊 **Scores at a glance**: practice, quizzes, exams and homework show a 0–100 score right in the checklist, colour-coded by band; ungraded subjective answers show "awaiting grading", and retaken exams keep the best score
-> - 👁 **Student view & layout**: teachers preview the checklist exactly as students see it (read-only, no student data read); both checklist pages now use the full-width layout and the site-wide page header
-> - 🧩 **Resource picker**: every resource type (courseware / files / homework / practice / exams / discussions / lesson casts / quizzes / polls / whiteboards / code / articles / canvases) with sub-kinds, time and source filters, instant search, paging, de-duplication and sharer labels
-> - 🤖 **AI assist**: generate a lesson flow (merge / replace, undoable), item requirements, notes and intros; recommend resources by subject knowledge points
+> - 👁 **Student view & layout**: teachers preview the checklist exactly as students see it (read-only, no student data read); both checklist pages use the full-width layout and the site-wide page header
+> - 🏠 **Student home**: today's focus on one line; the lesson checklist stays visible and shows the last lesson
 > - 🚦 **Teaching & realtime**: start / end controls visibility, WebSocket sync; start and reminder notifications merge per checklist; referenced files are authorized through the checklist
 > - 📈 **Progress & audit**: full-roster matrix, class averages, per-student scores, CSV export with scores, reminders, points; batch close / delete and an activity log
-> - 🗂 **Templates & i18n**: subject stage templates per teacher or global; full zh/en switching, deep links and reopen finished items
+> - 🗂 **Templates & i18n**: subject stage templates per teacher or global; full zh/en switching and complete resource-type labels
 >
-> 🔄 **Upgrade notes**: desktop installs over the previous version with data preserved; the lesson checklist needs no configuration. Behaviour changes: visible only while class is in session; publishing no longer notifies (class start does); stages are only grouping (students complete the lesson freely); scoring — retaken exams show the best score, and subjective answers only count once graded.
+> 🔄 **Upgrade notes**: desktop installs over the previous version with data preserved; the lesson checklist needs no configuration. This release moves the editor to a centered modal, adds drag-to-order checklists and makes recommendations reuse existing resources first. Behaviour changes: visible only while class is in session; publishing no longer notifies (class start does); stages are only grouping (students complete the lesson freely); scoring — retaken exams show the best score, and subjective answers only count once graded.
 
 ---
 
@@ -128,7 +129,7 @@ The six chapters map one-to-one onto the tracks listed in the preface (🏠 Entr
 | 🏠 Entry | [Home and To-Dos](#ch-home) | Role-aware dashboard, aggregated student to-dos | 2 |
 | 🧑‍🏫 Teach | [Teaching and Resources](#ch-teach) | Course syllabus (drag-to-order subjects and courses), AI lesson cast, AI interactive classroom (OpenMAIC cloud engine · materials · cloud import · archive export), AI podcast, AI teaching assistant (teaching snapshot · structured output), question bank management (generate / extract / manual entry / id link · cross-subject formulas · deterministic figures) and tag maintenance (with recycle bin), exam publishing (per-student shuffling · pre-publish checklist), smart paper generation and Word export, AI teaching resource recommendations, AI-generated HTML resources (2D / 3D scenes), resource centre, resource management (tree table · filters · bulk delete), file centre (bulk delete), local library | 14 |
 | 🎓 Learn | [Learning and Practice](#ch-learn) | AI chat, AI companion (profile · long-term memory · care), explore canvas, course exercises, targeted practice, wrong-answer review, daily picks and news, code practice | 8 |
-| 🎪 Practise | [Classroom Activities](#ch-practice) | Class quiz, voting, questions, class drill, class ladder, buzzer rounds, discussions, whiteboard, attendance and roll call, assignments (chat / files), knowledge quests, lesson checklist (stage plan · multi-select & drag · live visibility · scores · progress) | 10 |
+| 🎪 Practise | [Classroom Activities](#ch-practice) | Class quiz, voting, questions, class drill, class ladder, buzzer rounds, discussions, whiteboard, attendance and roll call, assignments (chat / files), knowledge quests, lesson checklist (modal editor · drag-to-order · just-in-time prep · recommendations · scores · progress) | 10 |
 | 📊 Assess | [Analytics and Motivation](#ch-assess) | Learning analytics, class summary, teaching briefing, progress, activity monitoring, view tracking, exports, points, classroom points, hall of glory, growth portfolio, My portrait | 12 |
 | ⚙️ Manage | [System Management](#ch-manage) | Users (incl. grade promotion & graduation archive by class of), announcements, configuration (cloud/local dual engine · external engine plugins), skills, notifications, upgrade, about, other services | 8 |
 
@@ -175,6 +176,8 @@ After login, the smart dashboard is displayed by default, aggregating key data b
 - 📅 Upcoming exam list (one-click start)
 - 📈 Recent exam results (score/pass status)
 - 📢 System announcement scrolling display
+- 📌 Lesson checklist always visible: live checklists on top, last lesson shown when idle
+- 🧘 Today's focus on one summary line; details stay in the task list
 - ⏱️ Recent activity timeline
 - 🚀 Quick access (Q&A/Exam Center/Points/Interaction)
 
@@ -813,13 +816,14 @@ A big-screen "draw a question → pick a student → answer" loop for warm-ups a
 
 Every lesson gets one checklist published by the teacher, so students no longer have to hunt for resources.
 
-- **Stage-based organization**: intro / teach / practice / interact / discuss / summary / homework stages can be added, renamed and reordered; items can reference courseware, files, homework, practice, exams, discussions, lesson casts, quizzes, polls and whiteboards, or carry notes and external links
+- **Stage-based organization**: intro / teach / practice / interact / discuss / summary / homework stages can be added, renamed and reordered; authoring runs in a centered modal with a responsive three-column layout; items can reference courseware, files, homework, practice, exams, discussions, lesson casts, quizzes, polls and whiteboards, or carry notes and external links
 - **Publish & teach**: published checklists can stay hidden; students see them only after "Start class" and they hide again after "End class"; start and reminder notifications merge per checklist
-- **Authoring & audit**: multi-select items, batch move / require / delete, cross-stage drag; create / edit / publish / start actions are logged and viewable from the "Log" button in the editor
+- **Authoring & audit**: multi-select items, batch move / require / delete, cross-stage drag; checklist cards can be drag-ordered; create / edit / publish / start actions are logged and viewable from the "Log" button in the editor
 - **Student experience**: the home page lists ongoing checklists row by row, the checklist page expands stage by stage, items deep-link directly, finished items can be reopened with a 0–100 score (practice / quizzes / exams / homework, colour-coded by band), and closed checklists remain available for review
 - **Progress & rewards**: teachers get a full-roster completion matrix (grade / class / name-ID filters, CSV export with scores, one-click reminders, class averages and per-student scores); students earn classroom points when a checklist is fully completed
 - **Student-view preview**: switch to the student view while authoring; read-only and it never reads any student data
 - **AI assist**: generate a flow (merge / replace, undoable), item requirements, notes and intros; recommend resources by subject knowledge points
+- **Just-in-time prep**: knowledge-point tools generate AI courseware / practice into the current stage; AI-generated resources and AI-written requirements; recommendations reuse existing resources first to avoid duplicate generation
 
 ### Assignments (Chat / Files)
 
@@ -1277,6 +1281,10 @@ Current version **9.4.0**. Only changes a reader can notice are listed; per-comm
 - 🧩 **Resource picker**: all types + sub-kinds + time/source filters + instant search + paging + de-duplication + sharer labels
 - 📊 **Progress & rewards**: full-roster matrix, grade→class linkage, name/ID search, CSV export with scores, reminders, class averages and per-student scores; classroom points when a checklist is fully completed
 - 🗂 **Templates & audit**: subject stage templates per teacher or global; create / edit / publish / start / end / close / clone / delete are logged and viewable; full zh/en switching on both sides
+- 🧑‍🏫 **Just-in-time prep**: knowledge-point tools generate AI courseware / practice into the current stage; AI-generated resources and AI-written requirements; recommendations reuse existing resources first
+- 🧱 **Authoring experience**: centered modal editor with responsive three-column layout; drag-to-order checklist cards; hover-reveal stage delete; quick-create links and notes
+- 🏠 **Home & checklist**: today's focus on one line; the lesson checklist stays visible and shows the last lesson
+- 🗂 **Labels & i18n**: complete resource-type labels; unified naming for new lesson checklist, knowledge-point tools and AI-generated resources
 
 ### v7.x – v9.3.0
 

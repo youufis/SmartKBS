@@ -49,7 +49,7 @@ export function computeTodayDone(todo: TaskTodoResponse | null, nowMs: number): 
   return c
 }
 
-/** 鼓励句规则库：按优先级取第一句命中；全页最多 1 句（今日要事脚部），零 AI 成本 */
+/** 鼓励句规则库：按优先级取第一句命中；今日要事压成一行后首页暂不挂载，保留给后续卡片复用（零 AI 成本） */
 export function pickEncouragement(ctx: {
   todayMust: number; activeTotal: number; weeklyDone: number; streak: number
   titleProgress: number; nextTitle?: string | null

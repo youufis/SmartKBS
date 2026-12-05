@@ -1,23 +1,27 @@
 /** 教师 · 课堂清单编排台（环节 + 条目 + 发布 + 授课控制） */
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  Alert, AutoComplete, Button, Card, Checkbox, Drawer, Empty, Grid, Input, InputNumber, Modal,
+  AutoComplete, Button, Card, Checkbox, Dropdown, Empty, Grid, Input, InputNumber, Modal,
   Pagination, Popconfirm, Progress, Radio, Select, Space, Table, Tabs, Tag, Tooltip,
 } from 'antd'
 import {
   ArrowDownOutlined, ArrowUpOutlined, CopyOutlined, DeleteOutlined, EditOutlined,
-  LinkOutlined, PlayCircleFilled, PlusOutlined, ReloadOutlined, RobotOutlined,
+  LinkOutlined, PlayCircleFilled, PlusOutlined, ReloadOutlined, RobotOutlined, DownOutlined, BulbOutlined, StarOutlined,
   SearchOutlined, SettingOutlined, TeamOutlined, ExpandAltOutlined, CloseOutlined, HistoryOutlined,
   PushpinFilled, EyeOutlined,
 } from '@ant-design/icons'
 import ActivityScopeSelector, { type ActivityScopeValue } from '../components/ActivityScopeSelector'
 import KnowledgePointSelect, { loadKnowledgePoints } from '../components/KnowledgePointSelect'
 import ResourcePickerModal from '../components/ResourcePickerModal'
+import AiResourceModal from '../components/AiResourceModal'
+import KpAiToolModal from '../components/KpAiToolModal'
+import ResourceRecommendModal from '../components/ResourceRecommendModal'
 import PageHeader from '../components/PageHeader'
 import * as api from '../api/lessonList'
 import type { ItemDraft, ManageList, ProgressResp, StageDraft, PickItem } from '../api/lessonList'
 import { stageSeedsFor, STAGE_TYPE_META, type StageType } from '../utils/lessonStageTemplates'
 import useSubjectOptions from '../hooks/useSubjectOptions'
+import './lessonAdmin.css'
 import { useAuthStore } from '../stores/authStore'
 import { useTranslation } from 'react-i18next'
 import { message, modalApi } from '../utils/feedback'
@@ -68,6 +72,13 @@ function fmtTime(s?: string): string {
 
 const emptyScope = (): ActivityScopeValue => ({ target_scope: 'teacher_classes', target_grade: '', target_class: '', target_users: '' })
 
+/** 下拉菜单图标统一宽度：不同图标 intrinsic 宽度不同，会让文字起始位置错开 */
+const menuIcon = (icon: React.ReactNode) => (
+  <span style={{ display: 'inline-flex', width: 16, height: 16, alignItems: 'center', justifyContent: 'center' }}>
+    {icon}
+  </span>
+)
+
 
 const LessonAdminPage: React.FC = () => {
   const { t } = useTranslation('lessonAdmin')
@@ -99,6 +110,10 @@ const LessonAdminPage: React.FC = () => {
   const [noteOpen, setNoteOpen] = useState(false)
   const [noteTitle, setNoteTitle] = useState('')
   const [noteMd, setNoteMd] = useState('')
+  // AI 生成资源（即时备课：生成后直接落到当前环节）
+  const [genOpen, setGenOpen] = useState(false)
+  const [kpAiOpen, setKpAiOpen] = useState(false)
+  const [recOpen, setRecOpen] = useState(false)
   const [itemEdit, setItemEdit] = useState<{ idx: number; title: string; instruction: string; minutes: number; required: boolean; done_kind: string } | null>(null)
   const [stageAdd, setStageAdd] = useState<{ type: StageType; name: string; minutes: number } | null>(null)
   const [dragIdx, setDragIdx] = useState<number | null>(null)
@@ -111,6 +126,7 @@ const LessonAdminPage: React.FC = () => {
     try { return localStorage.getItem('lesson_rail_wide') === '1' } catch { return false }
   })
   const [aiOpen, setAiOpen] = useState(false)
+  const [aiForNew, setAiForNew] = useState(false)
   const [aiIdea, setAiIdea] = useState('')
   const [aiBusy, setAiBusy] = useState(false)
   const [aiDraft, setAiDraft] = useState<api.AiDraft | null>(null)
@@ -183,6 +199,16 @@ const LessonAdminPage: React.FC = () => {
       status: '',
     })
     setStageIdx(0)
+  }
+
+  /** 页面头「AI 生成」：先建一张空白编排，推荐资源的「加入」才有当前环节可落；
+   *  取消 AI 时若还没应用，连同这张空白编排一起关掉，不留下空清单。 */
+  const openAiNew = () => {
+    openCreate()
+    setAiIdea(''); setAiDraft(null); setAiRec([]); setAiQuery(''); setAiChecked({})
+    setAiApplyMode('replace')
+    setAiForNew(true)
+    setAiOpen(true)
   }
 
   const openTplManager = () => {
@@ -395,11 +421,11 @@ const LessonAdminPage: React.FC = () => {
   }
 
   const runAiDraft = async () => {
-    if (!editor) return
     if (!aiIdea.trim()) { message.warning('先写一句课题或想法'); return }
+    const subject = editor?.subject || defaultSubject || subjects[0] || ''
     setAiBusy(true)
     try {
-      const d = await api.aiDraft({ idea: aiIdea.trim(), subject: editor.subject, minutes: 40 })
+      const d = await api.aiDraft({ idea: aiIdea.trim(), subject, minutes: 40 })
       setAiDraft(d)
       setAiChecked(Object.fromEntries(d.items.map((x) => [x.title, true])))
     } catch (e: any) {
@@ -408,24 +434,26 @@ const LessonAdminPage: React.FC = () => {
   }
 
   const applyAiDraft = async () => {
-    if (!editor || !aiDraft) return
-    const snapshot: EditorState = {
+    if (!aiDraft) return
+    const base: EditorState = editor ?? {
+      subject: defaultSubject || subjects[0] || '',
+      title: '', note: '', scope: emptyScope(), stages: [], items: [], status: '',
+    }
+    const snapshot: EditorState | null = editor ? {
       ...editor,
       stages: editor.stages.map((x) => ({ ...x })),
       items: editor.items.map((x) => ({ ...x })),
-    }
+    } : null
 
-    let stages: StageDraft[] = []
-    let baseItems: ItemDraft[] = []
-    if (aiApplyMode === 'replace') {
-      stages = aiDraft.stages.map((x) => ({ type: x.type, name: x.name, minutes: x.minutes }))
-      const last = Math.max(0, stages.length - 1)
-      baseItems = editor.items.map((x) => ({ ...x, stage_idx: Math.min(x.stage_idx, last) }))
-    } else {
-      // 合并：同名同类型环节复用，其余追加
-      stages = editor.stages.map((x) => ({ ...x }))
-      baseItems = editor.items.map((x) => ({ ...x }))
-    }
+    const replace = aiApplyMode === 'replace' || !editor
+    const stages: StageDraft[] = replace
+      ? aiDraft.stages.map((x) => ({ type: x.type, name: x.name, minutes: x.minutes }))
+      : base.stages.map((x) => ({ ...x }))
+    const last = Math.max(0, stages.length - 1)
+    // 合并：同名同类型环节复用，其余追加（stageIndexFor 里处理）
+    const baseItems: ItemDraft[] = base.items.map((x) => (
+      replace ? { ...x, stage_idx: Math.min(x.stage_idx, last) } : { ...x }
+    ))
 
     const stageIndexFor = (aiIdx: number): number => {
       const s = aiDraft.stages[aiIdx]
@@ -444,7 +472,7 @@ const LessonAdminPage: React.FC = () => {
       let added = false
       if (it.hint) {
         try {
-          const { items: rec } = await api.recommendResources({ q: it.hint, subject: editor.subject })
+          const { items: rec } = await api.recommendResources({ q: it.hint, subject: base.subject })
           if (rec.length) {
             const r = rec[0]
             items.push({ stage_idx: sidx, resource_type: r.resource_type, resource_id: r.resource_id,
@@ -461,12 +489,13 @@ const LessonAdminPage: React.FC = () => {
       }
     }
 
-    setEditor({ ...editor, stages, items: [...baseItems, ...items],
-      title: editor.title || aiDraft.title, note: editor.note || aiDraft.note })
+    setEditor({ ...base, stages, items: [...baseItems, ...items],
+      title: base.title || aiDraft.title, note: base.note || aiDraft.note })
     setAiUndo(snapshot)
     setStageIdx(0)
     setAiOpen(false)
-    message.success(`已应用（${aiApplyMode === 'merge' ? t('合并') : '替换'}）：${stages.length} 个环节、${items.length} 个条目，可撤销`)
+    setAiForNew(false)
+    message.success(`已应用（${aiApplyMode === 'merge' ? t('合并') : '替换'}）：${stages.length} 个环节、${items.length} 个条目${snapshot ? '，可撤销' : ''}`)
   }
 
   const undoAiApply = () => {
@@ -589,7 +618,7 @@ const LessonAdminPage: React.FC = () => {
       target_grade: editor.scope.target_grade,
       target_class: editor.scope.target_class,
       target_users: editor.scope.target_users,
-      stages: editor.stages.map((s, i) => ({ id: s.id, type: s.type, name: s.name, minutes: s.minutes, note: s.note || '' })),
+      stages: editor.stages.map((s) => ({ id: s.id, type: s.type, name: s.name, minutes: s.minutes, note: s.note || '' })),
       items: editor.items.map((it) => ({ ...it, stage_idx: Math.max(0, Math.min(it.stage_idx, editor.stages.length - 1)) })),
       publish,
     }
@@ -622,18 +651,26 @@ const LessonAdminPage: React.FC = () => {
     } catch { message.error('读取进度失败') } finally { setProgressLoading(false) }
   }
 
+  const editorSubject = editor?.subject
+  const recommendTopic = useMemo(() => {
+    const title = editor?.title || ''
+    if (!title) return ''
+    // 取最长的命中知识点：避免标题里同时含「技术」和「技术的性质」时选到短名
+    return titleKps.filter((k) => title.includes(k.value))
+      .sort((a, b) => b.value.length - a.value.length)[0]?.value || ''
+  }, [editor?.title, titleKps])
   const titleKpOptions = useMemo(() => {
     const seen = new Set<string>()
     const out: { value: string; label: string }[] = []
     for (const o of titleKps) {
-      if (editor?.subject && o.subject && o.subject !== editor.subject) continue
+      if (editorSubject && o.subject && o.subject !== editorSubject) continue
       if (seen.has(o.value)) continue
       seen.add(o.value)
       out.push({ value: o.value, label: `${o.value}${o.subject ? ' · ' + o.subject : ''}` })
       if (out.length >= 60) break
     }
     return out
-  }, [titleKps, editor?.subject])
+  }, [titleKps, editorSubject])
 
   const kpExisting = new Set((editor?.items || []).map((it) => `${it.resource_type}:${it.resource_id}`))
   const kpGroupsMap = new Map<string, PickItem[]>()
@@ -666,6 +703,38 @@ const LessonAdminPage: React.FC = () => {
   }, [lists, tab, kwFilter, subjectFilter])
   const pageSize = 6
   const paged = filtered.slice((page - 1) * pageSize, page * pageSize)
+  // 拖动排序：只在不过滤时开放（过滤后可见顺序 ≠ 全量顺序，拖了会错位）；
+  // 一次重排整个 tab 的顺序再提交，避免只改当前页导致未拖动的行跳位。
+  const dragEnabled = !kwFilter && !subjectFilter
+  const [dragListId, setDragListId] = useState<string | null>(null)
+  const [dropListId, setDropListId] = useState<string | null>(null)
+  const reorderByDrop = async (targetId: string) => {
+    const src = dragListId
+    setDragListId(null)
+    setDropListId(null)
+    if (!dragEnabled || !src || src === targetId) return
+    const pageIds = paged.map((l) => l.id)
+    const from = pageIds.indexOf(src)
+    const to = pageIds.indexOf(targetId)
+    if (from < 0 || to < 0) return
+    const nextPage = [...pageIds]
+    nextPage.splice(to, 0, nextPage.splice(from, 1)[0])
+    const tabIds = lists.filter((l) => l.status === tab).map((l) => l.id)
+    tabIds.splice((page - 1) * pageSize, nextPage.length, ...nextPage)
+    // 乐观更新：只重排当前 tab；失败再回读服务端
+    setLists((prev) => {
+      const byId = new Map(prev.map((l) => [l.id, l]))
+      const others = prev.filter((l) => l.status !== tab)
+      const tabRows = tabIds.map((id) => byId.get(id)).filter((x): x is ManageList => !!x)
+      return [...others, ...tabRows]
+    })
+    try {
+      await api.reorderLists(tabIds)
+    } catch (e: any) {
+      message.error(e?.response?.data?.detail || t('排序保存失败'))
+      load()
+    }
+  }
   useEffect(() => { setPage(1) }, [tab, kwFilter, subjectFilter])
   useEffect(() => { setProgPage(1) }, [progKw, progStatus, progGrade, progClass])
   useEffect(() => { setProgClass(undefined) }, [progGrade])
@@ -714,7 +783,8 @@ const LessonAdminPage: React.FC = () => {
           <>
             <Button icon={<ReloadOutlined />} onClick={load}>{t('刷新')}</Button>
             <Button icon={<SettingOutlined />} onClick={openTplManager}>{t('模板管理')}</Button>
-            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>{t('新建清单')}</Button>
+            <Button icon={<RobotOutlined />} onClick={openAiNew}>{t('AI 生成')}</Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>{t('新建课堂清单')}</Button>
           </>
         )}
       >
@@ -725,6 +795,7 @@ const LessonAdminPage: React.FC = () => {
             value={subjectFilter} onChange={setSubjectFilter}
             options={Array.from(new Set(lists.map((x) => x.subject).filter(Boolean))).map((s) => ({ label: s, value: s }))} />
           <span style={{ fontSize: 12, color: 'var(--text-secondary)', marginLeft: 'auto' }}>
+            {dragEnabled && filtered.length > 1 ? `${t('可拖动排序')} · ` : ''}
             {t('共 {{n}} 张', { n: filtered.length })}
           </span>
         </div>
@@ -767,14 +838,31 @@ const LessonAdminPage: React.FC = () => {
           ]}
         />
 
-        {!loading && filtered.length === 0 && <Empty description={kwFilter || subjectFilter ? t('没有符合条件的清单') : t('暂无清单，点右上角「新建清单」开始')} />}
+        {!loading && filtered.length === 0 && <Empty description={kwFilter || subjectFilter ? t('没有符合条件的清单') : t('暂无课堂清单，点右上角「新建课堂清单」开始')} />}
         {paged.map((l) => (
           <Card
             key={l.id}
             size="small"
+            draggable={dragEnabled}
+            onDragStart={(e) => {
+              setDragListId(l.id)
+              e.dataTransfer.effectAllowed = 'move'
+              e.dataTransfer.setData('text/plain', l.id)
+            }}
+            onDragEnd={() => { setDragListId(null); setDropListId(null) }}
+            onDragOver={(e) => {
+              if (!dragEnabled || !dragListId || dragListId === l.id) return
+              e.preventDefault()
+              if (dropListId !== l.id) setDropListId(l.id)
+            }}
+            onDragLeave={() => setDropListId((cur) => (cur === l.id ? null : cur))}
+            onDrop={(e) => { e.preventDefault(); reorderByDrop(l.id) }}
             style={{
               marginBottom: 12,
               borderRadius: 12,
+              cursor: dragEnabled ? 'grab' : undefined,
+              opacity: dragListId === l.id ? 0.45 : 1,
+              boxShadow: dropListId === l.id ? '0 0 0 2px var(--primary-color)' : undefined,
               borderLeft: `3px solid ${l.live_status === 'running' ? '#ff4d4f'
                 : l.status === 'draft' ? '#faad14'
                 : l.status === 'closed' ? '#d9d9d9' : 'var(--primary-color)'}`,
@@ -782,6 +870,9 @@ const LessonAdminPage: React.FC = () => {
             styles={{ body: { padding: '12px 16px' } }}
           >
             <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+              {dragEnabled && (
+                <span title={t('拖动排序')} aria-hidden style={{ cursor: 'grab', opacity: 0.35, marginTop: 3, fontSize: 13 }}>⠿</span>
+              )}
               <Checkbox
                 checked={selectedIds.has(l.id)}
                 onChange={(e) => setSelectedIds((prev) => {
@@ -880,27 +971,42 @@ const LessonAdminPage: React.FC = () => {
 
       </Card>
 
-      {/* ── 编排抽屉 ── */}
-      <Drawer
+      {/* ── 编排弹窗 ──
+          原来用 1080px 抽屉，三栏在 1088~1366 宽屏下会被撑出、右侧「添加」卡被裁掉；
+          改为居中弹窗：宽度随视口收放，三栏用 minmax(0,1fr) 保证中间栏可收缩，内容区内部滚动。 */}
+      <Modal
         open={!!editor}
-        onClose={() => setEditor(null)}
-        size={narrow ? '100vw' : 1080}
-        title={editor?.id ? t('编辑清单') : t('新建清单')}
-        extra={editor && (
-          <Space>
-            {editor.id && <Button icon={<HistoryOutlined />} onClick={openAudit}>{t('记录')}</Button>}
-            {aiUndo && <Button onClick={undoAiApply}>{t('撤销 AI')}</Button>}
-            <Button icon={<RobotOutlined />} onClick={() => { setAiIdea(''); setAiDraft(null); setAiRec([]); setAiQuery(''); setAiOpen(true) }}>{t('AI 生成')}</Button>
-            <Button onClick={() => setEditor(null)}>{t('取消')}</Button>
-            {editor.status === 'active' ? (
-              <Button type="primary" onClick={() => save(false)}>{t('保存')}</Button>
-            ) : (
-              <>
-                <Button onClick={() => save(false)}>{t('存草稿')}</Button>
-                <Button type="primary" onClick={() => setPublishOpen(true)}>{t('发布')}</Button>
-              </>
-            )}
-          </Space>
+        onCancel={() => setEditor(null)}
+        width={narrow ? 'calc(100vw - 16px)' : 'min(1240px, calc(100vw - 48px))'}
+        centered
+        title={editor?.id ? t('编辑课堂清单') : t('新建课堂清单')}
+        styles={{
+          body: {
+            maxHeight: narrow ? 'calc(100vh - 190px)' : 'calc(100vh - 210px)',
+            overflowY: 'auto',
+            padding: '14px 24px 6px',
+          },
+        }}
+        footer={editor && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <Space size={8}>
+              {editor.id && <Button icon={<HistoryOutlined />} onClick={openAudit}>{t('记录')}</Button>}
+              {aiUndo && <Button onClick={undoAiApply}>{t('撤销 AI')}</Button>}
+            </Space>
+            <span style={{ flex: 1 }} />
+            <Space size={8}>
+              <Button icon={<RobotOutlined />} onClick={() => { setAiIdea(''); setAiDraft(null); setAiRec([]); setAiQuery(''); setAiForNew(false); setAiOpen(true) }}>{t('AI 生成')}</Button>
+              <Button onClick={() => setEditor(null)}>{t('取消')}</Button>
+              {editor.status === 'active' ? (
+                <Button type="primary" onClick={() => save(false)}>{t('保存')}</Button>
+              ) : (
+                <>
+                  <Button onClick={() => save(false)}>{t('存草稿')}</Button>
+                  <Button type="primary" onClick={() => setPublishOpen(true)}>{t('发布')}</Button>
+                </>
+              )}
+            </Space>
+          </div>
         )}
       >
         {editor && (
@@ -928,7 +1034,7 @@ const LessonAdminPage: React.FC = () => {
                 onClick={runAiNote}>✨ AI 生成</Button>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: narrow ? '1fr' : `${railWide ? 360 : 280}px 1fr 230px`, gap: 12, alignItems: 'start' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: narrow ? '1fr' : `${railWide ? 340 : 260}px minmax(0, 1fr)`, gap: 12, alignItems: 'start' }}>
               {/* 环节 */}
               {!narrow && (
               <Card
@@ -952,6 +1058,7 @@ const LessonAdminPage: React.FC = () => {
                 {editor.stages.map((s, i) => (
                   <div
                     key={i}
+                    className="lesson-stage-row"
                     draggable
                     onDragStart={() => setDragIdx(i)}
                     onDragOver={(e) => e.preventDefault()}
@@ -990,8 +1097,9 @@ const LessonAdminPage: React.FC = () => {
                       {editor.items.filter((it) => it.stage_idx === i).length} 项
                     </span>
                     <Button
+                      className="lesson-stage-del"
                       size="small" type="text" danger icon={<DeleteOutlined />}
-                      style={{ opacity: 0.5 }}
+                      aria-label={t('删除环节')}
                       onClick={(e) => { e.stopPropagation(); deleteStage(i) }}
                     />
                   </div>
@@ -1097,32 +1205,56 @@ const LessonAdminPage: React.FC = () => {
                     }} />
                   </div>
                 ))}
-                <Button block size="small" type="dashed" icon={<PlusOutlined />} onClick={() => setPickOpen(true)}>
-                  添加条目（资源库 / 知识点导入 / 链接 / 便签 / 活动）
-                </Button>
-              </Card>
-
-              {/* 快捷添加 */}
-              {!narrow && (
-              <Card size="small" title={t('＋ 添加')}>
-                <Space orientation="vertical" style={{ width: '100%' }} size={6}>
-                  <Button block size="small" icon={<SearchOutlined />} onClick={() => setPickOpen(true)}>{t('资源库检索')}</Button>
-                  <Button block size="small" icon={<RobotOutlined />} onClick={() => { setKpNames([]); setKpCandidates([]); setKpOpen(true) }}>{t('知识点导入')}</Button>
-                  <Button block size="small" icon={<LinkOutlined />} onClick={() => { setLinkUrl(''); setLinkTitle(''); setLinkOpen(true) }}>{t('粘贴链接')}</Button>
-                  <Button block size="small" icon={<EditOutlined />} onClick={() => { setNoteTitle(''); setNoteMd(''); setNoteOpen(true) }}>{t('新建便签')}</Button>
-                </Space>
-                <div style={{ marginTop: 10, fontSize: 12, opacity: 0.5 }}>
+                <Dropdown
+                  trigger={['click']}
+                  menu={{
+                    items: [
+                      { key: 'rec', icon: menuIcon(<StarOutlined />), label: t('资源推荐') },
+                      { type: 'divider' },
+                      { key: 'kpai', icon: menuIcon(<BulbOutlined />), label: t('知识点工具') },
+                      { key: 'ai', icon: menuIcon(<RobotOutlined />), label: t('AI生成资源') },
+                      { type: 'divider' },
+                      { key: 'pick', icon: menuIcon(<SearchOutlined />), label: t('资源库检索') },
+                      { key: 'kp', icon: menuIcon(<RobotOutlined />), label: t('知识点导入') },
+                      { type: 'divider' },
+                      { key: 'link', icon: menuIcon(<LinkOutlined />), label: t('粘贴链接') },
+                      { key: 'note', icon: menuIcon(<EditOutlined />), label: t('新建便签') },
+                    ],
+                    onClick: ({ key }) => {
+                      if (key === 'rec') setRecOpen(true)
+                      else if (key === 'kpai') setKpAiOpen(true)
+                      else if (key === 'ai') setGenOpen(true)
+                      else if (key === 'pick') setPickOpen(true)
+                      else if (key === 'kp') { setKpNames([]); setKpCandidates([]); setKpOpen(true) }
+                      else if (key === 'link') { setLinkUrl(''); setLinkTitle(''); setLinkOpen(true) }
+                      else if (key === 'note') { setNoteTitle(''); setNoteMd(''); setNoteOpen(true) }
+                    },
+                  }}
+                >
+                  <Button block size="small" type="dashed" icon={<PlusOutlined />}>
+                    {t('添加条目（资源库 / 知识点 / 链接 / 便签）')} <DownOutlined style={{ fontSize: 10 }} />
+                  </Button>
+                </Dropdown>
+                <div style={{ marginTop: 6, fontSize: 12, opacity: 0.5 }}>
                   提示：条目可跨环节移动；同一资源可多次使用但各自计数。
                 </div>
               </Card>
-              )}
             </div>
           </div>
         )}
-      </Drawer>
+      </Modal>
 
       {/* 资源选择器 */}
-      <ResourcePickerModal open={pickOpen} onClose={() => setPickOpen(false)} onAdd={addPicked} />
+      <ResourcePickerModal
+        open={pickOpen}
+        onClose={() => setPickOpen(false)}
+        onAdd={addPicked}
+        onCreateLocal={(kind) => {
+          setPickOpen(false)
+          if (kind === 'link') { setLinkUrl(''); setLinkTitle(''); setLinkOpen(true) }
+          else { setNoteTitle(''); setNoteMd(''); setNoteOpen(true) }
+        }}
+      />
 
       {/* 知识点导入 */}
       <Modal open={kpOpen} title="从知识点导入" width={720} onCancel={() => setKpOpen(false)}
@@ -1320,7 +1452,7 @@ const LessonAdminPage: React.FC = () => {
             </Radio.Group>
           )}
           <span style={{ fontSize: 12, opacity: 0.5 }}>
-            {tplScope === 'global' ? t('管理员维护，全站生效') : t('仅对自己生效，新建清单时自动预置')}
+            {tplScope === 'global' ? t('管理员维护，全站生效') : t('仅对自己生效，新建课堂清单时自动预置')}
           </span>
         </div>
         {tplStages.map((s, i) => (
@@ -1361,7 +1493,12 @@ const LessonAdminPage: React.FC = () => {
       </Modal>
 
       {/* AI 生成 */}
-      <Modal open={aiOpen} title="✨ AI 生成" width={720} onCancel={() => setAiOpen(false)} footer={null}>
+      <Modal open={aiOpen} title="✨ AI 生成" width={720}
+        onCancel={() => {
+          setAiOpen(false)
+          if (aiForNew) setEditor(null)
+          setAiForNew(false)
+        }} footer={null}>
         <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
           <Input placeholder={t('课题或想法，如：算法初步，能画出流程图')} value={aiIdea}
             onChange={(e) => setAiIdea(e.target.value)} onPressEnter={runAiDraft} />
@@ -1371,10 +1508,12 @@ const LessonAdminPage: React.FC = () => {
           <Card size="small" title={t('生成结果')} style={{ marginBottom: 12 }}
             extra={(
               <Space size={6}>
-                <Radio.Group size="small" value={aiApplyMode} onChange={(e) => setAiApplyMode(e.target.value)}>
-                  <Radio.Button value="merge">{t('合并')}</Radio.Button>
-                  <Radio.Button value="replace">{t('替换环节')}</Radio.Button>
-                </Radio.Group>
+                {!aiForNew && (
+                  <Radio.Group size="small" value={aiApplyMode} onChange={(e) => setAiApplyMode(e.target.value)}>
+                    <Radio.Button value="merge">{t('合并')}</Radio.Button>
+                    <Radio.Button value="replace">{t('替换环节')}</Radio.Button>
+                  </Radio.Group>
+                )}
                 <Button type="primary" size="small" onClick={applyAiDraft}>{t('应用到清单')}</Button>
               </Space>
             )}>
@@ -1399,7 +1538,9 @@ const LessonAdminPage: React.FC = () => {
               </div>
             ))}
             <div style={{ fontSize: 12, opacity: 0.45, marginTop: 6 }}>
-              合并：同名环节复用、其余追加；替换：用生成环节覆盖当前环节。每条条目会自动匹配一个资源（找不到则生成便签）；应用后可撤销。
+              {aiForNew
+                ? '生成后点「应用到清单」进入编排，可继续调整；每条条目会自动匹配资源（找不到则生成便签）。'
+                : '合并：同名环节复用、其余追加；替换：用生成环节覆盖当前环节。每条条目会自动匹配一个资源（找不到则生成便签）；应用后可撤销。'}
             </div>
           </Card>
         )}
@@ -1428,6 +1569,46 @@ const LessonAdminPage: React.FC = () => {
           </div>
         </Card>
       </Modal>
+
+      {/* AI 生成资源（即时备课）：生成后直接加入当前环节 */}
+      <AiResourceModal
+        open={genOpen}
+        onClose={() => setGenOpen(false)}
+        defaultSubject={editor?.subject}
+        defaultTopic={recommendTopic}
+        onCreated={(r) => {
+          appendItem({
+            resource_type: 'html', resource_id: r.resource_id, title: r.title,
+            instruction: '', minutes: 0, required: 1, done_kind: 'auto',
+          })
+          message.success(t('已生成并加入当前环节：{{name}}', { name: r.title }))
+        }}
+      />
+
+      <KpAiToolModal
+        open={kpAiOpen}
+        onClose={() => setKpAiOpen(false)}
+        defaultSubject={editor?.subject}
+        onCreated={(r) => {
+          appendItem({
+            resource_type: r.resource_type, resource_id: r.resource_id, title: r.title,
+            instruction: '', minutes: 0, required: 1, done_kind: 'auto',
+          })
+          message.success(t('已生成并加入当前环节：{{name}}', { name: r.title }))
+        }}
+      />
+
+      <ResourceRecommendModal
+        open={recOpen}
+        onClose={() => setRecOpen(false)}
+        defaultSubject={editor?.subject}
+        defaultTopic={recommendTopic}
+        existingKeys={editor?.items.filter((it) => it.stage_idx === stageIdx).map((it) => `${it.resource_type}:${it.resource_id}`)}
+        onAdd={(it) => appendItem({
+          resource_type: it.resource_type, resource_id: it.resource_id, title: it.title,
+          instruction: '', minutes: 0, required: 1, done_kind: 'auto',
+        })}
+      />
 
       {/* 进度 */}
       <Modal open={progressLoading || !!progress} title={t('完成进度')} width={720} footer={null} onCancel={() => setProgress(null)}>

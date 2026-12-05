@@ -510,5 +510,12 @@
   "treeExpandHint": "Expand every chapter at once, or use the arrow beside a chapter to expand all its knowledge points.",
   "viewCast": "View lesson",
   "pageSubtitle": "Courses, knowledge points and resources by subject",
-  "subKind.openmaic": "AI Classroom"
+  "subKind.openmaic": "AI Classroom",
+  "resourceType.lesson_cast": "AI lecture",
+  "resourceType.quick_quiz": "Quick quiz",
+  "resourceType.poll": "Poll",
+  "resourceType.whiteboard": "Whiteboard",
+  "resourceType.code": "Code practice",
+  "resourceType.news": "News article",
+  "resourceType.canvas": "Canvas"
 }

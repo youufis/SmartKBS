@@ -9,6 +9,7 @@
   "fullList": "完整清单与历史",
   "allTasks": "全部任务清单",
   "emptyGuide": "老师还未开始上课，开始后课堂清单会出现在这里。",
+  "lastLesson": "上次课堂",
   "doneOk": "已记录完成",
   "opFailed": "操作失败，请重试",
   "subtitle": "本节课的学习任务与资源，逐条直达",

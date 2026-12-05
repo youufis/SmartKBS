@@ -1,0 +1,15 @@
+/* 环节行：删除按钮默认隐身，悬停或键盘聚焦时才出现。
+   触屏没有 hover，保持常显（否则没法删）。 */
+.lesson-stage-row .lesson-stage-del {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+.lesson-stage-row:hover .lesson-stage-del,
+.lesson-stage-row:focus-within .lesson-stage-del {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .lesson-stage-row .lesson-stage-del { opacity: 0.55; pointer-events: auto; }
+}

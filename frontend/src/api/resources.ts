@@ -237,6 +237,11 @@ export async function getAiThemes(type: string): Promise<AiTheme[]> {
   return data.themes;
 }
 
+export async function aiSupplement(payload: { topic: string; subject?: string; type?: string }): Promise<{ text: string }> {
+  const { data } = await apiClient.post('/api/resources/ai-supplement', payload);
+  return data;
+}
+
 export async function aiPreviewHtml(params: AiPreviewParams): Promise<AiPreviewResult> {
   const { data } = await apiClient.post('/api/resources/ai-preview', params, {
     timeout: 300000,  // 5 分钟超时，AI 生成可能需要较长时间

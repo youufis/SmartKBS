@@ -1577,6 +1577,48 @@ def _question_count_instruction(gen_type: str, count: int, real_n: int) -> str:
         + "- 题号从 1 连续编到 " + str(count) + "，页面标题/统计里显示的题数也必须是 " + str(count) + "\n"
     )
 
+
+@router.post("/ai-supplement", summary="AI 生成资源补充要求")
+async def ai_supplement(request: Request):
+    """给「AI 生成资源」弹窗的补充要求框写一段可用的生成指令。"""
+    user = get_current_user(request)
+    if not can_manage_html_files(user["username"]):
+        raise HTTPException(status_code=403, detail="权限不足：仅教师和管理员可用")
+    body = await request.json()
+    topic = str(body.get("topic") or "").strip()[:120]
+    subject = str(body.get("subject") or "").strip()[:40]
+    gen_type = str(body.get("type") or "").strip()[:30]
+    if not topic:
+        raise HTTPException(status_code=400, detail="先选知识点或填写主题")
+    try:
+        from backend.api.chat_router import get_api_keys
+        api_key, _ = get_api_keys(user["username"])
+    except Exception:
+        api_key = ""
+    if not api_key:
+        raise HTTPException(status_code=400, detail="API Key 未配置，请在系统配置中设置")
+    type_label = {
+        "animation": "动画讲解", "quiz": "互动答题", "practice": "章节练习",
+        "interactive": "实验交互", "custom": "自定义页面",
+    }.get(gen_type, gen_type or "互动")
+    prompt = (
+        f"你是{subject or ''}教师，要交给 AI 生成一个「{type_label}」课堂资源。"
+        f"请写一段给生成器的补充要求（60-120 字，面向学生，具体说明页面展示什么、学生怎么操作、"
+        f"会看到什么反馈；实验交互/自定义页面尤其要写清可交互的步骤）。"
+        f"只输出这段要求本身，不要客套。知识点/主题：{topic}。"
+    )
+    try:
+        from backend.api.ai_service import call_ai_async
+        ai_text = await call_ai_async(prompt, api_key, use_kb=False, max_tokens=budget("lesson_note"))
+    except Exception as e:
+        logger.error(f"[resources] AI 补充要求生成失败 by={user.get('username')}: {e}")
+        raise HTTPException(status_code=502, detail=f"AI 生成失败: {e}")
+    text = (ai_text or "").strip().strip('"“”')[:600]
+    if not text:
+        raise HTTPException(status_code=502, detail="AI 未生成有效内容，请重试")
+    return {"text": text}
+
+
 @router.post("/ai-preview")
 async def ai_preview_html(request: Request):
     """AI 生成 HTML 资源预览（不保存，返回 HTML 内容）
