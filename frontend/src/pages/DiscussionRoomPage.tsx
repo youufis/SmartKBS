@@ -9,6 +9,7 @@ import {
 } from '@ant-design/icons'
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import apiClient from '../api/client'
+import { isNonRetryableClose } from '../utils/wsClose'
 import { useAuthStore } from '../stores/authStore'
 import { useTranslation } from 'react-i18next'
 import AiRuntimeChips from '../components/AiRuntimeChips'
@@ -183,9 +184,12 @@ const DiscussionRoomPage: React.FC = () => {
           }
         }
 
-        ws.onclose = () => {
+        ws.onclose = (event) => {
           wsRef.current = null
           if (pingTimer) { clearInterval(pingTimer); pingTimer = null }
+          // 服务端鉴权失败是"先 accept 再 close(4401)"：浏览器照样触发 onopen，
+          // 上面刚把 reconnectAttempts 清零；不按关闭码停手就是无限 3 秒重连
+          if (isNonRetryableClose(event.code)) return
           if (reconnectAttempts >= MAX_RECONNECT) return
           reconnectAttempts++
           reconnectTimer = setTimeout(connectWs, 3000)

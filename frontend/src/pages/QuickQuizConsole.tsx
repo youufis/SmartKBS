@@ -14,6 +14,7 @@ import {
 } from '@ant-design/icons'
 import { useNavigate, useParams } from 'react-router-dom'
 import apiClient from '../api/client'
+import { isNonRetryableClose } from '../utils/wsClose'
 import { useAuthStore } from '../stores/authStore'
 import { useTranslation } from 'react-i18next'
 import useSubjectOptions from '../hooks/useSubjectOptions'
@@ -204,7 +205,10 @@ const QuickQuizConsole: React.FC = () => {
       } catch { /* ignore */ }
     }
 
-    ws.onclose = () => {
+    ws.onclose = (event) => {
+      // 鉴权失败走的是"accept 后 close(4401)"，onopen 已经把 reconnectRef 复位；
+      // 不看关闭码就会 3 秒一轮无限重连（终端满屏 connection open）
+      if (isNonRetryableClose(event.code)) return
       if (!reconnectRef.current) {
         reconnectRef.current = true
         setTimeout(connectWebSocket, 3000)
