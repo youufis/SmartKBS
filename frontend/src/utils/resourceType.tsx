@@ -10,8 +10,8 @@
 import React from 'react'
 import { resourceKindLabel } from '../constants/resourceKinds'
 import {
-  CheckCircleOutlined, DownloadOutlined, FileTextOutlined, FormOutlined,
-  PlayCircleOutlined, QuestionCircleOutlined, ScheduleOutlined, TeamOutlined,
+  CheckCircleOutlined, DownloadOutlined, FileTextOutlined, FormOutlined, LinkOutlined,
+  PlayCircleOutlined, QuestionCircleOutlined, ScheduleOutlined, TeamOutlined, ThunderboltOutlined,
 } from '@ant-design/icons'
 
 /** 后端下发的类型描述 */
@@ -39,6 +39,14 @@ export const RESOURCE_ICON_MAP: Record<string, React.ReactNode> = {
 
 export function resourceIcon(key: string): React.ReactNode {
   return RESOURCE_ICON_MAP[key] || <FileTextOutlined />
+}
+
+/** 清单条目图标：外链/便签/现场活动单独给图标，其余复用资源图标 */
+export function itemIcon(type: string): React.ReactNode {
+  if (type === 'link') return <LinkOutlined />
+  if (type === 'note') return <FileTextOutlined />
+  if (type === 'activity') return <ThunderboltOutlined />
+  return resourceIcon(type)
 }
 
 /** 服务端不可用（老版本后端）时的兜底清单，顺序与注册表一致 */

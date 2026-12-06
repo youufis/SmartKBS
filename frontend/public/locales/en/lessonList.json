@@ -69,5 +69,8 @@
   "doneOf": "{{n}}/{{total}} done",
   "teacherEmpty": "No class in session. It will appear here once you start one.",
   "liveEnded": "Ended",
-  "statusUnfinished": "Not finished"
+  "statusUnfinished": "Not finished",
+  "startLearning": "Start learning",
+  "continueLearning": "Continue",
+  "checkNow": "Take check"
 }

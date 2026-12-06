@@ -14,7 +14,9 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 import time
+import html as html_lib
 from datetime import datetime, timedelta
 import uuid
 from typing import Any
@@ -48,6 +50,8 @@ STAGE_TYPES = {"intro", "teach", "practice", "interact", "discuss", "summary", "
 DONE_KINDS = {"auto", "manual", "none"}
 #: 暂无系统完成信号、默认按“学生自查”计的类型（热点/画布/白板等）
 MANUAL_FALLBACK = {"news", "canvas", "whiteboard", "quest"}
+#: 结课后允许补学的天数（0=关闭补学，统一按只读处理）
+MAKEUP_DAYS = 30
 
 
 def _now() -> str:
@@ -196,6 +200,159 @@ def _parse_payload(raw: Any) -> dict[str, Any]:
         return {}
 
 
+def _default_done_rule(resource_type: str) -> dict[str, Any]:
+    """按资源类型给出完成规则默认值；教师可在条目设置里覆盖。"""
+    rt = str(resource_type or "")
+    if rt == "html":
+        return {"v": 1, "mode": "read", "min_seconds": 60, "min_scroll_pct": 80,
+                "respect_minutes": True, "media_pct": 80}
+    if rt in ("download", "link", "note"):
+        return {"v": 1, "mode": "confirm", "min_seconds": 0, "min_scroll_pct": 0}
+    return {"v": 1, "mode": "auto"}
+
+
+def _norm_done_rule(raw: Any, resource_type: str) -> dict[str, Any]:
+    """容错读取/规范化 done_rule；坏 JSON 不让整张清单判定失败。"""
+    rule = _parse_payload(raw) if not isinstance(raw, dict) else dict(raw)
+    base = _default_done_rule(resource_type)
+    if not rule.get("mode"):
+        return base
+    mode = str(rule.get("mode") or "auto")
+    if mode not in {"auto", "confirm", "read", "media", "none"}:
+        mode = "auto"
+    out = {**base, **rule, "v": 1, "mode": mode}
+    for key, lo, hi in (("min_seconds", 0, 3600), ("min_scroll_pct", 0, 100),
+                        ("media_pct", 0, 100)):
+        try:
+            out[key] = max(lo, min(hi, float(out.get(key) or 0)))
+        except (TypeError, ValueError):
+            out[key] = base.get(key, 0)
+    out["respect_minutes"] = bool(out.get("respect_minutes", False))
+    out["require_checkpoint"] = bool(out.get("require_checkpoint", False))
+    gate = str(out.get("checkpoint_gate") or "attempt")
+    out["checkpoint_gate"] = gate if gate in ("attempt", "pass") else "attempt"
+    return out
+
+
+def _done_rule_of(item: dict[str, Any]) -> dict[str, Any]:
+    return _norm_done_rule(item.get("done_rule"), str(item.get("resource_type") or ""))
+
+
+def _min_seconds_of(item: dict[str, Any], rule: dict[str, Any] | None = None) -> int:
+    rule = rule or _done_rule_of(item)
+    sec = float(rule.get("min_seconds") or 0)
+    if rule.get("respect_minutes") and int(item.get("minutes") or 0) > 0:
+        sec = max(sec, float(item.get("minutes") or 0) * 60.0 * 0.6)
+    return int(max(0, sec))
+
+
+def _engagement_percent(pr: dict[str, Any] | None, item: dict[str, Any],
+                        rule: dict[str, Any] | None = None) -> int:
+    """学习进度百分比（用于学生端/教师端展示，不代表已完成）。"""
+    if not pr:
+        return 0
+    rule = rule or _done_rule_of(item)
+    try:
+        active = float(pr.get("active_seconds") or 0)
+        scroll = float(pr.get("max_scroll_pct") or 0)
+        media = float(pr.get("media_pct") or 0)
+        has_media = bool(int(pr.get("has_media") or 0))
+    except (TypeError, ValueError):
+        return 0
+    need = max(1, _min_seconds_of(item, rule))
+    time_pct = min(100.0, active / need * 100.0)
+    read_pct = min(time_pct, scroll) if need > 0 else scroll
+    if has_media and media > 0:
+        return int(max(0, min(100, max(media, read_pct))))
+    return int(max(0, min(100, read_pct)))
+
+
+def _check_rating(score: Any) -> str:
+    """检测评价：全错=合格，部分对=良好，全对=优秀。"""
+    if score is None:
+        return ""
+    try:
+        v = float(score)
+    except (TypeError, ValueError):
+        return ""
+    if v <= 0:
+        return "合格"
+    if v >= 100:
+        return "优秀"
+    return "良好"
+
+
+def _reading_done(pr: dict[str, Any] | None, item: dict[str, Any],
+                  rule: dict[str, Any] | None = None) -> bool:
+    """阅读/播放条件是否已达标（不含检测题）。"""
+    if not pr:
+        return False
+    rule = rule or _done_rule_of(item)
+    try:
+        active = float(pr.get("active_seconds") or 0)
+        scroll = float(pr.get("max_scroll_pct") or 0)
+        media = float(pr.get("media_pct") or 0)
+        has_media = bool(int(pr.get("has_media") or 0))
+    except (TypeError, ValueError):
+        return False
+    mode = str(rule.get("mode") or "read")
+    if has_media and media >= float(rule.get("media_pct") or 80):
+        return True
+    if mode == "media" and has_media:
+        return False
+    need = _min_seconds_of(item, rule)
+    return active >= need and scroll >= float(rule.get("min_scroll_pct") or 80)
+
+
+def _engagement_done(pr: dict[str, Any] | None, item: dict[str, Any],
+                     rule: dict[str, Any] | None = None) -> bool:
+    if not pr:
+        return False
+    rule = rule or _done_rule_of(item)
+    if str(pr.get("state") or "") == "done":
+        return True
+    if not _reading_done(pr, item, rule):
+        return False
+    if rule.get("require_checkpoint") and int(item.get("checkpoint_count") or 0) > 0:
+        if str(rule.get("checkpoint_gate") or "attempt") == "pass":
+            if not int(pr.get("check_passed") or 0):
+                return False
+        elif pr.get("check_score") is None:
+            return False
+    return True
+
+
+def _closed_dt(row: dict[str, Any]) -> datetime | None:
+    raw = str(row.get("closed_at") or "").strip()
+    if not raw:
+        return None
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
+        try:
+            return datetime.strptime(raw[:19], fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def _makeup_until(row: dict[str, Any]) -> str:
+    if MAKEUP_DAYS <= 0:
+        return ""
+    dt = _closed_dt(row)
+    if not dt:
+        return ""
+    return (dt + timedelta(days=MAKEUP_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _student_can_act(row: dict[str, Any]) -> bool:
+    """学生能否写入完成/学习证据：授课中，或结课后 MAKEUP_DAYS 天内。"""
+    if str(row.get("status") or "") == "active" and str(row.get("live_status") or "") == "running":
+        return True
+    if str(row.get("status") or "") == "closed" and MAKEUP_DAYS > 0:
+        dt = _closed_dt(row)
+        return bool(dt and datetime.now() - dt <= timedelta(days=MAKEUP_DAYS))
+    return False
+
+
 def _stage_rows(list_id: str) -> list[dict[str, Any]]:
     rows = execute_query_dict(
         "SELECT id, list_id, seq, type, name, minutes, note FROM lesson_stages "
@@ -206,15 +363,30 @@ def _stage_rows(list_id: str) -> list[dict[str, Any]]:
 def _item_rows(list_id: str) -> list[dict[str, Any]]:
     rows = execute_query_dict(
         "SELECT id, list_id, stage_id, seq, resource_type, resource_id, payload, title, "
-        "instruction, minutes, required, done_kind FROM lesson_list_items "
+        "instruction, minutes, required, done_kind, done_rule FROM lesson_list_items "
         "WHERE list_id=? ORDER BY seq, id", (list_id,))
     out = []
     for r in rows:
         d = dict(r)
         d["payload"] = _parse_payload(d.get("payload"))
+        d["done_rule"] = _norm_done_rule(d.get("done_rule"), str(d.get("resource_type") or ""))
         d["required"] = int(d.get("required") if d.get("required") is not None else 1)
         d["minutes"] = int(d.get("minutes") or 0)
+        d["checkpoint_count"] = 0
         out.append(d)
+    if out:
+        try:
+            ids = [int(x["id"]) for x in out]
+            ph = ",".join("?" for _ in ids)
+            for r in execute_query(
+                    f"SELECT item_id, COUNT(*) FROM lesson_item_checks WHERE item_id IN ({ph}) GROUP BY item_id",
+                    tuple(ids)):
+                for d in out:
+                    if int(d["id"]) == int(r[0]):
+                        d["checkpoint_count"] = int(r[1])
+                        break
+        except Exception as e:
+            logger.debug(f"[lesson-list] 检测题数量读取失败: {e}")
     return out
 
 
@@ -272,7 +444,8 @@ def _done_map(list_row: dict[str, Any], items: list[dict[str, Any]], username: s
     by_type: dict[str, list[dict[str, Any]]] = {}
     for it in items:
         by_type.setdefault(str(it.get("resource_type") or ""), []).append(it)
-        result[int(it["id"])] = {"done": False, "text": "未完成", "score": None}
+        result[int(it["id"])] = {"done": False, "text": "未完成", "score": None,
+                                 "state": "", "percent": None, "check_rating": ""}
 
     def _ph(n: int) -> str:
         return ",".join("?" for _ in range(n))
@@ -401,18 +574,25 @@ def _done_map(list_row: dict[str, Any], items: list[dict[str, Any]], username: s
     except Exception as e:
         logger.warning(f"[lesson-list] 课堂测完成判定失败: {e}")
 
-    # 课件 / 文件（播客页另按"听到 80%"判定）
+    # 课件 / 文件：不再“打开即完成”；按 done_rule + lesson_item_progress 判定
     try:
+        html_dl_items = [it for it in items if str(it.get("resource_type") or "") in ("html", "download")]
+        html_dl_ids = [int(it["id"]) for it in html_dl_items]
+        progress_map: dict[int, dict[str, Any]] = {}
+        if html_dl_ids:
+            phh = _ph(len(html_dl_ids))
+            for r in execute_query_dict(
+                    f"""SELECT * FROM lesson_item_progress
+                        WHERE student_username=? AND item_id IN ({phh})""",
+                    tuple([username] + html_dl_ids)):
+                progress_map[int(r["item_id"])] = dict(r)
+
         for rt in ("html", "download"):
             rows = by_type.get(rt) or []
             ids = [int(x["resource_id"]) for x in rows if str(x["resource_id"] or "").isdigit()]
             if not ids:
                 continue
             ph = _ph(len(ids))
-            viewed = {int(r[0]) for r in execute_query(
-                f"""SELECT DISTINCT resource_id FROM resource_view_logs
-                    WHERE student_username=? AND resource_type=? AND resource_id IN ({ph})""",
-                tuple([username, rt] + ids))}
             paths: dict[int, str] = {}
             podcast: set[int] = set()
             if rt == "html":
@@ -429,16 +609,51 @@ def _done_map(list_row: dict[str, Any], items: list[dict[str, Any]], username: s
                             WHERE student_username=? AND completed=1 AND file_path IN ({phf})""",
                         tuple([username] + fps))}
             for it in rows:
+                iid = int(it["id"])
                 rid = int(it["resource_id"]) if str(it["resource_id"] or "").isdigit() else -1
-                if rid in podcast:
+                rule = _done_rule_of(it)
+                mode = str(rule.get("mode") or "read")
+                pr = progress_map.get(iid)
+                if rid in podcast and mode != "confirm":
                     ok = paths.get(rid, "") in listened
-                    text = "已听完" if ok else ("未听完" if rid in viewed else "未听")
-                    result[int(it["id"])] = {"done": ok, "text": text, "score": None}
+                    if not ok and pr and _engagement_done(pr, it, rule):
+                        ok = True
+                    text = "已听完" if ok else ("未听完" if pr and int(pr.get("active_seconds") or 0) > 0 else "未听")
+                    result[iid] = {"done": ok, "text": text, "score": None,
+                                   "state": "done" if ok else ("learning" if pr else ""),
+                                   "percent": 100 if ok else (_engagement_percent(pr, it, rule) if pr else 0)}
                     continue
-                result[int(it["id"])] = {"done": rid in viewed,
-                                         "text": "已学习" if rid in viewed else "未看", "score": None}
+                if mode == "confirm":
+                    # 打开/确认类：打开状态来自 progress，完成状态来自 lesson_list_done（下面 local 块统一处理）
+                    if pr and str(pr.get("state") or "") in ("opened", "learning", "done"):
+                        result[iid] = {"done": False, "text": "已打开 · 待确认", "score": None,
+                                       "state": "opened", "percent": _engagement_percent(pr, it, rule)}
+                    else:
+                        result[iid] = {"done": False, "text": "未打开", "score": None,
+                                       "state": "", "percent": 0}
+                    continue
+                if _engagement_done(pr, it, rule):
+                    ck = pr.get("check_score") if pr else None
+                    txt = (f"已学完 · 检测 {int(float(ck))}分"
+                           if ck is not None else "已学完")
+                    result[iid] = {"done": True, "text": txt, "score": None,
+                                   "state": "done", "percent": 100,
+                                   "check_rating": _check_rating(ck)}
+                elif _reading_done(pr, it, rule) and rule.get("require_checkpoint"):
+                    ck = pr.get("check_score") if pr else None
+                    txt = "检测未通过 · 可重试" if ck is not None else "阅读完成 · 待检测"
+                    result[iid] = {"done": False, "text": txt, "score": None,
+                                   "state": "check", "percent": 100}
+                elif pr and (int(pr.get("active_seconds") or 0) > 0 or float(pr.get("max_scroll_pct") or 0) > 0
+                             or str(pr.get("state") or "") in ("opened", "learning")):
+                    pct = _engagement_percent(pr, it, rule)
+                    result[iid] = {"done": False, "text": f"学习中 {pct}%", "score": None,
+                                   "state": "learning" if pct > 0 else "opened", "percent": pct}
+                else:
+                    result[iid] = {"done": False, "text": "未打开", "score": None,
+                                   "state": "", "percent": 0}
     except Exception as e:
-        logger.warning(f"[lesson-list] 课件查看判定失败: {e}")
+        logger.warning(f"[lesson-list] 课件学习判定失败: {e}")
 
     # AI 讲演（看完 80% 已回写 learning_progress）
     try:
@@ -483,23 +698,42 @@ def _done_map(list_row: dict[str, Any], items: list[dict[str, Any]], username: s
 
     # 外链 / 便签 / 自查（lesson_list_done）——含其它类型中 done_kind=manual 的条目
     try:
-        local_ids = [int(it["id"]) for it in items
-                     if it.get("resource_type") in ("link", "note") or str(it.get("done_kind") or "") == "manual"]
+        def _needs_confirm(it: dict[str, Any]) -> bool:
+            rt = str(it.get("resource_type") or "")
+            return (rt in ("link", "note") or str(it.get("done_kind") or "") == "manual"
+                    or str(_done_rule_of(it).get("mode") or "") == "confirm")
+
+        local_ids = [int(it["id"]) for it in items if _needs_confirm(it)]
         if local_ids:
             ph = _ph(len(local_ids))
             done = {int(r[0]) for r in execute_query(
                 f"SELECT item_id FROM lesson_list_done WHERE student_username=? AND item_id IN ({ph})",
                 tuple([username] + local_ids))}
+            local_progress: dict[int, dict[str, Any]] = {}
+            for r in execute_query_dict(
+                    f"""SELECT item_id, state, active_seconds, max_scroll_pct, media_pct, has_media
+                       FROM lesson_item_progress
+                       WHERE student_username=? AND item_id IN ({ph})""",
+                    tuple([username] + local_ids)):
+                local_progress[int(r["item_id"])] = dict(r)
             for it in items:
-                if not (it.get("resource_type") in ("link", "note") or str(it.get("done_kind") or "") == "manual"):
+                if not _needs_confirm(it):
                     continue
                 iid = int(it["id"])
-                ok = iid in done
-                if it.get("resource_type") == "link":
-                    text = "已打开" if ok else "未打开"
-                else:
-                    text = "已完成" if ok else "未读"
-                result[iid] = {"done": ok, "text": text, "score": None}
+                if iid in done:
+                    result[iid] = {"done": True, "text": "已完成", "score": None,
+                                   "state": "done", "percent": 100}
+                    continue
+                # 保留前面已经写入的“已打开 · 待确认”；没有打开记录才显示未打开/未读
+                if not result.get(iid, {}).get("state"):
+                    rt = str(it.get("resource_type") or "")
+                    pr = local_progress.get(iid)
+                    if pr:
+                        result[iid] = {"done": False, "text": "已打开 · 待确认", "score": None,
+                                       "state": "opened", "percent": _engagement_percent(pr, it, _done_rule_of(it))}
+                    else:
+                        result[iid] = {"done": False, "text": "未打开" if rt != "note" else "未读",
+                                       "score": None, "state": "", "percent": 0}
     except Exception as e:
         logger.warning(f"[lesson-list] 自查完成判定失败: {e}")
 
@@ -557,7 +791,8 @@ def _done_map_batch(list_row: dict[str, Any], items: list[dict[str, Any]],
     """
     users = [str(u) for u in usernames if str(u or "")]
     res: dict[str, dict[int, dict[str, Any]]] = {
-        u: {int(it["id"]): {"done": False, "text": "未完成", "score": None} for it in items}
+        u: {int(it["id"]): {"done": False, "text": "未完成", "score": None,
+                            "state": "", "percent": None, "check_rating": ""} for it in items}
         for u in users
     }
     if not users or not items:
@@ -582,10 +817,14 @@ def _done_map_batch(list_row: dict[str, Any], items: list[dict[str, Any]],
         return [k for k in m if k], m
 
     def _set(u: str, iid: int, done: bool, text: str,
-             score: float | None = None, pct: float | None = None) -> None:
+             score: float | None = None, pct: float | None = None,
+             state: str = "", percent: int | None = None,
+             check_rating: str = "") -> None:
         row = res.get(u)
         if row is not None and iid in row:
-            row[iid] = {"done": done, "text": text, "score": score, "pct": pct}
+            row[iid] = {"done": done, "text": text, "score": score, "pct": pct,
+                        "state": state or ("done" if done else ""), "percent": percent,
+                        "check_rating": check_rating}
 
     # 作业
     try:
@@ -720,8 +959,30 @@ def _done_map_batch(list_row: dict[str, Any], items: list[dict[str, Any]],
     except Exception as e:
         logger.warning(f"[lesson-list] 批量课堂测判定失败: {e}")
 
-    # 课件 / 文件（播客页按"听到 80%"判定，与个人清单同口径）
+    # 课件 / 文件：done_rule + lesson_item_progress（不再打开即完成）
+    item_by_id = {int(it["id"]): it for it in items}
+    rules = {int(it["id"]): _done_rule_of(it) for it in items}
     try:
+        html_dl_items = [it for it in items if str(it.get("resource_type") or "") in ("html", "download")]
+        html_dl_ids = [int(it["id"]) for it in html_dl_items]
+        progress: dict[tuple[str, int], dict[str, Any]] = {}
+        if html_dl_ids:
+            for part in _chunks(users):
+                phu, phi = _ph(len(part)), _ph(len(html_dl_ids))
+                for r in execute_query(
+                        f"""SELECT student_username, item_id, state, active_seconds,
+                                  max_scroll_pct, media_pct, has_media,
+                                  check_score, check_passed
+                           FROM lesson_item_progress
+                           WHERE student_username IN ({phu}) AND item_id IN ({phi})""",
+                        tuple(part + html_dl_ids)):
+                    progress[(str(r[0]), int(r[1]))] = {
+                        "state": str(r[2] or ""), "active_seconds": float(r[3] or 0),
+                        "max_scroll_pct": float(r[4] or 0), "media_pct": float(r[5] or 0),
+                        "has_media": int(r[6] or 0),
+                        "check_score": (float(r[7]) if r[7] is not None else None),
+                        "check_passed": int(r[8] or 0),
+                    }
         for rt in ("html", "download"):
             ids, ridmap = _rid_items(rt)
             ids_i = [int(x) for x in ids if x.isdigit()]
@@ -734,38 +995,62 @@ def _done_map_batch(list_row: dict[str, Any], items: list[dict[str, Any]],
                 paths = {int(r[0]): str(r[1] or "") for r in execute_query(
                     f"SELECT id, file_path FROM shared_resources WHERE id IN ({phx})", tuple(ids_i))}
                 podcast = {rid for rid, fp in paths.items() if fp.endswith("_播客.html")}
-            for part in _chunks(users):
-                phu, phi = _ph(len(part)), _ph(len(ids_i))
-                viewed: dict[str, set[str]] = {}
-                for r in execute_query(
-                        f"SELECT student_username, resource_id FROM resource_view_logs "
-                        f"WHERE student_username IN ({phu}) AND resource_type=? AND resource_id IN ({phi})",
-                        tuple(part + [rt] + ids_i)):
-                    u = str(r[0]); rid = str(int(r[1]))
-                    viewed.setdefault(u, set()).add(rid)
-                    if int(rid) in podcast:
-                        continue
-                    for iid in ridmap.get(rid, []):
-                        _set(u, iid, True, "已学习")
-                if podcast:
-                    fps = [paths[q] for q in podcast if paths.get(q)]
-                    if fps:
-                        phf = _ph(len(fps))
-                        finished: dict[tuple[str, str], bool] = {}
+            # 播客完成状态（按批查一次）
+            listen_done: dict[tuple[str, int], bool] = {}
+            if podcast:
+                fps = [paths[q] for q in podcast if paths.get(q)]
+                if fps:
+                    phf = _ph(len(fps))
+                    rp = {fp: rid for rid, fp in paths.items() if rid in podcast}
+                    for part in _chunks(users):
+                        phu = _ph(len(part))
                         for r in execute_query(
                                 f"""SELECT student_username, file_path FROM resource_listen_progress
                                     WHERE student_username IN ({phu}) AND completed=1
                                       AND file_path IN ({phf})""",
                                 tuple(part + fps)):
-                            finished[(str(r[0]), str(r[1]))] = True
-                        for rid in podcast:
-                            for u in part:
-                                ok = finished.get((u, paths.get(rid, "")), False)
-                                has_view = str(rid) in viewed.get(u, set())
-                                for iid in ridmap.get(str(rid), []):
-                                    _set(u, iid, ok, "已听完" if ok else ("未听完" if has_view else "未听"))
+                            listen_done[(str(r[0]), int(rp.get(str(r[1]), 0)))] = True
+            for part in _chunks(users):
+                for u in part:
+                    for rid in ids_i:
+                        for iid in ridmap.get(str(rid), []):
+                            it = item_by_id.get(iid) or {}
+                            rule = rules.get(iid) or _done_rule_of(it)
+                            mode = str(rule.get("mode") or "read")
+                            pr = progress.get((u, iid))
+                            if rid in podcast and mode != "confirm":
+                                ok = bool(listen_done.get((u, rid))) or _engagement_done(pr, it, rule)
+                                pct = 100 if ok else (_engagement_percent(pr, it, rule) if pr else 0)
+                                _set(u, iid, ok, "已听完" if ok else ("未听完" if pr else "未听"),
+                                     state="done" if ok else ("learning" if pr else ""), percent=pct)
+                                continue
+                            if mode == "confirm":
+                                if pr and str(pr.get("state") or "") in ("opened", "learning", "done"):
+                                    _set(u, iid, False, "已打开 · 待确认",
+                                         state="opened", percent=_engagement_percent(pr, it, rule))
+                                else:
+                                    _set(u, iid, False, "未打开", state="", percent=0)
+                                continue
+                            if _engagement_done(pr, it, rule):
+                                ck = pr.get("check_score") if pr else None
+                                txt = (f"已学完 · 检测 {int(float(ck))}分"
+                                       if ck is not None else "已学完")
+                                _set(u, iid, True, txt, state="done", percent=100,
+                                     check_rating=_check_rating(ck))
+                            elif _reading_done(pr, it, rule) and rule.get("require_checkpoint"):
+                                ck = pr.get("check_score") if pr else None
+                                txt = "检测未通过 · 可重试" if ck is not None else "阅读完成 · 待检测"
+                                _set(u, iid, False, txt, state="check", percent=100)
+                            elif pr and (float(pr.get("active_seconds") or 0) > 0
+                                         or float(pr.get("max_scroll_pct") or 0) > 0
+                                         or str(pr.get("state") or "") in ("opened", "learning")):
+                                pct = _engagement_percent(pr, it, rule)
+                                _set(u, iid, False, f"学习中 {pct}%",
+                                     state="learning" if pct > 0 else "opened", percent=pct)
+                            else:
+                                _set(u, iid, False, "未打开", state="", percent=0)
     except Exception as e:
-        logger.warning(f"[lesson-list] 批量课件查看判定失败: {e}")
+        logger.warning(f"[lesson-list] 批量课件学习判定失败: {e}")
 
     # AI 讲演（learning_progress 完成）
     try:
@@ -840,25 +1125,47 @@ def _done_map_batch(list_row: dict[str, Any], items: list[dict[str, Any]],
     except Exception as e:
         logger.warning(f"[lesson-list] 批量抢答/投票判定失败: {e}")
 
-        # 外链 / 便签 / 自查
+    # 外链 / 便签 / 确认类（lesson_list_done）+ 打开状态（lesson_item_progress）
     try:
         local_items = [it for it in items
                        if it.get("resource_type") in ("link", "note")
-                       or str(it.get("done_kind") or "") == "manual"]
+                       or str(it.get("done_kind") or "") == "manual"
+                       or str(_done_rule_of(it).get("mode") or "") == "confirm"]
         if local_items:
             iid_rt = {int(it["id"]): str(it.get("resource_type") or "") for it in local_items}
             ids_i = list(iid_rt)
             phi = _ph(len(ids_i))
+            done_pairs: set[tuple[str, int]] = set()
             for part in _chunks(users):
                 phu = _ph(len(part))
                 for r in execute_query(
                         f"SELECT student_username, item_id FROM lesson_list_done "
                         f"WHERE student_username IN ({phu}) AND item_id IN ({phi})",
                         tuple(part + ids_i)):
-                    u = str(r[0]); iid = int(r[1])
-                    if iid in iid_rt:
-                        text = "已打开" if iid_rt[iid] == "link" else "已完成"
-                        _set(u, iid, True, text)
+                    done_pairs.add((str(r[0]), int(r[1])))
+            opened_pairs: dict[tuple[str, int], dict[str, Any]] = {}
+            for part in _chunks(users):
+                phu = _ph(len(part))
+                for r in execute_query(
+                        f"""SELECT student_username, item_id, state, active_seconds,
+                                  max_scroll_pct, media_pct, has_media
+                           FROM lesson_item_progress
+                           WHERE student_username IN ({phu}) AND item_id IN ({phi})""",
+                        tuple(part + ids_i)):
+                    opened_pairs[(str(r[0]), int(r[1]))] = {
+                        "state": str(r[2] or ""), "active_seconds": float(r[3] or 0),
+                        "max_scroll_pct": float(r[4] or 0), "media_pct": float(r[5] or 0),
+                        "has_media": int(r[6] or 0),
+                    }
+            for u in users:
+                for iid in ids_i:
+                    if (u, iid) in done_pairs:
+                        _set(u, iid, True, "已完成", state="done", percent=100)
+                        continue
+                    pr = opened_pairs.get((u, iid))
+                    if pr and str(pr.get("state") or "") in ("opened", "learning", "done"):
+                        _set(u, iid, False, "已打开 · 待确认",
+                             state="opened", percent=_engagement_percent(pr, item_by_id.get(iid) or {}, rules.get(iid)))
     except Exception as e:
         logger.warning(f"[lesson-list] 批量自查判定失败: {e}")
 
@@ -966,6 +1273,10 @@ def _build_student_list(row: dict[str, Any], stages: list[dict[str, Any]],
                 "required": bool(int(it.get("required") or 0)),
                 "done": bool(done.get(int(it["id"]), {}).get("done")),
                 "status_text": str(done.get(int(it["id"]), {}).get("text") or ""),
+                "state": str(done.get(int(it["id"]), {}).get("state") or ""),
+                "percent": done.get(int(it["id"]), {}).get("percent"),
+                "check_rating": str(done.get(int(it["id"]), {}).get("check_rating") or ""),
+                "done_mode": str(_done_rule_of(it).get("mode") or "auto"),
                 "score": done.get(int(it["id"]), {}).get("score"),
                 "score_pct": done.get(int(it["id"]), {}).get("pct"),
                 "payload": _parse_payload(it.get("payload")),
@@ -995,6 +1306,8 @@ def _build_student_list(row: dict[str, Any], stages: list[dict[str, Any]],
         "closed_at": row.get("closed_at") or "",
         "version": int(row.get("version") or 1),
         "live": live,
+        "can_makeup": bool(str(row.get("status") or "") == "closed" and _student_can_act(row)),
+        "makeup_until": _makeup_until(row),
         "progress": _progress_of(items, done),
         "stages": out_stages,
     }
@@ -1021,6 +1334,8 @@ class ItemIn(BaseModel):
     minutes: int = 0
     required: int = 1
     done_kind: str = "auto"
+    done_rule: dict | None = None
+    checkpoint_count: int = 0
 
 
 class SaveListRequest(BaseModel):
@@ -1053,6 +1368,15 @@ class CloneBody(BaseModel):
 
 class DoneBody(BaseModel):
     done: bool = True
+
+
+class HeartbeatBody(BaseModel):
+    active_seconds: float = 0
+    scroll_pct: float = 0
+    media_pct: float = 0
+    has_media: bool = False
+    interactions: int = 0
+    visible: bool = True
 
 
 # /manage 卡片用的完成人数缓存：(list_id, version) -> (ts, finished, expected)
@@ -1315,11 +1639,22 @@ def _save(list_id: str | None, req: SaveListRequest, user: dict[str, Any]) -> st
         dk = str(it.done_kind or "auto")
         if dk not in DONE_KINDS:
             raise HTTPException(status_code=400, detail="完成方式无效")
+        rule = _norm_done_rule(it.done_rule, rt) if it.done_rule else _default_done_rule(rt)
+        mode = str(rule.get("mode") or "auto")
+        if mode in ("read", "media", "auto"):
+            dk = "auto"
+        elif mode == "confirm":
+            dk = "manual"
+        elif mode == "none":
+            dk = "none"
         if dk == "auto" and rt in MANUAL_FALLBACK:
-            it.done_kind = "manual"
+            dk, rule["mode"] = "manual", "confirm"
+        it.done_kind = dk
+        it.done_rule = rule
     _assert_target_scope(user, req.target_scope, req.target_grade, req.target_class, req.target_users)
 
     now = _now()
+    removed_info: list[str] = []
     with get_transaction() as conn:
         c = conn.cursor()
         if list_id is None:
@@ -1373,23 +1708,25 @@ def _save(list_id: str | None, req: SaveListRequest, user: dict[str, Any]) -> st
             stage_idx = int(it.stage_idx) if 0 <= int(it.stage_idx) < len(stage_ids) else 0
             sid = stage_ids[stage_idx] if stage_ids else 0
             payload = json.dumps(it.payload or {}, ensure_ascii=False)
+            rule_json = json.dumps(it.done_rule or _default_done_rule(rt), ensure_ascii=False)
             iid = int(it.id) if (it.id and int(it.id) in old_item_ids) else None
             if iid:
                 c.execute(
                     """UPDATE lesson_list_items SET stage_id=?, seq=?, resource_type=?, resource_id=?,
-                       payload=?, title=?, instruction=?, minutes=?, required=?, done_kind=? WHERE id=?""",
+                       payload=?, title=?, instruction=?, minutes=?, required=?, done_kind=?,
+                       done_rule=? WHERE id=?""",
                     (sid, idx, it.resource_type, str(it.resource_id or ""), payload,
                      str(it.title or ""), str(it.instruction or ""), int(it.minutes),
-                     int(it.required), str(it.done_kind or "auto"), iid))
+                     int(it.required), str(it.done_kind or "auto"), rule_json, iid))
             else:
                 c.execute(
                     """INSERT INTO lesson_list_items
                        (list_id, stage_id, seq, resource_type, resource_id, payload, title,
-                        instruction, minutes, required, done_kind, created_at)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        instruction, minutes, required, done_kind, done_rule, created_at)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (list_id, sid, idx, it.resource_type, str(it.resource_id or ""), payload,
                      str(it.title or ""), str(it.instruction or ""), int(it.minutes),
-                     int(it.required), str(it.done_kind or "auto"), now))
+                     int(it.required), str(it.done_kind or "auto"), rule_json, now))
                 iid = int(c.lastrowid)
             kept_items.append(iid)
 
@@ -1397,7 +1734,16 @@ def _save(list_id: str | None, req: SaveListRequest, user: dict[str, Any]) -> st
         removed_items = list(old_item_ids - set(kept_items))
         if removed_items:
             phd = ",".join("?" for _ in removed_items)
+            try:
+                for rr in c.execute(
+                        f"SELECT id, title, resource_type FROM lesson_list_items WHERE id IN ({phd})",
+                        tuple(removed_items)).fetchall():
+                    removed_info.append(f"{rr[1] or rr[2]}(id={rr[0]})")
+            except Exception:
+                pass
             c.execute(f"DELETE FROM lesson_list_done WHERE item_id IN ({phd})", tuple(removed_items))
+            c.execute(f"DELETE FROM lesson_item_progress WHERE item_id IN ({phd})", tuple(removed_items))
+            c.execute(f"DELETE FROM lesson_item_checks WHERE item_id IN ({phd})", tuple(removed_items))
 
         # 清理被移除的条目与环节
         if kept_items:
@@ -1413,6 +1759,8 @@ def _save(list_id: str | None, req: SaveListRequest, user: dict[str, Any]) -> st
         else:
             c.execute("DELETE FROM lesson_stages WHERE list_id=?", (list_id,))
 
+    if removed_info:
+        _audit(list_id, title, user, "update", "删除条目：" + "；".join(removed_info)[:450])
     if req.publish:
         _do_publish(list_id, user, notify=True)
     return list_id
@@ -1558,13 +1906,13 @@ async def clone_list(list_id: str, body: CloneBody, request: Request):
             c.execute(
                 """INSERT INTO lesson_list_items
                    (list_id, stage_id, seq, resource_type, resource_id, payload, title,
-                    instruction, minutes, required, done_kind, created_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    instruction, minutes, required, done_kind, done_rule, created_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (new_id, stage_map.get(int(it["stage_id"] or 0), 0), it["seq"],
                  it["resource_type"], it["resource_id"],
                  json.dumps(it["payload"], ensure_ascii=False),
                  it["title"], it["instruction"], it["minutes"], it["required"],
-                 it["done_kind"], now))
+                 it["done_kind"], json.dumps(it.get("done_rule") or _default_done_rule(it["resource_type"]), ensure_ascii=False), now))
     _audit(new_id, title, user, "clone", f"克隆自 {list_id}")
     return {"id": new_id, "message": "已克隆为草稿"}
 
@@ -1598,6 +1946,8 @@ async def delete_list(list_id: str, request: Request):
         if ids:
             ph = ",".join("?" for _ in ids)
             c.execute(f"DELETE FROM lesson_list_done WHERE item_id IN ({ph})", tuple(ids))
+            c.execute(f"DELETE FROM lesson_item_progress WHERE item_id IN ({ph})", tuple(ids))
+            c.execute(f"DELETE FROM lesson_item_checks WHERE item_id IN ({ph})", tuple(ids))
         c.execute("DELETE FROM lesson_list_items WHERE list_id=?", (list_id,))
         c.execute("DELETE FROM lesson_stages WHERE list_id=?", (list_id,))
         c.execute("DELETE FROM notifications WHERE source_type='lesson' AND source_id=?", (list_id,))
@@ -1635,18 +1985,34 @@ def _progress_compute(row: dict[str, Any], items: list[dict[str, Any]], roster: 
                      and dm.get(int(it["id"]), {}).get("done"))
         ok = bool(req_total) and dcount >= req_total
         scores: dict[str, float] = {}
+        done_items: list[int] = []
+        learning_items: dict[str, int] = {}
+        check_items: list[int] = []
+        check_ratings: dict[str, str] = {}
+        states: dict[str, str] = {}
         for it in items:
             iid = int(it["id"])
             cell = dm.get(iid, {})
             if cell.get("done"):
                 item_done_count[iid] += 1
+                done_items.append(iid)
             if cell.get("pct") is not None:
                 scores[str(iid)] = float(cell["pct"])
+            if cell.get("state"):
+                states[str(iid)] = str(cell["state"])
+            if str(cell.get("state") or "") == "learning" and cell.get("percent") is not None:
+                learning_items[str(iid)] = int(cell.get("percent") or 0)
+            if str(cell.get("state") or "") == "check":
+                check_items.append(iid)
+            if cell.get("check_rating"):
+                check_ratings[str(iid)] = str(cell.get("check_rating"))
         students.append({"username": uname, "name": stu.get("name") or "",
                          "grade": str(stu.get("grade") or ""),
                          "class_name": str(stu.get("class") or ""),
                          "done": dcount, "total": req_total, "finished": ok,
-                         "scores": scores})
+                         "scores": scores, "done_items": done_items,
+                         "learning_items": learning_items, "check_items": check_items,
+                         "check_ratings": check_ratings, "states": states})
     return req_total, students, item_done_count, dm_all
 
 
@@ -1679,9 +2045,12 @@ async def list_progress(list_id: str, request: Request):
         "list_id": list_id,
         "expected_count": len(students),
         "truncated": False,
+        "started_count": sum(1 for x in students if x["done"] > 0 or bool(x.get("learning_items")) or bool(x.get("check_items"))),
         "finished_count": sum(1 for x in students if x["finished"]),
         "rewarded_count": rewarded,
         "items": [{"item_id": int(it["id"]), "title": it.get("title") or "",
+                   "resource_type": it.get("resource_type") or "",
+                   "required": bool(int(it.get("required") or 0)),
                    "done_count": item_done_count.get(int(it["id"]), 0),
                    "avg_score": _avg_pct(students, int(it["id"]))} for it in items],
         "students": students,
@@ -2114,6 +2483,424 @@ async def recommend_resources(request: Request, subject: str = "", kp: str = "",
     return {"items": uniq[:limit], "keyword": kw}
 
 
+
+class AiRuleBody(BaseModel):
+    resource_type: str
+    resource_id: str = ""
+    title: str = ""
+    minutes: int = 0
+    subject: str = ""
+
+
+def _html_reading_stats(file_path: str) -> dict[str, Any]:
+    """粗略提取 HTML 正文，返回字数/阅读时长/媒体数；文件不存在返回空统计。"""
+    out = {"chars": 0, "minutes": 0, "media": 0, "images": [], "text": ""}
+    try:
+        from backend.config import STORAGE_DIR
+        from backend.utils import path_within
+        p = (STORAGE_DIR / str(file_path or "").replace("\\", "/")).resolve()
+        if not path_within(str(STORAGE_DIR), str(p)) or not p.exists():
+            return out
+        raw = p.read_text(encoding="utf-8", errors="replace")
+    except Exception:
+        return out
+    try:
+        media = len(re.findall(r"<(?:video|audio)\b", raw, flags=re.I))
+        imgs = []
+        for src in re.findall(r"""<img[^>]+src=["']([^"']+)["']""", raw, flags=re.I):
+            src = str(src or "").strip()
+            if not src or src.startswith("data:image/svg"):
+                continue
+            if src.startswith(("http://", "https://", "/api/")):
+                if src not in imgs:
+                    imgs.append(src)
+            if len(imgs) >= 8:
+                break
+        text = re.sub(r"(?is)<(script|style|noscript)[^>]*>.*?</\1>", " ", raw)
+        text = re.sub(r"(?is)<[^>]+>", " ", text)
+        text = html_lib.unescape(text)
+        text = re.sub(r"\s+", " ", text).strip()
+        cn = len(re.findall(r"[\u4e00-\u9fff]", text))
+        en = len(re.findall(r"[A-Za-z][A-Za-z0-9_-]*", text))
+        minutes = max(1, round(cn / 350.0 + en / 200.0)) if (cn or en) else 0
+        return {"chars": cn + en, "minutes": int(minutes), "media": media,
+                "images": imgs, "text": text[:6000]}
+    except Exception:
+        return out
+
+
+def _fallback_rule_for_html(stats: dict[str, Any], item_minutes: int) -> tuple[int, dict[str, Any]]:
+    minutes = int(item_minutes or stats.get("minutes") or 1)
+    minutes = max(1, min(180, minutes))
+    sec = max(60, int(minutes * 60 * 0.6))
+    if stats.get("media"):
+        sec = max(sec, 60)
+    return minutes, {"v": 1, "mode": "read", "min_seconds": sec,
+                     "min_scroll_pct": 80, "respect_minutes": True, "media_pct": 80}
+
+
+@router.post("/ai-completion-rule", summary="按资源内容推荐完成标准")
+async def ai_completion_rule(body: AiRuleBody, request: Request):
+    user = get_current_user(request)
+    if not _can_manage(user):
+        raise HTTPException(status_code=403, detail="仅教师和管理员可用")
+    rt = str(body.resource_type or "")
+    if rt not in ALLOWED_TYPES:
+        raise HTTPException(status_code=400, detail="资源类型无效")
+    if rt in ("link", "note", "download"):
+        return {"resource_type": rt, "mode": "confirm", "ai_used": False,
+                "minutes": int(body.minutes or 0),
+                "rule": {**_default_done_rule(rt), "mode": "confirm"},
+                "reason": "外链/文件无法被系统直接验证，建议打开后由学生确认完成。" if rt != "note"
+                          else "便签建议阅读后由学生确认完成。"}
+    if rt != "html":
+        return {"resource_type": rt, "mode": "auto", "ai_used": False,
+                "minutes": int(body.minutes or 0), "rule": _default_done_rule(rt),
+                "reason": "该类型有客观业务记录，系统自动判定即可。"}
+
+    file_path = ""
+    try:
+        rid = int(body.resource_id or 0)
+        rows = execute_query(
+            "SELECT file_path FROM shared_resources WHERE id=? AND resource_type='html'", (rid,))
+        if rows:
+            file_path = str(rows[0][0] or "")
+    except Exception:
+        file_path = ""
+    stats = _html_reading_stats(file_path) if file_path else {"chars": 0, "minutes": 0, "media": 0, "images": [], "text": ""}
+    minutes, rule = _fallback_rule_for_html(stats, int(body.minutes or 0))
+    reason = f"正文约 {stats.get('chars', 0):,} 字，预计 {minutes} 分钟"
+    if stats.get("media"):
+        reason += f"；检测到 {stats['media']} 个音视频"
+    reason += "。建议至少有效阅读 60% 时长，并读到页面 80% 深度。"
+    ai_used = False
+    if stats.get("text"):
+        try:
+            from backend.api.chat_router import get_api_keys
+            api_key, _ = get_api_keys(user["username"])
+        except Exception:
+            api_key = ""
+        if api_key:
+            prompt = (
+                "你是教学设计助手。根据下面这份网页课件正文，估计学生完整学习所需分钟数，"
+                "并给出完成标准建议。只输出严格 JSON，不要代码围栏：\n"
+                '{"minutes":5,"min_seconds":180,"min_scroll_pct":80,"reason":"不超过60字"}\n'
+                f"学科：{body.subject or ''}；标题：{body.title or ''}；教师已填预计用时：{body.minutes or 0} 分钟。\n"
+                f"正文节选：\n{stats.get('text', '')[:6000]}"
+            )
+            try:
+                from backend.api.ai_service import call_ai_async
+                from backend.ai_budget import budget
+                ai_text = await call_ai_async(prompt, api_key, json_mode=True, use_kb=False,
+                                              max_tokens=budget("lesson_note"))
+                from backend import ai_json
+                d = ai_json.try_parse(_strip_fence(ai_text))
+                if isinstance(d, dict):
+                    base_min = max(1, int(stats.get("minutes") or minutes or 1))
+                    lo = max(1, int(base_min * 0.75))
+                    hi = max(lo, min(20, int(base_min * 2.5 + int(stats.get("media") or 0) * 2)))
+                    m0 = int(float(d.get("minutes") or base_min))
+                    m = max(lo, min(hi, m0))
+                    sec0 = float(d.get("min_seconds") or rule["min_seconds"])
+                    # 有效时长不超过估算时长的 60%，防止模型把 2 分钟的短文建议成 12 分钟
+                    sec = max(30, min(int(m * 60 * 0.6), int(sec0)))
+                    scroll = max(0, min(100, int(float(d.get("min_scroll_pct") or 80))))
+                    rule = {**rule, "min_seconds": sec, "min_scroll_pct": scroll}
+                    minutes = m
+                    reason = str(d.get("reason") or reason)[:120]
+                    if m != m0:
+                        reason += f"（按正文规模收敛为 {m} 分钟）"
+                    ai_used = True
+            except Exception as e:
+                logger.debug(f"[lesson-list] AI 完成标准建议失败，回退规则: {e}")
+    return {"resource_type": "html", "mode": "read", "ai_used": ai_used,
+            "minutes": minutes, "rule": rule, "reason": reason,
+            "stats": {"chars": int(stats.get("chars") or 0), "media": int(stats.get("media") or 0)}}
+
+
+
+class CheckpointBody(BaseModel):
+    count: int = 2
+
+
+class CheckpointSubmitBody(BaseModel):
+    answers: list[int] = []
+
+
+def _norm_check_questions(raw: Any) -> list[dict[str, Any]]:
+    """把 AI 返回的题目数组收敛成 q/options/answer/explain 四项。"""
+    data = raw
+    if isinstance(raw, str):
+        try:
+            data = json.loads(raw)
+        except (ValueError, TypeError):
+            data = []
+    if isinstance(data, dict):
+        data = data.get("questions") or data.get("items") or []
+    if not isinstance(data, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for q in data:
+        if not isinstance(q, dict):
+            continue
+        stem = str(q.get("q") or q.get("question") or "").strip()
+        opts = q.get("options") or []
+        if not stem or not isinstance(opts, list) or len(opts) < 2:
+            continue
+        opts = [str(x).strip() for x in opts if str(x).strip()][:4]
+        if len(opts) < 2:
+            continue
+        try:
+            ans = int(q.get("answer"))
+        except (TypeError, ValueError):
+            continue
+        if not (0 <= ans < len(opts)):
+            continue
+        img = q.get("image") or q.get("image_url") or ""
+        if not img and isinstance(q.get("images"), list) and q.get("images"):
+            img = q.get("images")[0]
+        out.append({"q": stem[:300], "options": opts,
+                    "answer": ans, "explain": str(q.get("explain") or q.get("explanation") or "")[:300],
+                    "image": str(img or "")[:500]})
+        if len(out) >= 3:
+            break
+    return out
+
+
+@router.post("/item/{item_id}/ai-checkpoint", summary="AI 生成条目检测题（教师）")
+async def ai_generate_checkpoint(item_id: int, body: CheckpointBody, request: Request):
+    user = get_current_user(request)
+    if not _can_manage(user):
+        raise HTTPException(status_code=403, detail="仅教师和管理员可用")
+    rows = execute_query_dict("SELECT * FROM lesson_list_items WHERE id=?", (item_id,))
+    if not rows:
+        raise HTTPException(status_code=404, detail="条目不存在")
+    item = rows[0]
+    row = _load_list(str(item["list_id"]))
+    if not row:
+        raise HTTPException(status_code=404, detail="清单不存在")
+    _assert_owner(row, user)
+    if str(item.get("resource_type") or "") != "html":
+        raise HTTPException(status_code=400, detail="只有 HTML 课件支持生成检测题")
+    file_path = ""
+    try:
+        rid = int(item.get("resource_id") or 0)
+        rr0 = execute_query(
+            "SELECT file_path FROM shared_resources WHERE id=? AND resource_type='html'", (rid,))
+        if rr0:
+            file_path = str(rr0[0][0] or "")
+    except Exception:
+        file_path = ""
+    stats = _html_reading_stats(file_path)
+    if not stats.get("text"):
+        raise HTTPException(status_code=400, detail="读不到课件正文，无法生成检测题")
+    try:
+        from backend.api.chat_router import get_api_keys
+        api_key, _ = get_api_keys(user["username"])
+    except Exception:
+        api_key = ""
+    if not api_key:
+        raise HTTPException(status_code=400, detail="API Key 未配置，无法生成检测题")
+    n = max(1, min(3, int(body.count or 2)))
+    prompt = (
+        f"你是学科命题助手。根据下面的网页课件正文，出 {n} 道单选题，考查核心理解与实际应用。"
+        "题干必须能在正文中找到依据，四个选项，只有一个正确答案。"
+        "数学/化学公式用 $...$（如 $x^2$、$H_2O$）。"
+        "如果题目需要配图，可从下面的图片URL里选择一个，用 Markdown ![说明](url) 放进题干；不要编造图片。"
+        "只输出严格 JSON 数组，不要代码围栏：\n"
+        '[{"q":"题干","options":["A","B","C","D"],"answer":0,"explain":"一句解析","image":""}]\n'
+        f"标题：{item.get('title') or ''}\n图片URL：{stats.get('images') or []}\n正文：\n{stats['text'][:6000]}"
+    )
+    try:
+        from backend.api.ai_service import call_ai_async
+        from backend.ai_budget import budget
+        ai_text = await call_ai_async(prompt, api_key, json_mode=True, use_kb=False,
+                                      max_tokens=budget("question_per_item", units=n))
+    except Exception as e:
+        logger.error(f"[lesson-list] AI 检测题生成失败 item={item_id}: {e}")
+        raise HTTPException(status_code=502, detail=f"AI 生成失败: {e}")
+    from backend import ai_json
+    questions = _norm_check_questions(ai_json.try_parse(_strip_fence(ai_text)))
+    if not questions:
+        raise HTTPException(status_code=502, detail="AI 返回的题目格式不正确，请重试")
+    now = _now()
+    execute_insert_update(
+        """INSERT INTO lesson_item_checks (item_id, questions_json, pass_score, created_by, created_at)
+           VALUES (?,?,?,?,?)
+           ON CONFLICT(item_id) DO UPDATE SET questions_json=excluded.questions_json,
+             pass_score=excluded.pass_score, created_by=excluded.created_by, created_at=excluded.created_at""",
+        (item_id, json.dumps(questions, ensure_ascii=False), 80, str(user["username"]), now))
+    # 重新生成题目后，未完成学生的旧检测结果重置；已完成状态不回退
+    execute_insert_update(
+        "UPDATE lesson_item_progress SET check_score=NULL, check_passed=0 "
+        "WHERE item_id=? AND IFNULL(state,'')<>'done'", (item_id,))
+    _invalidate_progress(str(item["list_id"]))
+    return {"ok": True, "item_id": item_id, "count": len(questions),
+            "questions": [{"q": x["q"], "options": x["options"], "image": x.get("image") or ""} for x in questions]}
+
+
+@router.get("/item/{item_id}/checkpoint", summary="读取检测题（学生）")
+async def student_checkpoint(item_id: int, request: Request):
+    user = get_current_user(request)
+    item, row, username = _student_item_and_row(item_id, user)
+    rule = _done_rule_of(item)
+    if not rule.get("require_checkpoint"):
+        return {"required": False, "questions": [], "passed": False}
+    rows = execute_query_dict("SELECT * FROM lesson_item_checks WHERE item_id=?", (item_id,))
+    if not rows:
+        return {"required": True, "questions": [], "passed": False, "error": "检测题尚未生成"}
+    try:
+        questions = _norm_check_questions(rows[0].get("questions_json"))
+    except Exception:
+        questions = []
+    pr = execute_query_dict(
+        "SELECT check_score, check_passed FROM lesson_item_progress WHERE item_id=? AND student_username=?",
+        (item_id, username))
+    return {"required": True, "pass_score": int(rows[0].get("pass_score") or 80),
+            "gate": str(rule.get("checkpoint_gate") or "attempt"),
+            "questions": [{"q": x["q"], "options": x["options"], "image": x.get("image") or ""} for x in questions],
+            "score": (pr[0].get("check_score") if pr else None),
+            "rating": _check_rating(pr[0].get("check_score") if pr else None),
+            "passed": bool(int(pr[0].get("check_passed") or 0)) if pr else False}
+
+
+@router.post("/item/{item_id}/checkpoint-submit", summary="提交检测题")
+async def submit_checkpoint(item_id: int, body: CheckpointSubmitBody, request: Request):
+    user = get_current_user(request)
+    item, row, username = _student_item_and_row(item_id, user)
+    rule = _done_rule_of(item)
+    rows = execute_query_dict("SELECT * FROM lesson_item_checks WHERE item_id=?", (item_id,))
+    if not rows:
+        raise HTTPException(status_code=404, detail="检测题尚未生成")
+    questions = _norm_check_questions(rows[0].get("questions_json"))
+    if not questions:
+        raise HTTPException(status_code=400, detail="检测题不可用")
+    answers = [int(x) for x in (body.answers or [])]
+    if len(answers) < len(questions):
+        answers += [-1] * (len(questions) - len(answers))
+    correct = 0
+    results = []
+    for i, q in enumerate(questions):
+        ok = i < len(answers) and answers[i] == int(q["answer"])
+        if ok:
+            correct += 1
+        results.append({"correct": ok, "answer": int(q["answer"]), "explain": q.get("explain") or ""})
+    score = round(correct * 100 / len(questions))
+    pass_score = int(rows[0].get("pass_score") or 80)
+    passed = score >= pass_score
+    now = _now()
+    existing = execute_query_dict(
+        "SELECT * FROM lesson_item_progress WHERE item_id=? AND student_username=?",
+        (item_id, username))
+    if existing:
+        execute_insert_update(
+            """UPDATE lesson_item_progress SET check_score=MAX(IFNULL(check_score,0), ?),
+               check_passed=MAX(IFNULL(check_passed,0), ?), last_heartbeat_at=?
+               WHERE item_id=? AND student_username=?""",
+            (score, 1 if passed else 0, now, item_id, username))
+    else:
+        execute_insert_update(
+            """INSERT INTO lesson_item_progress
+               (item_id, student_username, list_id, state, check_score, check_passed,
+                first_opened_at, last_heartbeat_at, evidence)
+               VALUES (?,?,?,?,?,?,?,?, '{}')""",
+            (item_id, username, str(item["list_id"]), "opened", score, 1 if passed else 0, now, now))
+    pr = execute_query_dict(
+        "SELECT * FROM lesson_item_progress WHERE item_id=? AND student_username=?",
+        (item_id, username))
+    pr0 = pr[0] if pr else {}
+    completed = _engagement_done(pr0, item, rule)
+    _invalidate_progress(str(item["list_id"]))
+    if completed:
+        execute_insert_update(
+            "UPDATE lesson_item_progress SET state='done', completed_at=COALESCE(completed_at,?) "
+            "WHERE item_id=? AND student_username=?", (now, item_id, username))
+        _items = _item_rows(str(item["list_id"]))
+        _award_lesson_if_done(row, _items, username, _done_map(row, _items, username))
+        _invalidate_progress(str(item["list_id"]))
+    return {"ok": True, "score": score, "passed": passed, "pass_score": pass_score,
+            "gate": str(rule.get("checkpoint_gate") or "attempt"),
+            "rating": _check_rating(score),
+            "correct": correct, "total": len(questions), "completed": completed,
+            "results": results}
+
+
+class ReviewBody(BaseModel):
+    subject: str = ""
+    title: str = ""
+    target_minutes: int = 40
+    stages: list[StageIn] = []
+    items: list[ItemIn] = []
+
+
+@router.post("/review", summary="清单体检（时长/类型/完成标准）")
+async def review_list(body: ReviewBody, request: Request):
+    user = get_current_user(request)
+    if not _can_manage(user):
+        raise HTTPException(status_code=403, detail="仅教师和管理员可用")
+    findings: list[dict[str, Any]] = []
+    target = max(10, min(180, int(body.target_minutes or 40)))
+    total = sum(max(0, int(s.minutes or 0)) for s in body.stages)
+    items = list(body.items or [])
+    req = [it for it in items if int(it.required or 0) == 1]
+    types = [str(it.resource_type or "") for it in items]
+    note_count = sum(1 for t in types if t == "note")
+    has_practice = any(t in {"task", "practice", "exam", "interaction_quiz", "code", "quest"} for t in types)
+    if not body.stages:
+        findings.append({"level": "bad", "title": "没有环节", "detail": "清单至少需要 1 个教学环节。"})
+    if not items:
+        findings.append({"level": "bad", "title": "没有条目", "detail": "清单至少需要 1 个学生可执行条目。"})
+    if total > target + 15:
+        findings.append({"level": "bad", "title": f"预计 {total} 分钟，明显超过 {target} 分钟", "detail": "建议压缩环节或把部分内容改为选做。"})
+    elif total > target:
+        findings.append({"level": "warn", "title": f"预计 {total} 分钟，略超 {target} 分钟", "detail": "课堂容易拖堂，建议留 3-5 分钟弹性。"})
+    if len(req) > 9:
+        findings.append({"level": "warn", "title": f"必做 {len(req)} 项偏多", "detail": "建议把复习/拓展改为选做，保留 6-8 项核心任务。"})
+    if items and note_count / len(items) >= 0.6:
+        findings.append({"level": "warn", "title": f"便签占 {note_count}/{len(items)}", "detail": "便签通常靠学生自查，建议至少配一个客观资源（练习/课件/讨论）。"})
+    if items and not has_practice:
+        findings.append({"level": "warn", "title": "没有练习或考核", "detail": "建议加入 1 个练习/随堂测验/考试，便于检验学习效果。"})
+    links = sum(1 for t in types if t == "link")
+    if links:
+        findings.append({"level": "info", "title": f"含 {links} 个外链", "detail": "外部页面无法被系统验证，已按「打开 + 学生确认」处理，建议配一句思考题。"})
+    missing_instr = sum(1 for it in items if not str(it.instruction or "").strip())
+    if missing_instr:
+        findings.append({"level": "info", "title": f"{missing_instr} 个条目没写学习要求", "detail": "学生不知道做到什么程度算完成，建议补一句可执行要求。"})
+    html_no_minutes = sum(1 for it in items if it.resource_type == "html" and int(it.minutes or 0) <= 0)
+    if html_no_minutes:
+        findings.append({"level": "info", "title": f"{html_no_minutes} 个 HTML 未填预计用时", "detail": "对 HTML 点条目设置里的「智能推荐」可自动估算阅读时长和完成标准。"})
+    need_check_no_q = 0
+    for it in items:
+        try:
+            rr0 = _norm_done_rule(it.done_rule, it.resource_type) if it.done_rule else _default_done_rule(it.resource_type)
+            if rr0.get("require_checkpoint") and int(getattr(it, "checkpoint_count", 0) or 0) <= 0:
+                need_check_no_q += 1
+        except Exception:
+            pass
+    if need_check_no_q:
+        findings.append({"level": "warn", "title": f"{need_check_no_q} 个条目选了检测题但尚未生成", "detail": "未生成时学生按普通阅读完成，建议在条目设置里点「AI 生成 2 道」。"})
+    seen: set[tuple[str, str]] = set()
+    dup = 0
+    for it in items:
+        if not it.resource_id:
+            continue
+        key = (str(it.resource_type or ""), str(it.resource_id))
+        if key in seen:
+            dup += 1
+        seen.add(key)
+    if dup:
+        findings.append({"level": "info", "title": f"{dup} 个资源重复出现", "detail": "同一资源可在不同环节重复使用，但请确认不是误加。"})
+    penalty = sum({"bad": 25, "warn": 10, "info": 2}.get(str(f["level"]), 0) for f in findings)
+    score = max(0, 100 - penalty)
+    level = "bad" if score < 60 else ("warn" if score < 85 else "ok")
+    if not findings:
+        findings.append({"level": "ok", "title": "清单结构完整", "detail": "时长、类型和完成标准没有发现明显问题。"})
+    return {"score": score, "level": level,
+            "stats": {"total_minutes": total, "target_minutes": target,
+                      "items": len(items), "required": len(req), "notes": note_count},
+            "findings": findings}
+
+
 @router.post("/ai-draft", summary="AI 生成课堂流程与条目建议")
 async def ai_draft(body: AiDraftBody, request: Request):
     """教师给一句课题/想法 → 返回环节 + 条目建议（不落库，教师确认后再应用）。"""
@@ -2398,35 +3185,148 @@ async def history_lists(request: Request, limit: int = Query(20, ge=1, le=50)):
     return {"lists": lists}
 
 
-@router.post("/item/{item_id}/done", summary="自查/打开上报")
-async def mark_item_done(item_id: int, body: DoneBody, request: Request):
-    user = get_current_user(request)
+def _student_item_and_row(item_id: int, user: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], str]:
     if int(user.get("role", 2)) != 2:
-        raise HTTPException(status_code=403, detail="仅学生可打勾")
-    rows = execute_query_dict(
-        "SELECT id, list_id, resource_type FROM lesson_list_items WHERE id=?", (item_id,))
+        raise HTTPException(status_code=403, detail="仅学生可操作")
+    rows = execute_query_dict("SELECT * FROM lesson_list_items WHERE id=?", (item_id,))
     if not rows:
         raise HTTPException(status_code=404, detail="条目不存在")
     item = rows[0]
+    try:
+        ck = execute_query("SELECT COUNT(*) FROM lesson_item_checks WHERE item_id=?", (item_id,))
+        item["checkpoint_count"] = int(ck[0][0] or 0) if ck else 0
+    except Exception:
+        item["checkpoint_count"] = 0
     row = _load_list(str(item["list_id"]))
     if not row:
         raise HTTPException(status_code=404, detail="清单不存在")
-    username = user["username"]
+    username = str(user.get("username") or "")
     s_grade, s_class = _student_ctx(username)
-    if (row["status"] != "active" or str(row.get("live_status") or "") != "running"
-            or not _visibility_ok(row, username, s_grade, s_class)):
-        raise HTTPException(status_code=403, detail="仅授课中的清单可操作")
+    if not _visibility_ok(row, username, s_grade, s_class):
+        raise HTTPException(status_code=403, detail="无权操作该清单")
+    if not _student_can_act(row):
+        raise HTTPException(status_code=403, detail="当前不在授课中或补学窗口内")
+    return item, row, username
+
+
+@router.post("/item/{item_id}/opened", summary="记录学生已打开（不等于完成）")
+async def mark_item_opened(item_id: int, request: Request):
+    user = get_current_user(request)
+    item, row, username = _student_item_and_row(item_id, user)
+    now = _now()
+    execute_insert_update(
+        """INSERT INTO lesson_item_progress
+           (item_id, student_username, list_id, state, first_opened_at, last_heartbeat_at, evidence)
+           VALUES (?,?,?, 'opened', ?, ?, '{}')
+           ON CONFLICT(item_id, student_username) DO UPDATE SET
+             state=CASE WHEN lesson_item_progress.state='done' THEN 'done' ELSE 'opened' END,
+             last_heartbeat_at=excluded.last_heartbeat_at""",
+        (item_id, username, str(item["list_id"]), now, now))
+    return {"ok": True, "state": "opened"}
+
+
+@router.post("/item/{item_id}/done", summary="自查/确认完成")
+async def mark_item_done(item_id: int, body: DoneBody, request: Request):
+    user = get_current_user(request)
+    item, row, username = _student_item_and_row(item_id, user)
+    rule = _done_rule_of(item)
+    mode = str(rule.get("mode") or "auto")
+    now = _now()
     if body.done:
+        if mode in ("read", "media"):
+            raise HTTPException(status_code=400, detail="该条目需完成学习后自动判定，不能手动打勾")
         execute_insert_update(
             """INSERT INTO lesson_list_done (item_id, student_username, done_at)
                VALUES (?,?,?)
                ON CONFLICT(item_id, student_username) DO UPDATE SET done_at=excluded.done_at""",
-            (item_id, username, _now()))
+            (item_id, username, now))
+        execute_insert_update(
+            """INSERT INTO lesson_item_progress
+               (item_id, student_username, list_id, state, completed_at, last_heartbeat_at, evidence)
+               VALUES (?,?,?, 'done', ?, ?, '{}')
+               ON CONFLICT(item_id, student_username) DO UPDATE SET
+                 state='done', completed_at=excluded.completed_at,
+                 last_heartbeat_at=excluded.last_heartbeat_at""",
+            (item_id, username, str(item["list_id"]), now, now))
         _items = _item_rows(str(item["list_id"]))
         _award_lesson_if_done(row, _items, username, _done_map(row, _items, username))
     else:
         execute_insert_update(
             "DELETE FROM lesson_list_done WHERE item_id=? AND student_username=?",
             (item_id, username))
+        execute_insert_update(
+            """UPDATE lesson_item_progress
+               SET state=CASE WHEN active_seconds>0 THEN 'learning' ELSE 'opened' END,
+                   completed_at=NULL, last_heartbeat_at=?
+               WHERE item_id=? AND student_username=?""",
+            (now, item_id, username))
     _invalidate_progress(str(item["list_id"]))
     return {"ok": True, "done": bool(body.done)}
+
+
+@router.post("/item/{item_id}/heartbeat", summary="HTML/文件学习心跳（有效时长+阅读深度）")
+async def lesson_item_heartbeat(item_id: int, body: HeartbeatBody, request: Request):
+    user = get_current_user(request)
+    item, row, username = _student_item_and_row(item_id, user)
+    rule = _done_rule_of(item)
+    now_dt = datetime.now()
+    now = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+    existing = execute_query_dict(
+        "SELECT * FROM lesson_item_progress WHERE item_id=? AND student_username=?",
+        (item_id, username))
+    old = existing[0] if existing else {}
+    # 服务端限速：一次心跳最多记“距上次心跳的真实时间 + 3 秒”，且单次不超过 60 秒
+    elapsed = 0.0
+    if old.get("last_heartbeat_at"):
+        try:
+            prev = datetime.strptime(str(old["last_heartbeat_at"])[:19], "%Y-%m-%d %H:%M:%S")
+            elapsed = max(0.0, (now_dt - prev).total_seconds())
+        except ValueError:
+            elapsed = 0.0
+    try:
+        delta = max(0.0, float(body.active_seconds or 0))
+    except (TypeError, ValueError):
+        delta = 0.0
+    if body.visible:
+        delta = min(delta, min(60.0, elapsed + 3.0))
+    else:
+        delta = 0.0
+    old_active = float(old.get("active_seconds") or 0)
+    active = old_active + delta
+    scroll = max(float(old.get("max_scroll_pct") or 0), max(0.0, min(100.0, float(body.scroll_pct or 0))))
+    media = max(float(old.get("media_pct") or 0), max(0.0, min(100.0, float(body.media_pct or 0))))
+    has_media = bool(int(old.get("has_media") or 0)) or bool(body.has_media)
+    interactions = max(int(old.get("interactions") or 0), max(0, int(body.interactions or 0)))
+    probe = {"state": str(old.get("state") or ""), "active_seconds": active,
+             "max_scroll_pct": scroll, "media_pct": media, "has_media": 1 if has_media else 0}
+    newly_done = _engagement_done(probe, item, rule)
+    state = "done" if newly_done else ("learning" if (active > 0 or scroll > 0) else "opened")
+    completed_at = str(old.get("completed_at") or "") or (now if newly_done else "")
+    evidence = json.dumps({"rule": rule, "min_seconds": _min_seconds_of(item, rule),
+                           "last_active": round(delta, 1), "has_media": has_media},
+                          ensure_ascii=False)
+    execute_insert_update(
+        """INSERT INTO lesson_item_progress
+           (item_id, student_username, list_id, state, active_seconds, max_scroll_pct,
+            media_pct, has_media, interactions, first_opened_at, last_heartbeat_at,
+            completed_at, evidence)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+           ON CONFLICT(item_id, student_username) DO UPDATE SET
+             state=excluded.state, active_seconds=excluded.active_seconds,
+             max_scroll_pct=excluded.max_scroll_pct, media_pct=excluded.media_pct,
+             has_media=excluded.has_media, interactions=excluded.interactions,
+             last_heartbeat_at=excluded.last_heartbeat_at,
+             completed_at=CASE WHEN IFNULL(lesson_item_progress.completed_at,'')=''
+                               THEN excluded.completed_at ELSE lesson_item_progress.completed_at END,
+             evidence=excluded.evidence""",
+        (item_id, username, str(item["list_id"]), state, int(active), scroll, media,
+         1 if has_media else 0, interactions, now, now, completed_at, evidence))
+    was_done = str(old.get("state") or "") == "done" or bool(old.get("completed_at"))
+    if newly_done and not was_done:
+        _items = _item_rows(str(item["list_id"]))
+        _award_lesson_if_done(row, _items, username, _done_map(row, _items, username))
+        _invalidate_progress(str(item["list_id"]))
+    pct = 100 if newly_done else _engagement_percent(probe, item, rule)
+    need = _min_seconds_of(item, rule)
+    return {"ok": True, "state": state, "percent": pct, "completed": newly_done or was_done,
+            "remaining_seconds": int(max(0, need - active))}

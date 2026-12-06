@@ -810,6 +810,7 @@ def init_db():
                 minutes INTEGER DEFAULT 0,
                 required INTEGER DEFAULT 1,
                 done_kind TEXT DEFAULT 'auto',
+                done_rule TEXT DEFAULT '{}',
                 created_at TEXT
             )""")
             try:
@@ -817,6 +818,27 @@ def init_db():
             except sqlite3.OperationalError:
                 pass
 
+            _ensure_column(c, "lesson_list_items", "done_rule", "TEXT")
+            # 老清单补齐默认完成规则：html/download 按阅读达标，外链/便签按确认完成
+            try:
+                for row in c.execute(
+                        "SELECT id, resource_type FROM lesson_list_items "
+                        "WHERE IFNULL(done_rule,'') IN ('','{}')").fetchall():
+                    rt = str(row[1] or '')
+                    if rt == 'html':
+                        rule = '{"v":1,"mode":"read","min_seconds":60,"min_scroll_pct":80,"respect_minutes":true,"media_pct":80}'
+                    elif rt in ('download', 'link'):
+                        rule = '{"v":1,"mode":"confirm","min_seconds":0,"min_scroll_pct":0}'
+                    elif rt == 'note':
+                        rule = '{"v":1,"mode":"confirm","min_seconds":0,"min_scroll_pct":0}'
+                    else:
+                        continue
+                    c.execute("UPDATE lesson_list_items SET done_rule=? WHERE id=?", (rule, row[0]))
+                # 外链/便签天然是确认类，done_kind 同步为 manual（旧库遗留 auto）
+                c.execute("UPDATE lesson_list_items SET done_kind='manual' "
+                          "WHERE resource_type IN ('link','note') AND done_kind='auto'")
+            except sqlite3.OperationalError:
+                pass
             _ensure_column(c, "lesson_lists", "auto_minutes", "INTEGER")
             _ensure_column(c, "lesson_lists", "sort_order", "INTEGER")
             try:
@@ -865,6 +887,42 @@ def init_db():
                 student_username TEXT NOT NULL,
                 done_at TEXT NOT NULL,
                 UNIQUE(item_id, student_username)
+            )""")
+
+            # HTML/文件类条目的学习证据（与 resource_view_logs 的“浏览统计”分开）
+            c.execute("""CREATE TABLE IF NOT EXISTS lesson_item_progress (
+                item_id INTEGER NOT NULL,
+                student_username TEXT NOT NULL,
+                list_id TEXT NOT NULL,
+                state TEXT DEFAULT 'opened',
+                active_seconds INTEGER DEFAULT 0,
+                max_scroll_pct REAL DEFAULT 0,
+                media_pct REAL DEFAULT 0,
+                has_media INTEGER DEFAULT 0,
+                interactions INTEGER DEFAULT 0,
+                check_score REAL,
+                check_passed INTEGER DEFAULT 0,
+                first_opened_at TEXT,
+                last_heartbeat_at TEXT,
+                completed_at TEXT,
+                evidence TEXT DEFAULT '{}',
+                PRIMARY KEY (item_id, student_username)
+            )""")
+            _ensure_column(c, "lesson_item_progress", "check_score", "REAL")
+            _ensure_column(c, "lesson_item_progress", "check_passed", "INTEGER DEFAULT 0")
+            try:
+                c.execute("CREATE INDEX IF NOT EXISTS idx_lip_student ON lesson_item_progress(student_username)")
+                c.execute("CREATE INDEX IF NOT EXISTS idx_lip_list ON lesson_item_progress(list_id)")
+            except sqlite3.OperationalError:
+                pass
+
+            # AI 检测题：教师生成后存这里；学生端只拿题干与选项，提交时服务端判分
+            c.execute("""CREATE TABLE IF NOT EXISTS lesson_item_checks (
+                item_id INTEGER PRIMARY KEY,
+                questions_json TEXT NOT NULL DEFAULT '[]',
+                pass_score INTEGER DEFAULT 80,
+                created_by TEXT DEFAULT '',
+                created_at TEXT NOT NULL
             )""")
 
             c.execute("""CREATE TABLE IF NOT EXISTS lesson_list_audit (

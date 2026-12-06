@@ -69,5 +69,8 @@
   "doneOf": "完成 {{n}}/{{total}} 人",
   "teacherEmpty": "暂无授课中的课堂；开始上课后会出现在这里。",
   "liveEnded": "已下课",
-  "statusUnfinished": "未听完"
+  "statusUnfinished": "未听完",
+  "startLearning": "开始学习",
+  "continueLearning": "继续学习",
+  "checkNow": "去检测"
 }

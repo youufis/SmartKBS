@@ -794,7 +794,14 @@ async def serve_static_file(path: str, request: Request):
 
 
 
-            return HTMLResponse(_localize_html(html_text), headers={"Cache-Control": "no-store"})
+            html_text = _localize_html(html_text)
+            try:
+                trk = _lesson_tracker_config(requested_path, rel_path, user, request)
+                if trk:
+                    html_text = _inject_lesson_tracker(html_text, trk)
+            except Exception as trk_err:
+                logger.debug(f"[lesson-tracker] 注入失败: {trk_err}", exc_info=True)
+            return HTMLResponse(html_text, headers={"Cache-Control": "no-store"})
 
         except OSError:
 
@@ -831,6 +838,593 @@ def _localize_html(html: str) -> str:
     html = localize_three_refs(html)
 
     return html
+
+
+# ── 课堂清单 HTML 学习追踪 ─────────────────────────────────────────────
+# 只对「从课堂清单打开、且资源确实是该条目」的 HTML 注入；普通资源浏览不受影响。
+
+LESSON_TRACKER_TEMPLATE = r"""
+(function(){
+  if (window.__smartkbLessonTracker) return;
+  window.__smartkbLessonTracker = 1;
+  var CFG = __CFG__;
+  var box = null;
+  var done = false;
+  var st = {active: 0, scroll: 0, media: 0, hasMedia: false, interactions: 0, last: Date.now(), lastSend: 0};
+  var cp = {required: !!CFG.checkpointRequired, loaded: false, loading: false, show: false,
+            questions: [], idx: 0, answers: [], passed: false, score: null, result: null, error: ''};
+  var resumeBtn = null;
+  var token = '';
+  try {
+    var qs = new URLSearchParams(location.search || '');
+    token = qs.get('token') || '';
+  } catch(e) {}
+  if (!token) { try { token = localStorage.getItem('smartkb_token') || ''; } catch(e) {} }
+
+  var katexLoading = null;
+  function ensureKatex(){
+    if (window.katex) return Promise.resolve(true);
+    if (katexLoading) return katexLoading;
+    katexLoading = new Promise(function(resolve){
+      try {
+        if (!document.getElementById('smartkb-katex-css')) {
+          var lk = document.createElement('link');
+          lk.id = 'smartkb-katex-css'; lk.rel = 'stylesheet'; lk.href = '/katex/katex.min.css';
+          document.head.appendChild(lk);
+        }
+        var sc = document.createElement('script');
+        sc.src = '/katex/katex.min.js';
+        sc.onload = function(){ resolve(!!window.katex); };
+        sc.onerror = function(){ resolve(false); };
+        document.head.appendChild(sc);
+      } catch(e) { resolve(false); }
+    });
+    return katexLoading;
+  }
+  function escapeHtml(x){
+    return String(x == null ? '' : x).replace(/[&<>"']/g, function(c){
+      return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+    });
+  }
+  function safeUrl(u){
+    var v = String(u || '').trim();
+    if (!v) return '';
+    if (/^javascript:/i.test(v)) return '';
+    if (/^(https?:|data:image\/|blob:|\/)/i.test(v)) return v;
+    return '';
+  }
+  function withToken(u){
+    if (!token || !/^\/api\//.test(u) || /[?&]token=/.test(u)) return u;
+    return u + (u.indexOf('?') >= 0 ? '&' : '?') + 'token=' + encodeURIComponent(token);
+  }
+  function renderRich(text){
+    var s = String(text == null ? '' : text);
+    var tokens = [];
+    // Markdown 图片：![说明](url)
+    s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, function(_, alt, url){
+      var src = safeUrl(withToken(url));
+      if (!src) return _;
+      var idx = tokens.length;
+      tokens.push('<img class="llq-img" alt="' + escapeHtml(alt) + '" src="' + escapeHtml(src) + '">');
+      return '\u0001' + idx + '\u0001';
+    });
+    // 公式：$$...$$ / \[...\] / \(...\) / $...$
+    s = s.replace(/(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$[^$\n]+?\$)/g, function(m){
+      var idx = tokens.length;
+      var display = m.slice(0,2) === '$$' || m.slice(0,2) === '\\[';
+      var body = m;
+      if (m.slice(0,2) === '$$') body = m.slice(2,-2);
+      else if (m.slice(0,2) === '\\[') body = m.slice(2,-2);
+      else if (m.slice(0,2) === '\\(') body = m.slice(2,-2);
+      else if (m.charAt(0) === '$') body = m.slice(1,-1);
+      var html;
+      try {
+        html = window.katex ? window.katex.renderToString(body, {throwOnError:false, displayMode:display}) : escapeHtml(m);
+      } catch(e) { html = escapeHtml(m); }
+      tokens.push(html);
+      return '\u0001' + idx + '\u0001';
+    });
+    s = escapeHtml(s).replace(/\n/g, '<br>');
+    s = s.replace(/\u0001(\d+)\u0001/g, function(_, i){ return tokens[Number(i)] || ''; });
+    return s;
+  }
+
+  function q(sel){ try { return document.querySelector(sel); } catch(e){ return null; } }
+  function pctWindow(){
+    var doc = document.scrollingElement || document.documentElement || document.body;
+    var sh = Math.max(doc.scrollHeight || 0, document.body ? document.body.scrollHeight : 0);
+    var vh = window.innerHeight || doc.clientHeight || 1;
+    var top = window.pageYOffset || doc.scrollTop || 0;
+    if (sh <= vh + 24) return 100;
+    return Math.min(100, Math.max(0, (top + vh) / sh * 100));
+  }
+  function pctEl(el){
+    try {
+      var max = el.scrollHeight - el.clientHeight;
+      if (max <= 24) return 0;
+      return Math.min(100, Math.max(0, el.scrollTop / max * 100));
+    } catch(e){ return 0; }
+  }
+  function updateScroll(){
+    var p = 0, scrollable = false;
+    try {
+      var se = document.scrollingElement || document.documentElement;
+      var htmlCS = window.getComputedStyle(document.documentElement);
+      var bodyCS = document.body ? window.getComputedStyle(document.body) : {overflowY:'visible'};
+      var htmlScrollable = (se.scrollHeight > window.innerHeight + 24)
+        && !/(hidden|clip)/.test(htmlCS.overflowY || '')
+        && !/(hidden|clip)/.test(bodyCS.overflowY || '');
+      if (htmlScrollable) { p = Math.max(p, pctWindow()); scrollable = true; }
+      var els = document.querySelectorAll('main,article,section,div');
+      var n = 0;
+      for (var i=0; i<els.length && n<900; i++) {
+        var el = els[i];
+        if (el.scrollHeight > el.clientHeight + 80 && el.clientHeight > 120) {
+          var cs = window.getComputedStyle(el);
+          if (/(auto|scroll|overlay)/.test(cs.overflowY || '')) {
+            p = Math.max(p, pctEl(el)); scrollable = true; n++;
+          }
+        }
+      }
+    } catch(e) {}
+    // 幻灯片/全屏交互页没有可滚动容器：视为已“看完全部”，用有效时长+媒体/交互兜底
+    if (!scrollable) p = 100;
+    st.scroll = Math.max(st.scroll, p);
+  }
+  function scanMedia(){
+    try {
+      var ms = document.querySelectorAll('video,audio');
+      for (var i=0; i<ms.length; i++) {
+        var m = ms[i];
+        st.hasMedia = true;
+        if (isFinite(m.duration) && m.duration > 0) {
+          st.media = Math.max(st.media, Math.min(100, (m.currentTime || 0) / m.duration * 100));
+        }
+        if (!m.__smartkbBound) {
+          m.__smartkbBound = 1;
+          var upd = function(){
+            try {
+              if (isFinite(this.duration) && this.duration > 0) {
+                st.media = Math.max(st.media, Math.min(100, (this.currentTime || 0) / this.duration * 100));
+                st.hasMedia = true;
+              }
+            } catch(e) {}
+          };
+          m.addEventListener('timeupdate', upd);
+          m.addEventListener('ended', upd);
+        }
+      }
+    } catch(e) {}
+  }
+  function shownPct(){
+    var need = Math.max(1, CFG.minSeconds || 1);
+    var read = Math.min(100, st.active / need * 100, (st.scroll || 0) / Math.max(1, CFG.minScrollPct || 80) * 100);
+    return Math.round(st.hasMedia ? Math.max(st.media, read) : read);
+  }
+  function readingMet(){
+    var need = Math.max(1, CFG.minSeconds || 1);
+    var read = st.active >= need && (st.scroll || 0) >= (CFG.minScrollPct || 80);
+    var media = st.hasMedia && st.media >= (CFG.mediaPct || 80);
+    return read || media;
+  }
+  function apiUrl(suffix){
+    return '/api/lesson-lists/item/' + CFG.itemId + suffix + (token ? '?token=' + encodeURIComponent(token) : '');
+  }
+  function showResume(){
+    if (!resumeBtn) return;
+    if (box) box.style.display = 'none';
+    resumeBtn.style.display = 'block';
+    try { if (resumeBtn.showPopover) resumeBtn.showPopover(); } catch(e) {}
+  }
+  function hideResume(){
+    if (!resumeBtn) return;
+    try { if (resumeBtn.hidePopover) resumeBtn.hidePopover(); } catch(e) {}
+    resumeBtn.style.display = 'none';
+    if (box) box.style.display = 'block';
+  }
+  function openQuizModal(){
+    cp.show = true;
+    hideResume();
+    var host = box && box.parentElement;
+    if (host && host.tagName === 'DIALOG') {
+      try {
+        if (host.open) host.close();
+        host.showModal();
+      } catch(e) {
+        try { host.show(); } catch(e2) {}
+      }
+    }
+  }
+  function closeQuiz(){
+    cp.show = false;
+    var host = box && box.parentElement;
+    if (host && host.tagName === 'DIALOG') {
+      try { host.close(); host.show(); } catch(e) {}
+    }
+    render();
+    if (!cp.passed && !(cp.result && cp.result.completed)) showResume();
+  }
+  function loadCheckpoint(open){
+    if (!cp.required) return;
+    if (open) { cp.result = null; cp.idx = 0; cp.error = ''; }
+    cp.loading = true; cp.error = ''; if (open) openQuizModal(); render();
+    fetch(apiUrl('/checkpoint'), {credentials:'include'})
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(j){
+        cp.loading = false;
+        if (!j) { cp.error = '检测题加载失败'; render(); return; }
+        cp.questions = j.questions || [];
+        cp.answers = new Array(cp.questions.length).fill(-1);
+        cp.idx = 0;
+        cp.passed = !!j.passed; cp.score = j.score == null ? null : j.score;
+        if (!cp.questions.length) cp.error = j.error || '检测题尚未生成';
+        render();
+      }).catch(function(){ cp.loading = false; cp.error = '检测题加载失败'; render(); });
+  }
+  function saveCurrentAnswer(){
+    var sel = box.querySelector('input[name="cpq' + cp.idx + '"]:checked');
+    if (sel) cp.answers[cp.idx] = Number(sel.value);
+  }
+  function submitCheck(){
+    saveCurrentAnswer();
+    var answers = cp.answers.slice(0, cp.questions.length);
+    if (answers.some(function(a){ return a == null || a < 0; })) { cp.error = '还有题目未作答'; render(); return; }
+    cp.error = '';
+    fetch(apiUrl('/checkpoint-submit'), {
+      method:'POST', credentials:'include', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({answers: answers})
+    }).then(function(r){ return r.ok ? r.json() : null; }).then(function(j){
+      if (!j) { cp.error = '提交失败，请重试'; render(); return; }
+      cp.result = j; cp.score = j.score; cp.passed = !!j.passed;
+      if (j.completed) {
+        done = true; hideResume();
+        try { new BroadcastChannel('smartkb-lesson').postMessage({type:'progress', listId: CFG.listId, itemId: CFG.itemId}); } catch(e) {}
+      }
+      render();
+    }).catch(function(){ cp.error = '提交失败，请重试'; render(); });
+  }
+  function renderQuiz(){
+    var gatePass = CFG.checkpointGate === 'pass';
+    var total = (cp.questions || []).length;
+    var idx = Math.min(Math.max(0, cp.idx), Math.max(0, total - 1));
+    var pill = cp.result
+      ? ('已完成' + (cp.result.rating ? ' · ' + cp.result.rating : ''))
+      : ((total ? '第 ' + (idx + 1) + ' / ' + total + ' 题 · ' : '') +
+         (gatePass ? '通过 ' + (CFG.passScore || 80) + ' 分' : '提交即计入完成'));
+    var h = '<div class="llq-head"><div><div class="llq-eyebrow">LESSON CHECK</div>' +
+      '<div class="llq-title">课堂检测</div></div>' +
+      '<div class="llq-pill">' + pill + '</div></div>';
+    if (total) {
+      h += '<div class="llq-progress"><div class="llq-bar" style="width:' + Math.round((idx + 1) * 100 / total) + '%"></div></div>';
+    }
+    if (cp.loading) {
+      h += '<div style="opacity:.75;padding:12px 0">正在加载题目…</div>';
+    } else if (cp.error && !cp.questions.length) {
+      h += '<div style="color:#fca5a5;line-height:1.7;padding:8px 0">' + escapeHtml(cp.error) + '</div>';
+    } else if (cp.result) {
+      var r = cp.result;
+      var head = r.passed ? '检测通过'
+        : (r.gate === 'pass' ? '检测未通过，可重试' : '已提交，已计入完成');
+      var rating = r.rating ? ' · ' + r.rating : '';
+      h += '<div class="llq-result" style="margin-top:0"><div style="font-weight:750;font-size:16px">' +
+           (r.passed ? '✅ ' : (r.gate === 'pass' ? '❌ ' : '✅ ')) + head + rating +
+           '<span style="float:right;color:#9ec1ff">' + r.score + ' / 100</span></div>';
+      if (r.rating === '合格') h += '<div class="llq-explain" style="color:#fbbf24;margin-top:6px">建议回看原文后再试一次。</div>';
+      h += '<details class="llq-review"><summary>查看逐题解析</summary>';
+      (r.results || []).forEach(function(x, i){
+        h += '<div class="llq-explain" style="margin-top:8px"><b style="color:' +
+             (x.correct ? '#86efac' : '#fca5a5') + '">第' + (i+1) + '题 ' +
+             (x.correct ? '正确' : '错误') + '</b>' +
+             (x.explain ? ' · ' + renderRich(x.explain) : '') + '</div>';
+      });
+      h += '</details></div>';
+      h += '<div class="llq-actions">';
+      if (!r.passed && !r.completed) h += '<button class="llq-btn llq-primary" data-act="retry-check">重新作答</button>';
+      else h += '<button class="llq-btn llq-primary" data-act="close-check">' + (r.passed ? '完成' : '知道了') + '</button>';
+      h += '<button class="llq-btn llq-ghost" data-act="close-check">收起</button></div>';
+    } else {
+      var q = cp.questions[idx] || {};
+      h += '<div class="llq-q"><div class="llq-qtop"><div class="llq-num">' + (idx + 1) + '</div>' +
+           '<div class="llq-stem">' + renderRich(q.q || '题目加载失败') + '</div></div>';
+      if (q.image) {
+        var im = safeUrl(withToken(q.image));
+        if (im) h += '<img class="llq-img" alt="题目配图" src="' + escapeHtml(im) + '">';
+      }
+      (q.options || []).forEach(function(op, oi){
+        var letter = String.fromCharCode(65 + oi);
+        var checked = cp.answers[idx] === oi ? ' checked' : '';
+        h += '<label class="llq-opt"><input type="radio" name="cpq' + idx + '" value="' + oi + '"' + checked + '>' +
+             '<span class="llq-letter">' + letter + '</span><span class="llq-text">' + renderRich(op) + '</span></label>';
+      });
+      h += '</div>';
+      if (cp.error) h += '<div style="color:#fca5a5;font-size:12px;margin:2px 2px 8px">' + escapeHtml(cp.error) + '</div>';
+      h += '<div class="llq-actions">';
+      if (idx > 0) h += '<button class="llq-btn llq-ghost" data-act="prev-q">上一题</button>';
+      if (idx < total - 1) h += '<button class="llq-btn llq-primary" data-act="next-q">下一题</button>';
+      else h += '<button class="llq-btn llq-primary" data-act="submit-check">提交检测</button>';
+      h += '<button class="llq-btn llq-ghost" data-act="close-check">收起</button></div>';
+    }
+    if (!cp.questions.length && !cp.result) {
+      h += '<div class="llq-actions"><button class="llq-btn llq-ghost" data-act="close-check">收起</button></div>';
+    }
+    box.innerHTML = h;
+  }
+  function render(){
+    if (!box) return;
+    var host = box.parentElement;
+    if (host && host.tagName === 'DIALOG') {
+      if (cp.show) {
+        host.style.inset = '50% auto auto 50%';
+        host.style.transform = 'translate(-50%,-50%)';
+        host.style.width = 'min(560px, calc(100vw - 32px))';
+        host.style.maxWidth = 'none';
+        host.style.maxHeight = '85vh';
+      } else {
+        host.style.inset = 'auto 16px 16px auto';
+        host.style.transform = 'none';
+        host.style.width = 'auto';
+        host.style.maxWidth = '420px';
+        host.style.maxHeight = '80vh';
+      }
+    }
+    box.className = cp.show ? 'llq-quiz' : '';
+    box.style.background = cp.show ? 'linear-gradient(180deg,#111c31 0%,#0b1322 100%)' : 'rgba(15,23,42,.92)';
+    box.style.border = cp.show ? '1px solid rgba(148,163,184,.18)' : '1px solid transparent';
+    box.style.borderRadius = cp.show ? '16px' : '12px';
+    box.style.padding = cp.show ? '18px 18px 14px' : '10px 12px';
+    box.style.maxWidth = cp.show ? '100%' : '300px';
+    box.style.width = cp.show ? '100%' : 'auto';
+    box.style.maxHeight = cp.show ? '80vh' : 'none';
+    box.style.overflowY = cp.show ? 'auto' : 'visible';
+    if (host) host.style.pointerEvents = cp.show ? 'auto' : 'none';
+    box.style.pointerEvents = cp.show ? 'auto' : 'none';
+    if (cp.show) { renderQuiz(); return; }
+    if (!done && cp.required && !cp.passed && readingMet() && !cp.autoOpened) {
+      cp.autoOpened = true;
+      setTimeout(function(){ loadCheckpoint(true); }, 0);
+    }
+    var p = done ? 100 : shownPct();
+    var remain = Math.max(0, Math.ceil(((CFG.minSeconds || 0) - st.active) / 60));
+    var hint = '';
+    if (!done) {
+      if (remain > 0) hint = ' · 还需约 ' + remain + ' 分钟';
+      else if ((st.scroll || 0) < (CFG.minScrollPct || 80) && p < 100) hint = ' · 请继续阅读（已读 ' + Math.round(st.scroll || 0) + '%）';
+      else if (st.hasMedia && st.media < (CFG.mediaPct || 80)) hint = ' · 请继续播放（已听 ' + Math.round(st.media || 0) + '%）';
+      else hint = ' · 即将完成';
+    }
+    var title = done ? '✅ 已完成，可关闭页面' : ('📖 学习中 ' + p + '%' + hint);
+    if (!done && cp.required && cp.passed && readingMet()) title = '✅ 检测已通过，阅读达标后自动完成';
+    if (!done && cp.required && !cp.passed && readingMet()) title = '✅ 阅读完成 · 请完成课堂检测';
+    var btn = '';
+    if (!done && cp.required && !cp.passed && readingMet()) {
+      btn = '<button data-act="start-check" style="margin-top:8px;width:100%;padding:6px;border:0;border-radius:8px;background:#1677ff;color:#fff;cursor:pointer">开始检测</button>';
+    }
+    box.innerHTML = '<div style="font-weight:700;margin-bottom:4px">' + title + '</div>' +
+      '<div style="height:5px;border-radius:6px;background:rgba(255,255,255,.18);overflow:hidden">' +
+      '<div style="height:5px;width:' + p + '%;background:' + (done || (cp.required && cp.passed) ? '#52c41a' : '#1677ff') + ';transition:width .4s"></div></div>' + btn;
+  }
+  function send(beacon){
+    var body = JSON.stringify({
+      active_seconds: Math.max(0, st.active - st.lastSend),
+      scroll_pct: st.scroll,
+      media_pct: st.media,
+      has_media: st.hasMedia,
+      interactions: st.interactions,
+      visible: document.visibilityState === 'visible'
+    });
+    st.lastSend = st.active;
+    var url = '/api/lesson-lists/item/' + CFG.itemId + '/heartbeat' + (token ? '?token=' + encodeURIComponent(token) : '');
+    if (beacon && navigator.sendBeacon) {
+      try { navigator.sendBeacon(url, new Blob([body], {type: 'application/json'})); return; } catch(e) {}
+    }
+    try {
+      fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:body, keepalive:true})
+        .then(function(r){ return r.ok ? r.json() : null; })
+        .then(function(j){
+          if (!j) return;
+          if (j.completed) {
+            done = true; render();
+            try { new BroadcastChannel('smartkb-lesson').postMessage({type:'progress', listId: CFG.listId, itemId: CFG.itemId}); } catch(e) {}
+          }
+        }).catch(function(){});
+    } catch(e) {}
+  }
+  function mount(){
+    // 用非模态 dialog 放进浏览器 top layer：普通 div 会被课件自己的 fixed/全屏区块挡住点击
+    var host = document.createElement('dialog');
+    host.id = 'smartkb-lesson-tracker-host';
+    host.style.cssText = 'position:fixed;inset:auto 16px 16px auto;margin:0;padding:0;border:0;background:transparent;max-width:420px;max-height:80vh;overflow:visible;pointer-events:none;';
+    box = document.createElement('div');
+    box.id = 'smartkb-lesson-tracker';
+    box.style.cssText = 'min-width:210px;max-width:300px;padding:10px 12px;border-radius:12px;background:rgba(15,23,42,.92);color:#fff;font:13px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;box-shadow:0 8px 28px rgba(0,0,0,.28);pointer-events:none;';
+    box.addEventListener('click', function(e){
+      var t = e.target && e.target.closest ? e.target.closest('[data-act]') : null;
+      if (!t) return;
+      var act = t.getAttribute('data-act');
+      if (act === 'start-check') loadCheckpoint(true);
+      else if (act === 'submit-check') submitCheck();
+      else if (act === 'next-q') {
+        saveCurrentAnswer();
+        if (cp.answers[cp.idx] == null || cp.answers[cp.idx] < 0) { cp.error = '请选择一个答案'; render(); return; }
+        cp.error = ''; cp.idx = Math.min(cp.questions.length - 1, cp.idx + 1); render();
+      } else if (act === 'prev-q') {
+        saveCurrentAnswer(); cp.error = ''; cp.idx = Math.max(0, cp.idx - 1); render();
+      } else if (act === 'retry-check') {
+        cp.result = null; cp.error = ''; cp.passed = false; cp.idx = 0;
+        cp.answers = new Array(cp.questions.length).fill(-1); render();
+      } else if (act === 'close-check') { closeQuiz(); }
+    });
+    try {
+      if (!document.getElementById('smartkb-lesson-tracker-style')) {
+        var stEl = document.createElement('style');
+        stEl.id = 'smartkb-lesson-tracker-style';
+        stEl.textContent = [
+          '#smartkb-lesson-tracker-host::backdrop{background:rgba(6,10,20,.55);backdrop-filter:blur(2px)}',
+          '.llq-quiz{color:#f8fafc;border:1px solid rgba(148,163,184,.18);background:linear-gradient(180deg,#111c31 0%,#0b1322 100%);box-shadow:0 24px 70px rgba(0,0,0,.55);}',
+          '.llq-head{display:flex;align-items:flex-start;gap:10px;margin-bottom:14px}',
+          '.llq-quiz::-webkit-scrollbar{width:6px}',
+          '.llq-quiz::-webkit-scrollbar-thumb{background:rgba(148,163,184,.35);border-radius:999px}',
+          '.llq-eyebrow{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#7ea6ff;font-weight:700;margin-bottom:3px}',
+          '.llq-title{font-size:19px;font-weight:750;line-height:1.3;color:#fff}',
+          '.llq-pill{margin-left:auto;flex:none;font-size:11px;font-weight:700;padding:4px 8px;border-radius:999px;background:rgba(76,141,255,.16);color:#9ec1ff;border:1px solid rgba(76,141,255,.28)}',
+          '.llq-progress{height:5px;border-radius:999px;background:rgba(148,163,184,.18);overflow:hidden;margin:-4px 0 14px}',
+          '.llq-bar{height:5px;border-radius:999px;background:linear-gradient(90deg,#60a5fa,#2563eb);transition:width .25s}',
+          '.llq-q{padding:13px 14px;border:1px solid rgba(148,163,184,.14);border-radius:14px;background:rgba(255,255,255,.035);margin-bottom:12px}',
+          '.llq-qtop{display:flex;gap:9px;align-items:flex-start;margin-bottom:8px}',
+          '.llq-num{flex:none;width:24px;height:24px;border-radius:8px;display:flex;align-items:center;justify-content:center;background:#2563eb;color:#fff;font-size:12px;font-weight:750}',
+          '.llq-stem{font-size:15px;line-height:1.75;font-weight:650;color:#f1f5f9}',
+          '.llq-opt{position:relative;display:flex;align-items:flex-start;gap:9px;border:1px solid rgba(148,163,184,.16);background:rgba(255,255,255,.025);border-radius:11px;padding:9px 11px;margin:7px 0;cursor:pointer;transition:all .16s ease;line-height:1.65;font-size:14px;color:#dbe4f3}',
+          '.llq-opt:hover{border-color:rgba(126,166,255,.55);background:rgba(76,141,255,.08)}',
+          '.llq-opt input{position:absolute;opacity:0;pointer-events:none}',
+          '.llq-letter{flex:none;width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;border:1px solid rgba(148,163,184,.38);color:#a9b7cc;font-size:11px;font-weight:700;margin-top:1px}',
+          '.llq-opt:has(input:checked){border-color:#4c8dff;background:rgba(76,141,255,.16);box-shadow:0 0 0 1px rgba(76,141,255,.22) inset}',
+          '.llq-opt:has(input:checked) .llq-letter{background:#2563eb;border-color:#2563eb;color:#fff}',
+          '.llq-img{display:block;max-width:100%;max-height:240px;margin:10px auto 4px;border-radius:10px;border:1px solid rgba(148,163,184,.2);background:#fff}',
+          '.llq-actions{display:flex;gap:8px;margin-top:12px}',
+          '.llq-btn{flex:1;border:0;border-radius:10px;padding:9px 12px;font-size:14px;font-weight:700;cursor:pointer;transition:filter .15s}',
+          '.llq-btn:hover{filter:brightness(1.08)}',
+          '.llq-primary{background:linear-gradient(180deg,#3b82f6,#2563eb);color:#fff;box-shadow:0 6px 18px rgba(37,99,235,.28)}',
+          '.llq-ghost{background:rgba(255,255,255,.06);color:#cbd5e1;border:1px solid rgba(148,163,184,.2)}',
+          '.llq-result{margin-top:12px;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.055);border:1px solid rgba(148,163,184,.16);line-height:1.7;font-size:13px}',
+          '.llq-explain{font-size:12px;color:#a9b7cc;margin-top:5px;line-height:1.65}',
+          '.llq-review{margin-top:10px;border-top:1px solid rgba(148,163,184,.14);padding-top:8px}',
+          '.llq-review summary{cursor:pointer;color:#9ec1ff;font-size:12px;font-weight:650}',
+          '.llq-foot{display:flex;justify-content:flex-end;margin-top:8px}',
+          '@media(max-width:520px){.llq-title{font-size:17px}.llq-stem{font-size:14px}.llq-opt{font-size:13px}}'
+        ].join('');
+        document.head.appendChild(stEl);
+      }
+    } catch(e) {}
+    host.addEventListener('cancel', function(ev){ ev.preventDefault(); closeQuiz(); });
+    resumeBtn = document.createElement('div');
+    resumeBtn.id = 'smartkb-lesson-resume';
+    resumeBtn.setAttribute('popover', 'manual');
+    resumeBtn.style.cssText = 'position:fixed;inset:auto 16px 112px auto;margin:0;padding:0;border:0;background:transparent;display:none;';
+    resumeBtn.innerHTML = '<button style="border:0;border-radius:999px;padding:10px 16px;background:linear-gradient(180deg,#3b82f6,#2563eb);color:#fff;font:700 13px system-ui,sans-serif;box-shadow:0 10px 30px rgba(37,99,235,.45);cursor:pointer">继续课堂检测</button>';
+    resumeBtn.querySelector('button').addEventListener('click', function(){ hideResume(); loadCheckpoint(true); });
+    document.documentElement.appendChild(resumeBtn);
+    host.appendChild(box);
+    document.documentElement.appendChild(host);
+    try { host.show(); } catch(e) {}
+    if (cp.required) ensureKatex();
+    render();
+    if (cp.required) setTimeout(function(){ loadCheckpoint(false); }, 1600);
+  }
+  function tick(){
+    var now = Date.now();
+    if (document.visibilityState === 'visible') {
+      st.active += Math.min(2, Math.max(0, (now - st.last) / 1000));
+    }
+    st.last = now;
+    scanMedia(); updateScroll();
+    if (!cp.show) render();
+    if (now - (st.lastSentAt || 0) >= 12000) { st.lastSentAt = now; send(false); }
+  }
+  try {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount);
+    else mount();
+    setInterval(tick, 1000);
+    setTimeout(function(){ send(false); }, 1200);
+    document.addEventListener('scroll', updateScroll, {passive:true});
+    ['pointerdown','keydown','touchstart','wheel'].forEach(function(ev){
+      document.addEventListener(ev, function(){ st.interactions += 1; }, {passive:true});
+    });
+    document.addEventListener('visibilitychange', function(){ if (document.visibilityState === 'hidden') send(true); });
+    window.addEventListener('pagehide', function(){ send(true); });
+  } catch(e) {}
+})();
+"""
+
+
+def _lesson_tracker_config(requested_path: str, rel_path: str, user: dict, request: Request) -> dict | None:
+    """校验「清单上下文」并返回追踪配置；任何不匹配都返回 None。"""
+    qp = request.query_params
+    if str(qp.get("from") or "") != "lesson":
+        return None
+    if int(user.get("role", 2)) != 2:
+        return None
+    list_id = str(qp.get("lesson") or "").strip()
+    try:
+        item_id = int(qp.get("item") or 0)
+    except (TypeError, ValueError):
+        return None
+    if not list_id or item_id <= 0:
+        return None
+    try:
+        from backend.database import execute_query_one
+        from backend.permission_service import check_activity_visibility
+        row = execute_query_one(
+            """SELECT i.id, i.list_id, i.resource_type, i.resource_id, i.minutes, i.done_rule,
+                      l.status, l.live_status, l.closed_at, l.creator_username,
+                      l.target_scope, l.target_grade, l.target_class, l.target_users
+               FROM lesson_list_items i JOIN lesson_lists l ON l.id=i.list_id
+               WHERE i.id=? AND i.list_id=?""", (item_id, list_id))
+        if not row or str(row["resource_type"] or "") != "html":
+            return None
+        rid = str(row["resource_id"] or "")
+        if not rid.isdigit():
+            return None
+        share = execute_query_one(
+            "SELECT id, file_path, owner_username FROM shared_resources "
+            "WHERE id=? AND resource_type='html'", (int(rid),))
+        if not share:
+            return None
+        fp = str(share["file_path"] or "").replace("\\", "/").lstrip("/")
+        rel = str(rel_path or "").replace("\\", "/").lstrip("/")
+        if fp != rel and not rel.endswith("/" + fp) and not fp.endswith("/" + rel):
+            return None
+        stu = execute_query_one("SELECT grade, class FROM users WHERE username=?",
+                                (str(user.get("username") or ""),))
+        if not stu:
+            return None
+        if not check_activity_visibility(
+                str(user.get("username") or ""), str(stu["grade"] or ""), str(stu["class"] or ""),
+                str(row["creator_username"] or ""), str(row["target_scope"] or ""),
+                str(row["target_grade"] or ""), str(row["target_class"] or ""),
+                str(row["target_users"] or "")):
+            return None
+        if not (str(row["status"] or "") == "active" and str(row["live_status"] or "") == "running"):
+            # 结课后补学窗口内仍允许（与 lesson_list_router 的 MAKEUP_DAYS 保持一致）
+            if str(row["status"] or "") == "closed" and str(row["closed_at"] or ""):
+                from datetime import datetime as _dt, timedelta as _td
+                try:
+                    closed = _dt.strptime(str(row["closed_at"])[:19], "%Y-%m-%d %H:%M:%S")
+                    if _dt.now() - closed > _td(days=MAKEUP_DAYS):
+                        return None
+                except ValueError:
+                    return None
+            else:
+                return None
+        from backend.api.lesson_list_router import _norm_done_rule, _min_seconds_of, MAKEUP_DAYS
+        rule = _norm_done_rule(row["done_rule"], "html")
+        if str(rule.get("mode") or "") == "confirm":
+            return None
+        chk = execute_query_one(
+            "SELECT pass_score FROM lesson_item_checks WHERE item_id=?", (int(item_id),))
+        return {
+            "itemId": int(item_id), "listId": list_id,
+            "minSeconds": int(_min_seconds_of({"minutes": row["minutes"]}, rule)),
+            "minScrollPct": int(rule.get("min_scroll_pct") or 80),
+            "mediaPct": int(rule.get("media_pct") or 80),
+            "mode": str(rule.get("mode") or "read"),
+            "checkpointRequired": bool(rule.get("require_checkpoint") and chk),
+            "checkpointGate": str(rule.get("checkpoint_gate") or "attempt"),
+            "passScore": int(chk["pass_score"] if chk else 80),
+        }
+    except Exception as e:
+        logger.debug(f"[lesson-tracker] 配置校验失败: {e}", exc_info=True)
+        return None
+
+
+def _inject_lesson_tracker(html: str, cfg: dict) -> str:
+    import re as _re
+    payload = json.dumps(cfg, ensure_ascii=False).replace("</", "<\\/")
+    script = LESSON_TRACKER_TEMPLATE.replace("__CFG__", payload)
+    tag = f'<script data-smartkb-lesson-tracker="1">{script}</script>'
+    if _re.search(r"</body\s*>", html, flags=_re.I):
+        return _re.sub(r"</body\s*>", tag + "\n</body>", html, count=1, flags=_re.I)
+    return html + "\n" + tag
+
 
 def _log_resource_access(rel_path: str, username: str, role: int, path_parts: list[str], request: Request):
 

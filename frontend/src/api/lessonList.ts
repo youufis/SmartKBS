@@ -2,6 +2,19 @@
 import apiClient from './client'
 import type { StageType } from '../utils/lessonStageTemplates'
 
+export interface DoneRule {
+  v?: number
+  /** auto=客观数据，confirm=打开/阅读后确认，read=有效阅读，media=媒体播放，none=仅展示 */
+  mode: 'auto' | 'confirm' | 'read' | 'media' | 'none'
+  min_seconds?: number
+  min_scroll_pct?: number
+  media_pct?: number
+  respect_minutes?: boolean
+  require_checkpoint?: boolean
+  /** attempt=提交即完成；pass=答对才完成 */
+  checkpoint_gate?: 'attempt' | 'pass'
+}
+
 export interface LessonItem {
   item_id: number
   type: string
@@ -11,6 +24,14 @@ export interface LessonItem {
   required: boolean
   done: boolean
   status_text: string
+  /** 学习状态：opened / learning / done（无学习追踪时为空） */
+  state?: '' | 'opened' | 'learning' | 'check' | 'done'
+  /** 学习进度百分比（HTML 阅读等） */
+  percent?: number | null
+  /** 检测评价：合格 / 良好 / 优秀（仅检测类条目） */
+  check_rating?: string
+  /** 该条目的完成规则（confirm 才能手动确认） */
+  done_mode?: string
   score: number | null
   /** 百分制得分（0-100），用于按 80/60 阈值着色；无分/未批改时 null */
   score_pct: number | null
@@ -43,6 +64,10 @@ export interface LessonList {
   live: { status: '' | 'running' | 'ended'; stage_id: number; started_at: string }
   progress: { done: number; total: number; extra_done: number; extra_total: number }
   reward_points?: number
+  /** 已结课清单是否仍在补学窗口内 */
+  can_makeup?: boolean
+  /** 补学截止时间（YYYY-MM-DD HH:mm:ss） */
+  makeup_until?: string
   stages: LessonStage[]
 }
 
@@ -96,6 +121,8 @@ export interface ItemDraft {
   minutes: number
   required: number
   done_kind: string
+  done_rule?: DoneRule
+  checkpoint_count?: number
 }
 
 export interface SaveListPayload {
@@ -117,13 +144,27 @@ export interface SaveListPayload {
 export interface ProgressResp {
   list_id: string
   expected_count: number
+  started_count?: number
   finished_count: number
   rewarded_count?: number
   truncated?: boolean
-  items: { item_id: number; title: string; done_count: number; avg_score?: number | null }[]
+  items: {
+    item_id: number; title: string; resource_type?: string; required?: boolean
+    done_count: number; avg_score?: number | null
+  }[]
   students: {
     username: string; name: string; grade: string; class_name: string
     done: number; total: number; finished: boolean
+    /** 已完成的条目 id */
+    done_items?: number[]
+    /** 学习中条目：item_id -> 百分比 */
+    learning_items?: Record<string, number>
+    /** 阅读完成、等待检测的条目 id */
+    check_items?: number[]
+    /** 检测评价：item_id -> 合格/良好/优秀 */
+    check_ratings?: Record<string, string>
+    /** 条目状态：item_id -> opened/learning/done */
+    states?: Record<string, string>
     /** 条目级百分制得分：item_id -> 0-100（无分/未批改的条目不出现） */
     scores?: Record<string, number>
   }[]
@@ -141,6 +182,12 @@ export async function getHistory(limit = 20): Promise<{ lists: LessonList[] }> {
 
 export async function markItemDone(itemId: number, done = true) {
   const { data } = await apiClient.post(`/api/lesson-lists/item/${itemId}/done`, { done })
+  return data
+}
+
+/** 只记录「已打开」，不等于完成；用于外链/下载/HTML 的打开态 */
+export async function markItemOpened(itemId: number) {
+  const { data } = await apiClient.post(`/api/lesson-lists/item/${itemId}/opened`)
   return data
 }
 
@@ -178,7 +225,7 @@ export interface ListDetail {
     items: {
       id: number; stage_id: number; seq: number; resource_type: string; resource_id: string
       payload: Record<string, any>; title: string; instruction: string; minutes: number
-      required: number; done_kind: string
+      required: number; done_kind: string; done_rule?: DoneRule; checkpoint_count?: number
     }[]
   }
 }
@@ -341,6 +388,43 @@ export async function deleteTemplate(subject: string, scope: 'personal' | 'globa
   return data
 }
 
+
+export async function generateCheckpoint(itemId: number, count = 2): Promise<{ ok: boolean; item_id: number; count: number; questions: { q: string; options: string[] }[] }> {
+  const { data } = await apiClient.post(`/api/lesson-lists/item/${itemId}/ai-checkpoint`, { count })
+  return data
+}
+
+export interface AiRuleResp {
+  resource_type: string
+  mode: string
+  ai_used: boolean
+  minutes: number
+  rule: DoneRule
+  reason: string
+  stats?: { chars?: number; media?: number }
+}
+
+export async function aiCompletionRule(payload: {
+  resource_type: string; resource_id?: string; title?: string; minutes?: number; subject?: string
+}): Promise<AiRuleResp> {
+  const { data } = await apiClient.post('/api/lesson-lists/ai-completion-rule', payload)
+  return data
+}
+
+export interface ReviewFinding { level: 'ok' | 'info' | 'warn' | 'bad'; title: string; detail: string }
+export interface ReviewResp {
+  score: number
+  level: 'ok' | 'warn' | 'bad'
+  stats: { total_minutes: number; target_minutes: number; items: number; required: number; notes: number }
+  findings: ReviewFinding[]
+}
+
+export async function reviewList(payload: {
+  subject?: string; title?: string; target_minutes?: number; stages: StageDraft[]; items: ItemDraft[]
+}): Promise<ReviewResp> {
+  const { data } = await apiClient.post('/api/lesson-lists/review', payload)
+  return data
+}
 
 export async function aiInstruction(payload: { title: string; subject?: string; resource_type?: string }): Promise<{ text: string }> {
   const { data } = await apiClient.post('/api/lesson-lists/ai-instruction', payload)
