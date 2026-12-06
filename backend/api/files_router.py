@@ -800,7 +800,7 @@ async def serve_static_file(path: str, request: Request):
                 if trk:
                     html_text = _inject_lesson_tracker(html_text, trk)
             except Exception as trk_err:
-                logger.debug(f"[lesson-tracker] 注入失败: {trk_err}", exc_info=True)
+                logger.warning(f"[lesson-tracker] 注入失败: {trk_err}", exc_info=True)
             return HTMLResponse(html_text, headers={"Cache-Control": "no-store"})
 
         except OSError:
@@ -854,6 +854,8 @@ LESSON_TRACKER_TEMPLATE = r"""
   var cp = {required: !!CFG.checkpointRequired, loaded: false, loading: false, show: false,
             questions: [], idx: 0, answers: [], passed: false, score: null, result: null, error: ''};
   var resumeBtn = null;
+  var trackerPos = null;
+  var dragState = null;
   var token = '';
   try {
     var qs = new URLSearchParams(location.search || '');
@@ -1012,7 +1014,11 @@ LESSON_TRACKER_TEMPLATE = r"""
   }
   function showResume(){
     if (!resumeBtn) return;
-    if (box) box.style.display = 'none';
+    if (box) {
+      box.style.display = 'none';
+      var h = box.parentElement;
+      try { if (h && h.matches(':popover-open')) h.hidePopover(); } catch(e) {}
+    }
     resumeBtn.style.display = 'block';
     try { if (resumeBtn.showPopover) resumeBtn.showPopover(); } catch(e) {}
   }
@@ -1020,7 +1026,11 @@ LESSON_TRACKER_TEMPLATE = r"""
     if (!resumeBtn) return;
     try { if (resumeBtn.hidePopover) resumeBtn.hidePopover(); } catch(e) {}
     resumeBtn.style.display = 'none';
-    if (box) box.style.display = 'block';
+    if (box) {
+      box.style.display = 'block';
+      var h = box.parentElement;
+      try { if (h && h.tagName === 'DIALOG' && !h.open && !h.matches(':popover-open')) h.showPopover(); } catch(e) {}
+    }
   }
   function openQuizModal(){
     cp.show = true;
@@ -1028,7 +1038,9 @@ LESSON_TRACKER_TEMPLATE = r"""
     var host = box && box.parentElement;
     if (host && host.tagName === 'DIALOG') {
       try {
+        try { if (host.matches(':popover-open')) host.hidePopover(); } catch(e0) {}
         if (host.open) host.close();
+        host.classList.add('llq-modal');
         host.showModal();
       } catch(e) {
         try { host.show(); } catch(e2) {}
@@ -1039,9 +1051,12 @@ LESSON_TRACKER_TEMPLATE = r"""
     cp.show = false;
     var host = box && box.parentElement;
     if (host && host.tagName === 'DIALOG') {
-      try { host.close(); host.show(); } catch(e) {}
+      try { host.close(); } catch(e) {}
+      render();
+      try { host.showPopover(); } catch(e) { try { host.show(); } catch(e2) {} }
+    } else {
+      render();
     }
-    render();
     if (!cp.passed && !(cp.result && cp.result.completed)) showResume();
   }
   function loadCheckpoint(open){
@@ -1160,48 +1175,69 @@ LESSON_TRACKER_TEMPLATE = r"""
         host.style.maxWidth = 'none';
         host.style.maxHeight = '85vh';
       } else {
-        host.style.inset = 'auto 16px 16px auto';
         host.style.transform = 'none';
-        host.style.width = 'auto';
-        host.style.maxWidth = '420px';
+        host.style.width = '224px';
+        host.style.maxWidth = '224px';
         host.style.maxHeight = '80vh';
+        if (!dragState) {
+          if (trackerPos) {
+            host.style.inset = 'auto';
+            host.style.left = trackerPos.left + 'px';
+            host.style.top = trackerPos.top + 'px';
+            host.style.right = 'auto';
+            host.style.bottom = 'auto';
+          } else {
+            host.style.inset = 'auto';
+            host.style.left = Math.max(4, window.innerWidth - 224 - 16) + 'px';
+            host.style.top = 'auto';
+            host.style.right = 'auto';
+            host.style.bottom = '16px';
+          }
+        }
       }
     }
-    box.className = cp.show ? 'llq-quiz' : '';
-    box.style.background = cp.show ? 'linear-gradient(180deg,#111c31 0%,#0b1322 100%)' : 'rgba(15,23,42,.92)';
-    box.style.border = cp.show ? '1px solid rgba(148,163,184,.18)' : '1px solid transparent';
-    box.style.borderRadius = cp.show ? '16px' : '12px';
-    box.style.padding = cp.show ? '18px 18px 14px' : '10px 12px';
-    box.style.maxWidth = cp.show ? '100%' : '300px';
-    box.style.width = cp.show ? '100%' : 'auto';
+    if (host) host.classList.toggle('llq-modal', !!cp.show);
+    box.className = cp.show ? 'llq-quiz' : 'llq-mini';
+    box.style.maxWidth = cp.show ? '100%' : '224px';
+    box.style.width = cp.show ? '100%' : '224px';
     box.style.maxHeight = cp.show ? '80vh' : 'none';
     box.style.overflowY = cp.show ? 'auto' : 'visible';
-    if (host) host.style.pointerEvents = cp.show ? 'auto' : 'none';
-    box.style.pointerEvents = cp.show ? 'auto' : 'none';
+    if (host) host.style.pointerEvents = 'auto';
+    box.style.pointerEvents = 'auto';
     if (cp.show) { renderQuiz(); return; }
     if (!done && cp.required && !cp.passed && readingMet() && !cp.autoOpened) {
       cp.autoOpened = true;
       setTimeout(function(){ loadCheckpoint(true); }, 0);
     }
-    var p = done ? 100 : shownPct();
-    var remain = Math.max(0, Math.ceil(((CFG.minSeconds || 0) - st.active) / 60));
-    var hint = '';
-    if (!done) {
-      if (remain > 0) hint = ' · 还需约 ' + remain + ' 分钟';
-      else if ((st.scroll || 0) < (CFG.minScrollPct || 80) && p < 100) hint = ' · 请继续阅读（已读 ' + Math.round(st.scroll || 0) + '%）';
-      else if (st.hasMedia && st.media < (CFG.mediaPct || 80)) hint = ' · 请继续播放（已听 ' + Math.round(st.media || 0) + '%）';
-      else hint = ' · 即将完成';
-    }
-    var title = done ? '✅ 已完成，可关闭页面' : ('📖 学习中 ' + p + '%' + hint);
-    if (!done && cp.required && cp.passed && readingMet()) title = '✅ 检测已通过，阅读达标后自动完成';
-    if (!done && cp.required && !cp.passed && readingMet()) title = '✅ 阅读完成 · 请完成课堂检测';
-    var btn = '';
-    if (!done && cp.required && !cp.passed && readingMet()) {
-      btn = '<button data-act="start-check" style="margin-top:8px;width:100%;padding:6px;border:0;border-radius:8px;background:#1677ff;color:#fff;cursor:pointer">开始检测</button>';
-    }
-    box.innerHTML = '<div style="font-weight:700;margin-bottom:4px">' + title + '</div>' +
-      '<div style="height:5px;border-radius:6px;background:rgba(255,255,255,.18);overflow:hidden">' +
-      '<div style="height:5px;width:' + p + '%;background:' + (done || (cp.required && cp.passed) ? '#52c41a' : '#1677ff') + ';transition:width .4s"></div></div>' + btn;
+    var rm = readingMet();
+    var attention = !done && cp.required && !cp.passed && rm;
+    var checkPassed = !done && cp.required && cp.passed;
+    var p = done ? 100 : (attention ? 100 : shownPct());
+    var notStarted = !done && !attention && st.active <= 0 && p <= 0;
+    box.className = 'llq-mini' + (done ? ' llq-mini-done' : attention ? ' llq-mini-attn' : '');
+    var title = done ? '已完成' : attention ? '阅读完成' : checkPassed ? '检测已通过' : (notStarted ? '等待开始' : '学习中');
+    var sub = '';
+    if (done) sub = '可关闭页面';
+    else if (notStarted) sub = '保持前台并阅读';
+    else if (attention) sub = '请完成课堂检测';
+    else if (checkPassed) sub = '继续阅读至达标后自动完成';
+    else if (st.active < (CFG.minSeconds || 0)) sub = '还需约 ' + Math.max(1, Math.ceil(((CFG.minSeconds || 0) - st.active) / 60)) + ' 分钟';
+    else if ((st.scroll || 0) < (CFG.minScrollPct || 80) && p < 100) sub = '请继续阅读（已读 ' + Math.round(st.scroll || 0) + '%）';
+    else if (st.hasMedia && st.media < (CFG.mediaPct || 80)) sub = '请继续播放（已听 ' + Math.round(st.media || 0) + '%）';
+    else sub = '即将完成';
+    var mins = Math.floor(st.active / 60), secs = Math.floor(st.active % 60);
+    var clock = (mins < 10 ? '0' : '') + mins + ':' + (secs < 10 ? '0' : '') + secs;
+    var icon = done
+      ? '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>'
+      : '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>';
+    var btn = attention ? '<button class="llq-mini-btn" data-act="start-check">开始检测</button>' : '';
+    box.innerHTML =
+      '<div class="llq-mini-head"><div class="llq-mini-icon">' + icon + '</div>' +
+      '<div class="llq-mini-title">' + title + '</div>' +
+      '<div class="llq-mini-pct">' + p + '<span>%</span></div></div>' +
+      '<div class="llq-mini-track"><div class="llq-mini-fill" style="width:' + p + '%"></div></div>' +
+      '<div class="llq-mini-foot"><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis">' + sub + '</span>' +
+      '<span class="llq-mini-time">' + clock + '</span></div>' + btn;
   }
   function send(beacon){
     var body = JSON.stringify({
@@ -1233,7 +1269,8 @@ LESSON_TRACKER_TEMPLATE = r"""
     // 用非模态 dialog 放进浏览器 top layer：普通 div 会被课件自己的 fixed/全屏区块挡住点击
     var host = document.createElement('dialog');
     host.id = 'smartkb-lesson-tracker-host';
-    host.style.cssText = 'position:fixed;inset:auto 16px 16px auto;margin:0;padding:0;border:0;background:transparent;max-width:420px;max-height:80vh;overflow:visible;pointer-events:none;';
+    host.setAttribute('popover', 'manual');
+    host.style.cssText = 'position:fixed;inset:auto 16px 16px auto;margin:0;padding:0;border:0;outline:none;background:transparent;max-width:420px;max-height:80vh;overflow:visible;pointer-events:none;';
     box = document.createElement('div');
     box.id = 'smartkb-lesson-tracker';
     box.style.cssText = 'min-width:210px;max-width:300px;padding:10px 12px;border-radius:12px;background:rgba(15,23,42,.92);color:#fff;font:13px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;box-shadow:0 8px 28px rgba(0,0,0,.28);pointer-events:none;';
@@ -1259,8 +1296,26 @@ LESSON_TRACKER_TEMPLATE = r"""
         var stEl = document.createElement('style');
         stEl.id = 'smartkb-lesson-tracker-style';
         stEl.textContent = [
-          '#smartkb-lesson-tracker-host::backdrop{background:rgba(6,10,20,.55);backdrop-filter:blur(2px)}',
-          '.llq-quiz{color:#f8fafc;border:1px solid rgba(148,163,184,.18);background:linear-gradient(180deg,#111c31 0%,#0b1322 100%);box-shadow:0 24px 70px rgba(0,0,0,.55);}',
+          '#smartkb-lesson-tracker-host.llq-modal::backdrop{background:rgba(6,10,20,.55);backdrop-filter:blur(2px)}',
+          '.llq-quiz{width:100%;color:#f8fafc;border:1px solid rgba(148,163,184,.18);border-radius:16px;background:linear-gradient(180deg,#111c31 0%,#0b1322 100%);box-shadow:0 24px 70px rgba(0,0,0,.55);padding:18px 18px 14px;}',
+          '.llq-mini{width:224px;padding:9px 11px;border-radius:12px;color:#f8fafc;background:linear-gradient(145deg,rgba(17,28,49,.97),rgba(8,14,27,.97));border:1px solid rgba(96,165,250,.22);box-shadow:0 12px 30px rgba(2,6,23,.38),inset 0 1px 0 rgba(255,255,255,.06);backdrop-filter:blur(10px);cursor:grab;user-select:none;}',
+          '.llq-mini:active{cursor:grabbing}',
+          '.llq-mini-done{border-color:rgba(52,211,153,.38);box-shadow:0 12px 30px rgba(2,6,23,.34),0 0 0 1px rgba(52,211,153,.12) inset;}',
+          '.llq-mini-attn{border-color:rgba(251,191,36,.42);box-shadow:0 12px 30px rgba(2,6,23,.38),0 0 0 1px rgba(251,191,36,.1) inset;}',
+          '.llq-mini-head{display:flex;align-items:center;gap:7px}',
+          '.llq-mini-icon{width:22px;height:22px;border-radius:7px;display:flex;align-items:center;justify-content:center;background:rgba(59,130,246,.16);color:#93c5fd;flex:none}',
+          '.llq-mini-done .llq-mini-icon{background:rgba(52,211,153,.14);color:#6ee7b7}',
+          '.llq-mini-attn .llq-mini-icon{background:rgba(251,191,36,.14);color:#fcd34d}',
+          '.llq-mini-title{font-size:12px;font-weight:700;letter-spacing:.01em;color:#e8eef9;line-height:1.2}',
+          '.llq-mini-pct{margin-left:auto;font-size:17px;font-weight:800;color:#93c5fd;line-height:1;font-variant-numeric:tabular-nums}',
+          '.llq-mini-pct span{font-size:10px;font-weight:700;color:#7d96b8;margin-left:1px}',
+          '.llq-mini-track{height:5px;border-radius:999px;background:rgba(148,163,184,.16);overflow:hidden;margin-top:7px;box-shadow:inset 0 1px 2px rgba(0,0,0,.28)}',
+          '.llq-mini-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,#60a5fa,#2563eb);transition:width .45s cubic-bezier(.2,.8,.2,1);box-shadow:0 0 10px rgba(59,130,246,.4)}',
+          '.llq-mini-done .llq-mini-fill{background:linear-gradient(90deg,#34d399,#10b981);box-shadow:0 0 10px rgba(16,185,129,.4)}',
+          '.llq-mini-attn .llq-mini-fill{background:linear-gradient(90deg,#fbbf24,#f59e0b);box-shadow:0 0 10px rgba(245,158,11,.35)}',
+          '.llq-mini-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:5px;font-size:9.5px;color:#7890ad;white-space:nowrap}',
+          '.llq-mini-time{padding:1px 6px;border-radius:999px;background:rgba(255,255,255,.055);color:#c4d2e5;border:1px solid rgba(148,163,184,.12)}',
+          '.llq-mini-btn{margin-top:7px;width:100%;border:0;border-radius:8px;padding:6px 8px;background:linear-gradient(180deg,#3b82f6,#2563eb);color:#fff;font:700 11px system-ui;cursor:pointer;box-shadow:0 5px 14px rgba(37,99,235,.28)}',
           '.llq-head{display:flex;align-items:flex-start;gap:10px;margin-bottom:14px}',
           '.llq-quiz::-webkit-scrollbar{width:6px}',
           '.llq-quiz::-webkit-scrollbar-thumb{background:rgba(148,163,184,.35);border-radius:999px}',
@@ -1303,11 +1358,47 @@ LESSON_TRACKER_TEMPLATE = r"""
     resumeBtn.innerHTML = '<button style="border:0;border-radius:999px;padding:10px 16px;background:linear-gradient(180deg,#3b82f6,#2563eb);color:#fff;font:700 13px system-ui,sans-serif;box-shadow:0 10px 30px rgba(37,99,235,.45);cursor:pointer">继续课堂检测</button>';
     resumeBtn.querySelector('button').addEventListener('click', function(){ hideResume(); loadCheckpoint(true); });
     document.documentElement.appendChild(resumeBtn);
+    try {
+      var savedPos = localStorage.getItem('smartkb_lesson_tracker_pos');
+      if (savedPos) trackerPos = JSON.parse(savedPos);
+    } catch(e) {}
+    host.addEventListener('pointerdown', function(e){
+      if (cp.show) return;
+      var t = e.target;
+      if (t && t.closest && t.closest('button,input,label,a')) return;
+      var r = host.getBoundingClientRect();
+      dragState = {id: e.pointerId, dx: e.clientX - r.left, dy: e.clientY - r.top};
+      try { host.setPointerCapture(e.pointerId); } catch(err) {}
+      host.style.cursor = 'grabbing';
+      e.preventDefault();
+    });
+    host.addEventListener('pointermove', function(e){
+      if (!dragState || e.pointerId !== dragState.id) return;
+      var w = host.offsetWidth || 224, h = host.offsetHeight || 80;
+      var left = Math.max(4, Math.min(window.innerWidth - w - 4, e.clientX - dragState.dx));
+      var top = Math.max(4, Math.min(window.innerHeight - h - 4, e.clientY - dragState.dy));
+      host.style.inset = 'auto';
+      host.style.left = left + 'px';
+      host.style.top = top + 'px';
+      host.style.right = 'auto';
+      host.style.bottom = 'auto';
+      host.style.transform = 'none';
+    });
+    function endDrag(){
+      if (!dragState) return;
+      dragState = null;
+      host.style.cursor = '';
+      var r = host.getBoundingClientRect();
+      trackerPos = {left: r.left, top: r.top};
+      try { localStorage.setItem('smartkb_lesson_tracker_pos', JSON.stringify(trackerPos)); } catch(e) {}
+    }
+    host.addEventListener('pointerup', endDrag);
+    host.addEventListener('pointercancel', endDrag);
     host.appendChild(box);
     document.documentElement.appendChild(host);
-    try { host.show(); } catch(e) {}
-    if (cp.required) ensureKatex();
     render();
+    try { host.showPopover(); } catch(e) { try { host.show(); } catch(e2) {} }
+    if (cp.required) ensureKatex();
     if (cp.required) setTimeout(function(){ loadCheckpoint(false); }, 1600);
   }
   function tick(){
@@ -1412,7 +1503,7 @@ def _lesson_tracker_config(requested_path: str, rel_path: str, user: dict, reque
             "passScore": int(chk["pass_score"] if chk else 80),
         }
     except Exception as e:
-        logger.debug(f"[lesson-tracker] 配置校验失败: {e}", exc_info=True)
+        logger.warning(f"[lesson-tracker] 配置校验失败: {e}", exc_info=True)
         return None
 
 
@@ -1422,7 +1513,8 @@ def _inject_lesson_tracker(html: str, cfg: dict) -> str:
     script = LESSON_TRACKER_TEMPLATE.replace("__CFG__", payload)
     tag = f'<script data-smartkb-lesson-tracker="1">{script}</script>'
     if _re.search(r"</body\s*>", html, flags=_re.I):
-        return _re.sub(r"</body\s*>", tag + "\n</body>", html, count=1, flags=_re.I)
+        # 用函数替换，避免 tag 里的 \s / \u0001 等被 re.sub 当成转义序列
+        return _re.sub(r"</body\s*>", lambda _m: tag + "\n</body>", html, count=1, flags=_re.I)
     return html + "\n" + tag
 
 

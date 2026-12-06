@@ -644,6 +644,9 @@ def _done_map(list_row: dict[str, Any], items: list[dict[str, Any]], username: s
                     txt = "检测未通过 · 可重试" if ck is not None else "阅读完成 · 待检测"
                     result[iid] = {"done": False, "text": txt, "score": None,
                                    "state": "check", "percent": 100}
+                elif pr and int(pr.get("active_seconds") or 0) <= 0 and float(pr.get("max_scroll_pct") or 0) <= 0:
+                    result[iid] = {"done": False, "text": "已打开 · 未开始计时", "score": None,
+                                   "state": "opened", "percent": 0}
                 elif pr and (int(pr.get("active_seconds") or 0) > 0 or float(pr.get("max_scroll_pct") or 0) > 0
                              or str(pr.get("state") or "") in ("opened", "learning")):
                     pct = _engagement_percent(pr, it, rule)
@@ -1041,6 +1044,8 @@ def _done_map_batch(list_row: dict[str, Any], items: list[dict[str, Any]],
                                 ck = pr.get("check_score") if pr else None
                                 txt = "检测未通过 · 可重试" if ck is not None else "阅读完成 · 待检测"
                                 _set(u, iid, False, txt, state="check", percent=100)
+                            elif pr and int(pr.get("active_seconds") or 0) <= 0 and float(pr.get("max_scroll_pct") or 0) <= 0:
+                                _set(u, iid, False, "已打开 · 未开始计时", state="opened", percent=0)
                             elif pr and (float(pr.get("active_seconds") or 0) > 0
                                          or float(pr.get("max_scroll_pct") or 0) > 0
                                          or str(pr.get("state") or "") in ("opened", "learning")):

@@ -14,6 +14,9 @@ import { authedFileUrl } from '../api/client'
 import { useAuthStore } from '../stores/authStore'
 import { message } from '../utils/feedback'
 
+/** 已打开的课件窗口：再次点「继续学习」时优先切回原标签页，避免重复开新后台页 */
+const lessonWindows = new Map<number, Window | null>()
+
 function sortLists(lists: LessonList[]): LessonList[] {
   return [...lists].sort((a, b) => {
     const la = a.live?.status === 'running' ? 1 : 0
@@ -49,7 +52,15 @@ const ListCard: React.FC<{
     if (item.url) {
       // /api/files/... 这类后端直链必须整页打开；SPA 路由会落到 * 兜底（跳登录）
       if (item.url.startsWith('/api/')) {
-        window.open(authedFileUrl(item.url), '_blank', 'noopener')
+        // 已打开过就切回原课件标签页；否则新开并主动聚焦，避免重复开后台页
+        const prev = lessonWindows.get(item.item_id)
+        if (prev && !prev.closed) {
+          try { prev.focus() } catch { /* ignore */ }
+          return
+        }
+        const w = window.open(authedFileUrl(item.url), '_blank')
+        lessonWindows.set(item.item_id, w)
+        try { if (w) { w.opener = null; w.focus() } } catch { /* ignore */ }
       } else if (/^https?:/i.test(item.url)) {
         window.open(item.url, '_blank', 'noopener')
       } else {

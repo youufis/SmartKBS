@@ -72,5 +72,6 @@
   "statusUnfinished": "未听完",
   "startLearning": "开始学习",
   "continueLearning": "继续学习",
-  "checkNow": "去检测"
+  "checkNow": "去检测",
+  "switchToResource": "切换到课件"
 }

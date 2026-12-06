@@ -72,5 +72,6 @@
   "statusUnfinished": "Not finished",
   "startLearning": "Start learning",
   "continueLearning": "Continue",
-  "checkNow": "Take check"
+  "checkNow": "Take check",
+  "switchToResource": "Switch to resource"
 }
