@@ -1,0 +1,352 @@
+[
+  {
+    "q": "系统首页在哪",
+    "role": "student",
+    "expect": "dashboard"
+  },
+  {
+    "q": "今天要做的事",
+    "role": "student",
+    "expect": "task-todo"
+  },
+  {
+    "q": "课程大纲",
+    "role": "teacher",
+    "expect": "curriculum"
+  },
+  {
+    "q": "课件在哪",
+    "role": "student",
+    "expect": "student.find-course"
+  },
+  {
+    "q": "AI问答在哪",
+    "role": "student",
+    "expect": "chat"
+  },
+  {
+    "q": "怎么刷题",
+    "role": "student",
+    "expect": "practice"
+  },
+  {
+    "q": "同步练习在哪",
+    "role": "student",
+    "expect": "practice"
+  },
+  {
+    "q": "题库在哪",
+    "role": "teacher",
+    "expect": "question-bank"
+  },
+  {
+    "q": "AI怎么出题",
+    "role": "teacher",
+    "expect": "teacher.ai-question"
+  },
+  {
+    "q": "怎么组卷",
+    "role": "teacher",
+    "expect": "teacher.compose-paper"
+  },
+  {
+    "q": "怎么发布考试",
+    "role": "teacher",
+    "expect": "teacher.publish-exam"
+  },
+  {
+    "q": "学生看不到考试",
+    "role": "teacher",
+    "expect": "teacher.student-cannot-see"
+  },
+  {
+    "q": "学生没收到考试",
+    "role": "teacher",
+    "expect": "teacher.student-cannot-see"
+  },
+  {
+    "q": "考试在哪",
+    "role": "student",
+    "expect": "exam"
+  },
+  {
+    "q": "怎么参加考试",
+    "role": "student",
+    "expect": "student.take-exam"
+  },
+  {
+    "q": "错题本在哪",
+    "role": "student",
+    "expect": "wrong-book"
+  },
+  {
+    "q": "错题怎么重练",
+    "role": "student",
+    "expect": "student.wrong-book"
+  },
+  {
+    "q": "探索画布在哪",
+    "role": "student",
+    "expect": "explore"
+  },
+  {
+    "q": "资源中心",
+    "role": "teacher",
+    "expect": "shared-center"
+  },
+  {
+    "q": "怎么上传资源",
+    "role": "teacher",
+    "expect": "teacher.upload-resource"
+  },
+  {
+    "q": "共享给谁怎么选",
+    "role": "teacher",
+    "expect": "teacher.share-scope"
+  },
+  {
+    "q": "本地文库怎么用",
+    "role": "teacher",
+    "expect": "teacher.knowledge-base"
+  },
+  {
+    "q": "知识库在哪",
+    "role": "teacher",
+    "expect": "knowledge-base"
+  },
+  {
+    "q": "互动课堂怎么开",
+    "role": "teacher",
+    "expect": "teacher.openmaic"
+  },
+  {
+    "q": "文件下载",
+    "role": "student",
+    "expect": "shared.files"
+  },
+  {
+    "q": "每日精选在哪",
+    "role": "student",
+    "expect": "daily-discovery"
+  },
+  {
+    "q": "看新闻",
+    "role": "student",
+    "expect": "news-hub"
+  },
+  {
+    "q": "闯关在哪",
+    "role": "student",
+    "expect": "quest"
+  },
+  {
+    "q": "代码练习",
+    "role": "student",
+    "expect": "code-practice"
+  },
+  {
+    "q": "随堂测验怎么发起",
+    "role": "teacher",
+    "expect": "teacher.quick-quiz"
+  },
+  {
+    "q": "课堂投票",
+    "role": "teacher",
+    "expect": "quick-poll"
+  },
+  {
+    "q": "抢答竞赛怎么建",
+    "role": "teacher",
+    "expect": "quick-quiz"
+  },
+  {
+    "q": "分组讨论怎么建组",
+    "role": "teacher",
+    "expect": "teacher.discussion"
+  },
+  {
+    "q": "白板在哪",
+    "role": "teacher",
+    "expect": "whiteboard"
+  },
+  {
+    "q": "怎么点名",
+    "role": "teacher",
+    "expect": "teacher.rollcall"
+  },
+  {
+    "q": "考勤记录在哪",
+    "role": "teacher",
+    "expect": "rollcall.sessions"
+  },
+  {
+    "q": "课堂抽问",
+    "role": "teacher",
+    "expect": "class-question"
+  },
+  {
+    "q": "课堂闯关",
+    "role": "teacher",
+    "expect": "class-ladder"
+  },
+  {
+    "q": "学生提问在哪看",
+    "role": "teacher",
+    "expect": "student-questions"
+  },
+  {
+    "q": "作业怎么批改",
+    "role": "teacher",
+    "expect": "teacher.grade-subjective"
+  },
+  {
+    "q": "怎么交作业",
+    "role": "student",
+    "expect": "student.submit-homework"
+  },
+  {
+    "q": "课堂清单怎么编排",
+    "role": "teacher",
+    "expect": "teacher.lesson-checklist"
+  },
+  {
+    "q": "学情分析怎么看",
+    "role": "teacher",
+    "expect": "teacher.analytics"
+  },
+  {
+    "q": "课堂总结",
+    "role": "teacher",
+    "expect": "class-summary"
+  },
+  {
+    "q": "活动监控",
+    "role": "teacher",
+    "expect": "activity-monitor"
+  },
+  {
+    "q": "怎么导出成绩",
+    "role": "teacher",
+    "expect": "summary-export"
+  },
+  {
+    "q": "积分怎么获得",
+    "role": "student",
+    "expect": "student.points"
+  },
+  {
+    "q": "称号在哪看",
+    "role": "student",
+    "expect": "score.main"
+  },
+  {
+    "q": "荣耀殿堂",
+    "role": "student",
+    "expect": "showcase"
+  },
+  {
+    "q": "成长档案在哪",
+    "role": "student",
+    "expect": "portfolio"
+  },
+  {
+    "q": "我的画像",
+    "role": "student",
+    "expect": "portrait.today"
+  },
+  {
+    "q": "学伴怎么设置",
+    "role": "student",
+    "expect": "student.companion"
+  },
+  {
+    "q": "怎么改密码",
+    "role": "student",
+    "expect": "user-mgmt"
+  },
+  {
+    "q": "怎么导入学生",
+    "role": "admin",
+    "expect": "teacher.import-users"
+  },
+  {
+    "q": "怎么发公告",
+    "role": "admin",
+    "expect": "admin.announcement"
+  },
+  {
+    "q": "AI引擎怎么配置",
+    "role": "admin",
+    "expect": "admin.ai-config"
+  },
+  {
+    "q": "怎么备份数据",
+    "role": "admin",
+    "expect": "admin.backup"
+  },
+  {
+    "q": "怎么在线升级",
+    "role": "admin",
+    "expect": "admin.upgrade"
+  },
+  {
+    "q": "日志在哪看",
+    "role": "admin",
+    "expect": "config.logs"
+  },
+  {
+    "q": "按钮为什么是灰的",
+    "role": "teacher",
+    "expect": "general.gray-button"
+  },
+  {
+    "q": "手机上能做什么",
+    "role": "student",
+    "expect": "student.mobile"
+  },
+  {
+    "q": "数据存在哪",
+    "role": "teacher",
+    "expect": "general.data-privacy"
+  },
+  {
+    "q": "找不到功能入口",
+    "role": "teacher",
+    "expect": "general.find-feature"
+  },
+  {
+    "q": "什么是递归",
+    "role": "student",
+    "expect": "handoff"
+  },
+  {
+    "q": "帮我把这段话翻译成英文",
+    "role": "student",
+    "expect": "handoff"
+  },
+  {
+    "q": "学生名单在哪",
+    "role": "teacher",
+    "expect": "user-mgmt"
+  },
+  {
+    "q": "怎么删题",
+    "role": "teacher",
+    "expect": "question-bank"
+  },
+  {
+    "q": "怎么看班级排名",
+    "role": "teacher",
+    "expect": "analytics"
+  },
+  {
+    "q": "手机端打不开",
+    "role": "teacher",
+    "expect": "general.mobile-issue"
+  },
+  {
+    "q": "考试成绩怎么导出",
+    "role": "teacher",
+    "expect": "summary-export"
+  }
+]

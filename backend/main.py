@@ -725,6 +725,7 @@ from backend.api.companion_router import router as companion_router
 
 from backend.api.skill_router import router as skill_router
 from backend.api.kb_router import router as kb_router
+from backend.api.guide_router import router as guide_router
 
 from backend.api.whiteboard_router import router as whiteboard_router
 
@@ -815,6 +816,7 @@ app.include_router(companion_router, prefix="/api", tags=["AI 学伴"])
 
 app.include_router(skill_router, prefix="/api/skills", tags=["技能管理"])
 app.include_router(kb_router, prefix="/api/kb", tags=["本地知识库"])
+app.include_router(guide_router, prefix="/api/guide", tags=["平台向导"])
 
 app.include_router(whiteboard_router, prefix="/api/whiteboard", tags=["协作白板"])
 

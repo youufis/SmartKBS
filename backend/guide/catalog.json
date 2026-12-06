@@ -1,0 +1,3745 @@
+{
+  "version": 1,
+  "features": [
+    {
+      "id": "about",
+      "path": "/about",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "系统管理",
+      "title": "关于系统",
+      "title_en": "关于系统",
+      "aliases": [
+        "关于",
+        "版本",
+        "说明"
+      ],
+      "keywords": [
+        "AGPL",
+        "版本号"
+      ],
+      "summary": "平台版本、许可与部署说明。",
+      "prerequisites": [],
+      "menu_path": [
+        "系统管理",
+        "关于系统"
+      ],
+      "menu_path_student": [
+        "系统服务",
+        "关于系统"
+      ],
+      "mobile": true,
+      "hidden": false
+    },
+    {
+      "id": "activity-monitor",
+      "path": "/activity-monitor",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "学情分析与激励",
+      "title": "活动监控",
+      "title_en": "活动监控",
+      "aliases": [
+        "活动监控",
+        "监控",
+        "实时"
+      ],
+      "keywords": [
+        "实时",
+        "在线"
+      ],
+      "summary": "课堂活动实时监控：在线人数、作答与互动进度。",
+      "prerequisites": [],
+      "menu_path": [
+        "学情分析",
+        "活动监控"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false
+    },
+    {
+      "id": "analytics",
+      "path": "/analytics",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "学情分析与激励",
+      "title": "学情总览",
+      "title_en": "学情总览",
+      "aliases": [
+        "学情",
+        "学情分析",
+        "数据",
+        "报告",
+        "统计",
+        "班级排名",
+        "排名",
+        "成绩排名"
+      ],
+      "keywords": [
+        "班级",
+        "知识点",
+        "趋势"
+      ],
+      "summary": "学情分析：班级、知识点与趋势，支持导出。",
+      "prerequisites": [],
+      "menu_path": [
+        "学情分析",
+        "学情总览"
+      ],
+      "menu_path_student": [],
+      "mobile": true,
+      "hidden": false
+    },
+    {
+      "id": "analytics.class",
+      "parent": "analytics",
+      "path": "/analytics?tab=class",
+      "route": "/analytics",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "班级学情",
+      "title_en": "班级学情",
+      "title_student": "",
+      "aliases": [
+        "班级学情",
+        "班级分析",
+        "班级报告"
+      ],
+      "keywords": [],
+      "summary": "按班级查看整体学情与 AI 分析。",
+      "prerequisites": [],
+      "menu_path": [
+        "学情分析",
+        "学情总览",
+        "班级学情"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "班级学情",
+      "order": 1
+    },
+    {
+      "id": "analytics.exam",
+      "parent": "analytics",
+      "path": "/analytics?tab=exam",
+      "route": "/analytics",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "考试分析",
+      "title_en": "考试分析",
+      "title_student": "",
+      "aliases": [
+        "考试分析",
+        "成绩分析",
+        "考试报告"
+      ],
+      "keywords": [],
+      "summary": "按考试查看得分分布与题目表现。",
+      "prerequisites": [],
+      "menu_path": [
+        "学情分析",
+        "学情总览",
+        "考试分析"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "考试分析",
+      "order": 2
+    },
+    {
+      "id": "analytics.progress",
+      "parent": "analytics",
+      "path": "/analytics?tab=progress",
+      "route": "/analytics",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "学情进度",
+      "title_en": "学情进度",
+      "title_student": "",
+      "aliases": [
+        "学情进度",
+        "课程进度",
+        "学习进度"
+      ],
+      "keywords": [],
+      "summary": "查看课程与知识点的学习进度。",
+      "prerequisites": [],
+      "menu_path": [
+        "学情分析",
+        "学情总览",
+        "学情进度"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "学情进度",
+      "order": 3
+    },
+    {
+      "id": "analytics.progressDetail",
+      "parent": "analytics",
+      "path": "/analytics?tab=progressDetail",
+      "route": "/analytics",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "进度详情",
+      "title_en": "进度详情",
+      "title_student": "",
+      "aliases": [
+        "进度详情",
+        "学习明细",
+        "进度明细"
+      ],
+      "keywords": [],
+      "summary": "查看学生逐项学习明细。",
+      "prerequisites": [],
+      "menu_path": [
+        "学情分析",
+        "学情总览",
+        "进度详情"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "进度详情",
+      "order": 4
+    },
+    {
+      "id": "announcements",
+      "path": "/announcements",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "系统管理",
+      "title": "系统公告",
+      "title_en": "系统公告",
+      "aliases": [
+        "公告",
+        "通知",
+        "发布公告",
+        "系统公告"
+      ],
+      "keywords": [
+        "置顶",
+        "发布"
+      ],
+      "summary": "查看系统公告；管理员发布与置顶公告。",
+      "prerequisites": [],
+      "menu_path": [
+        "系统管理",
+        "公告管理"
+      ],
+      "menu_path_student": [
+        "系统服务",
+        "系统公告"
+      ],
+      "mobile": true,
+      "hidden": false,
+      "aliases_student": [
+        "公告",
+        "系统公告",
+        "通知"
+      ],
+      "aliases_staff": [
+        "公告",
+        "发布公告",
+        "公告管理",
+        "置顶",
+        "系统公告"
+      ]
+    },
+    {
+      "id": "briefing",
+      "path": "/briefing",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "首页与待办",
+      "title": "教学简报",
+      "title_en": "教学简报",
+      "aliases": [
+        "简报",
+        "日报",
+        "周报",
+        "月报",
+        "教学简报"
+      ],
+      "keywords": [
+        "总结",
+        "动态",
+        "汇总"
+      ],
+      "summary": "按日/周/月汇总课堂与学情动态，生成可读简报。",
+      "prerequisites": [],
+      "menu_path": [
+        "首页概览",
+        "教学简报"
+      ],
+      "menu_path_student": [],
+      "mobile": true,
+      "hidden": false
+    },
+    {
+      "id": "chat",
+      "path": "/chat",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "教学与资源",
+      "title": "知识问答",
+      "title_en": "知识问答",
+      "aliases": [
+        "问答",
+        "AI对话",
+        "提问",
+        "答疑",
+        "知识问答",
+        "聊天"
+      ],
+      "keywords": [
+        "AI",
+        "引用",
+        "附件",
+        "历史"
+      ],
+      "summary": "AI 知识问答：支持上传图片/文档，标注引用来源。",
+      "prerequisites": [],
+      "menu_path": [
+        "教学与资源",
+        "知识问答"
+      ],
+      "menu_path_student": [
+        "学习中心",
+        "知识问答"
+      ],
+      "mobile": true,
+      "hidden": false
+    },
+    {
+      "id": "class-ladder",
+      "path": "/class-ladder",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "课堂活动",
+      "title": "课堂闯关",
+      "title_en": "课堂闯关",
+      "aliases": [
+        "课堂闯关",
+        "小组闯关",
+        "积分闯关"
+      ],
+      "keywords": [
+        "小组",
+        "积分"
+      ],
+      "summary": "课堂分组闯关：按小组答题、积分与排名。",
+      "prerequisites": [],
+      "menu_path": [
+        "课堂活动",
+        "课堂闯关"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false
+    },
+    {
+      "id": "class-question",
+      "path": "/class-question",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "课堂活动",
+      "title": "课堂抽问",
+      "title_en": "课堂抽问",
+      "aliases": [
+        "抽问",
+        "随机提问",
+        "抽人",
+        "点人回答"
+      ],
+      "keywords": [
+        "随机",
+        "记录"
+      ],
+      "summary": "课堂随机抽问：按班级抽取学生并记录回答。",
+      "prerequisites": [],
+      "menu_path": [
+        "课堂活动",
+        "课堂抽问"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false
+    },
+    {
+      "id": "class-summary",
+      "path": "/class-summary",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "学情分析与激励",
+      "title": "课堂总结",
+      "title_en": "课堂总结",
+      "aliases": [
+        "课堂总结",
+        "AI总结",
+        "课后总结"
+      ],
+      "keywords": [
+        "AI",
+        "课后"
+      ],
+      "summary": "AI 课堂总结：汇总课堂互动与学习表现。",
+      "prerequisites": [],
+      "menu_path": [
+        "学情分析",
+        "课堂总结"
+      ],
+      "menu_path_student": [],
+      "mobile": true,
+      "hidden": false
+    },
+    {
+      "id": "code-practice",
+      "path": "/code-practice",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "教学与资源",
+      "title": "代码练习",
+      "title_en": "代码练习",
+      "aliases": [
+        "代码",
+        "编程",
+        "写代码",
+        "判题",
+        "代码练习"
+      ],
+      "keywords": [
+        "运行",
+        "测试用例",
+        "提交"
+      ],
+      "summary": "在线代码练习：编辑、运行与自动判题。",
+      "prerequisites": [],
+      "menu_path": [
+        "编程实践",
+        "代码练习"
+      ],
+      "menu_path_student": [
+        "编程实践",
+        "代码练习"
+      ],
+      "mobile": false,
+      "hidden": false
+    },
+    {
+      "id": "companion-settings",
+      "path": "/companion-settings",
+      "roles": [
+        "student"
+      ],
+      "group": "学习与练习",
+      "title": "AI 学伴设置",
+      "title_en": "AI 学伴设置",
+      "aliases": [
+        "学伴",
+        "AI学伴",
+        "人格",
+        "陪伴",
+        "学伴设置"
+      ],
+      "keywords": [
+        "鼓励",
+        "严谨",
+        "幽默"
+      ],
+      "summary": "AI 学伴设置：人格风格、记忆与关怀提醒。",
+      "prerequisites": [],
+      "menu_path": [],
+      "menu_path_student": [
+        "成长档案",
+        "AI 学伴"
+      ],
+      "mobile": true,
+      "hidden": false
+    },
+    {
+      "id": "config.ai",
+      "parent": "config.global",
+      "path": "/system-config?tab=global&zone=ai",
+      "route": "/system-config",
+      "roles": [
+        "admin"
+      ],
+      "group": "",
+      "title": "AI 引擎与模型",
+      "title_en": "AI 引擎与模型",
+      "title_student": "",
+      "aliases": [
+        "AI配置",
+        "模型",
+        "API Key",
+        "引擎",
+        "DashScope",
+        "Ollama",
+        "AI 能力",
+        "AI 设置",
+        "模型设置",
+        "AI模型",
+        "设置模型",
+        "模型配置"
+      ],
+      "keywords": [],
+      "summary": "选择云端/混合/本地引擎，配置密钥与默认模型。",
+      "prerequisites": [],
+      "menu_path": [
+        "系统管理",
+        "系统配置",
+        "全局配置",
+        "AI 能力"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "AI 能力",
+      "order": 1
+    },
+    {
+      "id": "config.backup",
+      "parent": "system-config",
+      "path": "/system-config?tab=backup",
+      "route": "/system-config",
+      "roles": [
+        "admin"
+      ],
+      "group": "",
+      "title": "备份与恢复",
+      "title_en": "备份与恢复",
+      "title_student": "",
+      "aliases": [
+        "备份",
+        "恢复",
+        "数据备份",
+        "配置备份"
+      ],
+      "keywords": [],
+      "summary": "创建备份、下载备份包与恢复数据。",
+      "prerequisites": [],
+      "menu_path": [
+        "系统管理",
+        "系统配置",
+        "备份与恢复"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "备份与恢复",
+      "order": 4
+    },
+    {
+      "id": "config.global",
+      "parent": "system-config",
+      "path": "/system-config?tab=global",
+      "route": "/system-config",
+      "roles": [
+        "admin"
+      ],
+      "group": "",
+      "title": "全局配置",
+      "title_en": "全局配置",
+      "title_student": "",
+      "aliases": [
+        "全局配置",
+        "系统设置",
+        "参数配置"
+      ],
+      "keywords": [],
+      "summary": "AI、知识库、日志、插件等全局参数。",
+      "prerequisites": [],
+      "menu_path": [
+        "系统管理",
+        "系统配置",
+        "全局配置"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "全局配置",
+      "order": 1
+    },
+    {
+      "id": "config.kb",
+      "parent": "config.global",
+      "path": "/system-config?tab=global&zone=kb",
+      "route": "/system-config",
+      "roles": [
+        "admin"
+      ],
+      "group": "",
+      "title": "知识库配置",
+      "title_en": "知识库配置",
+      "title_student": "",
+      "aliases": [
+        "知识库",
+        "检索",
+        "向量",
+        "RAG",
+        "知识库配置",
+        "检索设置"
+      ],
+      "keywords": [],
+      "summary": "开关知识库检索、选择向量通道与阈值。",
+      "prerequisites": [],
+      "menu_path": [
+        "系统管理",
+        "系统配置",
+        "全局配置",
+        "知识库"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "知识库",
+      "order": 2
+    },
+    {
+      "id": "config.logs",
+      "parent": "config.global",
+      "path": "/system-config?tab=global&zone=logs",
+      "route": "/system-config",
+      "roles": [
+        "admin"
+      ],
+      "group": "",
+      "title": "日志与轮转",
+      "title_en": "日志与轮转",
+      "title_student": "",
+      "aliases": [
+        "日志",
+        "轮转",
+        "保留",
+        "运行日志",
+        "日志设置",
+        "日志清理"
+      ],
+      "keywords": [],
+      "summary": "设置日志上限、保留天数与自动清理。",
+      "prerequisites": [],
+      "menu_path": [
+        "系统管理",
+        "系统配置",
+        "全局配置",
+        "日志"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "日志",
+      "order": 3
+    },
+    {
+      "id": "config.plugins",
+      "parent": "config.global",
+      "path": "/system-config?tab=global&zone=plugins",
+      "route": "/system-config",
+      "roles": [
+        "admin"
+      ],
+      "group": "",
+      "title": "插件管理",
+      "title_en": "插件管理",
+      "title_student": "",
+      "aliases": [
+        "插件",
+        "互动课堂",
+        "OpenMAIC",
+        "外部引擎",
+        "插件设置"
+      ],
+      "keywords": [],
+      "summary": "开启或关闭外部引擎插件。",
+      "prerequisites": [],
+      "menu_path": [
+        "系统管理",
+        "系统配置",
+        "全局配置",
+        "插件"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "插件",
+      "order": 4
+    },
+    {
+      "id": "config.skills",
+      "parent": "system-config",
+      "path": "/system-config?tab=skills",
+      "route": "/system-config",
+      "roles": [
+        "admin"
+      ],
+      "group": "",
+      "title": "技能与场景",
+      "title_en": "技能与场景",
+      "title_student": "",
+      "aliases": [
+        "技能",
+        "场景",
+        "提示词",
+        "技能管理"
+      ],
+      "keywords": [],
+      "summary": "维护技能文件、场景与提示词注入。",
+      "prerequisites": [],
+      "menu_path": [
+        "系统管理",
+        "系统配置",
+        "技能与场景"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "技能与场景",
+      "order": 2
+    },
+    {
+      "id": "config.upgrade",
+      "parent": "system-config",
+      "path": "/system-config?tab=upgrade",
+      "route": "/system-config",
+      "roles": [
+        "admin"
+      ],
+      "group": "",
+      "title": "版本与升级",
+      "title_en": "版本与升级",
+      "title_student": "",
+      "aliases": [
+        "升级",
+        "更新",
+        "版本",
+        "在线升级"
+      ],
+      "keywords": [],
+      "summary": "检查新版本并在线升级。",
+      "prerequisites": [],
+      "menu_path": [
+        "系统管理",
+        "系统配置",
+        "版本与升级"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "版本与升级",
+      "order": 3
+    },
+    {
+      "id": "curriculum",
+      "path": "/curriculum",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "教学与资源",
+      "title": "课程管理",
+      "title_en": "课程管理",
+      "aliases": [
+        "课程",
+        "大纲",
+        "章节",
+        "知识点",
+        "教材",
+        "课程导学",
+        "课程管理"
+      ],
+      "keywords": [
+        "绑定",
+        "资源",
+        "讲演",
+        "排序"
+      ],
+      "summary": "课程大纲五级树：章节、知识点与资源的统一入口。",
+      "prerequisites": [],
+      "menu_path": [
+        "教学与资源",
+        "课程管理"
+      ],
+      "menu_path_student": [
+        "学习中心",
+        "课程导学"
+      ],
+      "mobile": false,
+      "hidden": false,
+      "title_student": "课程导学",
+      "aliases_student": [
+        "课程",
+        "大纲",
+        "章节",
+        "知识点",
+        "教材",
+        "课程导学",
+        "课件",
+        "找课件"
+      ],
+      "aliases_staff": [
+        "课程",
+        "大纲",
+        "章节",
+        "知识点",
+        "教材",
+        "课程导学",
+        "课程管理",
+        "发布课程",
+        "课程发布",
+        "发布给学生"
+      ]
+    },
+    {
+      "id": "daily-discovery",
+      "path": "/daily-discovery",
+      "roles": [
+        "student"
+      ],
+      "group": "学习与练习",
+      "title": "每日精选",
+      "title_en": "每日精选",
+      "aliases": [
+        "每日精选",
+        "每日推荐",
+        "精选"
+      ],
+      "keywords": [
+        "推荐",
+        "打卡"
+      ],
+      "summary": "每日精选内容：按学科与年级推送阅读与练习。",
+      "prerequisites": [],
+      "menu_path": [
+        "知识拓展",
+        "每日精选"
+      ],
+      "menu_path_student": [
+        "知识拓展",
+        "每日精选"
+      ],
+      "mobile": true,
+      "hidden": false
+    },
+    {
+      "id": "daily-discovery-admin",
+      "path": "/daily-discovery-admin",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "系统管理",
+      "title": "精选管理",
+      "title_en": "精选管理",
+      "aliases": [
+        "精选管理",
+        "每日精选管理"
+      ],
+      "keywords": [
+        "排期",
+        "推送"
+      ],
+      "summary": "维护每日精选内容与推送排期。",
+      "prerequisites": [],
+      "menu_path": [
+        "系统管理",
+        "精选管理"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false
+    },
+    {
+      "id": "dashboard",
+      "path": "/dashboard",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "首页与待办",
+      "title": "系统首页",
+      "title_en": "系统首页",
+      "aliases": [
+        "首页",
+        "主页",
+        "工作台",
+        "仪表盘",
+        "dashboard"
+      ],
+      "keywords": [
+        "待办",
+        "公告",
+        "快捷入口"
+      ],
+      "summary": "平台首页：聚合待办、公告、数据卡片与快捷入口。",
+      "prerequisites": [],
+      "menu_path": [
+        "首页概览",
+        "系统首页"
+      ],
+      "menu_path_student": [
+        "首页概览",
+        "系统首页"
+      ],
+      "mobile": true,
+      "hidden": false
+    },
+    {
+      "id": "discussion",
+      "path": "/discussion",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "课堂活动",
+      "title": "分组讨论",
+      "title_en": "分组讨论",
+      "aliases": [
+        "讨论",
+        "分组讨论",
+        "小组",
+        "讨论室"
+      ],
+      "keywords": [
+        "建组",
+        "发言",
+        "总结"
+      ],
+      "summary": "分组讨论：建组、进入讨论室、教师监控与 AI 总结。",
+      "prerequisites": [],
+      "menu_path": [
+        "课堂活动",
+        "分组讨论"
+      ],
+      "menu_path_student": [
+        "互动课堂",
+        "分组讨论"
+      ],
+      "mobile": true,
+      "hidden": false,
+      "aliases_student": [
+        "讨论",
+        "分组讨论",
+        "讨论室",
+        "小组"
+      ],
+      "aliases_staff": [
+        "讨论",
+        "分组讨论",
+        "建组",
+        "新建讨论",
+        "讨论监控"
+      ]
+    },
+    {
+      "id": "downloads",
+      "path": "/downloads",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "系统管理",
+      "title": "文件中心",
+      "title_en": "文件中心",
+      "aliases": [
+        "下载",
+        "文件中心",
+        "上传",
+        "附件"
+      ],
+      "keywords": [
+        "容量",
+        "清理"
+      ],
+      "summary": "文件中心：上传、下载、批量删除与容量查看。",
+      "prerequisites": [],
+      "menu_path": [
+        "教学与资源",
+        "文件中心"
+      ],
+      "menu_path_student": [],
+      "mobile": true,
+      "hidden": true
+    },
+    {
+      "id": "exam",
+      "path": "/exam",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "教学与资源",
+      "title": "考试发布",
+      "title_en": "考试发布",
+      "aliases": [
+        "考试",
+        "测验",
+        "发卷",
+        "考学生",
+        "考试中心",
+        "考试发布",
+        "成绩"
+      ],
+      "keywords": [
+        "发布",
+        "班级",
+        "截止",
+        "重考",
+        "成绩"
+      ],
+      "summary": "教师发布考试；学生在考试中心参加考试并查看成绩。",
+      "prerequisites": [],
+      "menu_path": [
+        "教学与资源",
+        "考试发布"
+      ],
+      "menu_path_student": [
+        "考核测评",
+        "考试中心"
+      ],
+      "mobile": true,
+      "hidden": false,
+      "title_student": "考试中心",
+      "aliases_student": [
+        "考试",
+        "测验",
+        "考试成绩",
+        "考试中心",
+        "参加考试",
+        "成绩"
+      ],
+      "aliases_staff": [
+        "考试",
+        "测验",
+        "发卷",
+        "发布考试",
+        "考学生",
+        "考试发布",
+        "成绩"
+      ]
+    },
+    {
+      "id": "exam.list",
+      "parent": "exam",
+      "path": "/exam?tab=exams",
+      "route": "/exam",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "考试列表",
+      "title_en": "考试列表",
+      "title_student": "",
+      "aliases": [
+        "考试列表",
+        "我的考试",
+        "待完成考试",
+        "考试安排"
+      ],
+      "keywords": [],
+      "summary": "查看待完成与已发布的考试。",
+      "prerequisites": [],
+      "menu_path": [
+        "教学与资源",
+        "考试发布",
+        "考试列表"
+      ],
+      "menu_path_student": [
+        "考核测评",
+        "考试中心",
+        "考试列表"
+      ],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "考试",
+      "order": 1
+    },
+    {
+      "id": "exam.results",
+      "parent": "exam",
+      "path": "/exam?tab=results",
+      "route": "/exam",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "考试成绩",
+      "title_en": "考试成绩",
+      "title_student": "",
+      "aliases": [
+        "成绩",
+        "考试成绩",
+        "分数",
+        "看成绩",
+        "排名"
+      ],
+      "keywords": [],
+      "summary": "查看考试成绩、解析与排名。",
+      "prerequisites": [],
+      "menu_path": [
+        "教学与资源",
+        "考试发布",
+        "考试成绩"
+      ],
+      "menu_path_student": [
+        "考核测评",
+        "考试中心",
+        "考试成绩"
+      ],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "成绩",
+      "order": 2
+    },
+    {
+      "id": "explore",
+      "path": "/explore",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "学习与练习",
+      "title": "探索画布",
+      "title_en": "探索画布",
+      "aliases": [
+        "画布",
+        "探索",
+        "思维导图",
+        "无限画布",
+        "白板画布"
+      ],
+      "keywords": [
+        "节点",
+        "连线",
+        "AI",
+        "分享"
+      ],
+      "summary": "AI 伴随式无限画布，可个人创作或共享给学生。",
+      "prerequisites": [],
+      "menu_path": [
+        "教学与资源",
+        "探索画布"
+      ],
+      "menu_path_student": [
+        "知识拓展",
+        "探索画布"
+      ],
+      "mobile": true,
+      "hidden": false
+    },
+    {
+      "id": "explore.archives",
+      "parent": "explore",
+      "path": "/explore?tab=arch",
+      "route": "/explore",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "我的档案",
+      "title_en": "我的档案",
+      "title_student": "",
+      "aliases": [
+        "我的档案",
+        "归档",
+        "历史画布"
+      ],
+      "keywords": [],
+      "summary": "归档与历史画布。",
+      "prerequisites": [],
+      "menu_path": [
+        "教学与资源",
+        "探索画布",
+        "我的档案"
+      ],
+      "menu_path_student": [
+        "知识拓展",
+        "探索画布",
+        "我的档案"
+      ],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "我的档案",
+      "order": 2
+    },
+    {
+      "id": "explore.shares",
+      "parent": "explore",
+      "path": "/explore?tab=shares",
+      "route": "/explore",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "画布分享",
+      "title_en": "画布分享",
+      "title_student": "",
+      "aliases": [
+        "分享",
+        "共享画布",
+        "学生分享"
+      ],
+      "keywords": [],
+      "summary": "查看我分享的或学生分享给我的画布。",
+      "prerequisites": [],
+      "menu_path": [
+        "教学与资源",
+        "探索画布",
+        "分享"
+      ],
+      "menu_path_student": [
+        "知识拓展",
+        "探索画布",
+        "分享"
+      ],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "分享",
+      "order": 4
+    },
+    {
+      "id": "explore.templates",
+      "parent": "explore",
+      "path": "/explore?tab=tpl",
+      "route": "/explore",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "模板库",
+      "title_en": "模板库",
+      "title_student": "",
+      "aliases": [
+        "模板库",
+        "画布模板",
+        "模板"
+      ],
+      "keywords": [],
+      "summary": "从模板快速创建画布。",
+      "prerequisites": [],
+      "menu_path": [
+        "教学与资源",
+        "探索画布",
+        "模板库"
+      ],
+      "menu_path_student": [
+        "知识拓展",
+        "探索画布",
+        "模板库"
+      ],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "模板库",
+      "order": 3
+    },
+    {
+      "id": "explore.wall",
+      "parent": "explore",
+      "path": "/explore?tab=wall",
+      "route": "/explore",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "画布墙",
+      "title_en": "画布墙",
+      "title_student": "",
+      "aliases": [
+        "画布墙",
+        "我的画布",
+        "最近画布"
+      ],
+      "keywords": [],
+      "summary": "最近使用的画布墙。",
+      "prerequisites": [],
+      "menu_path": [
+        "教学与资源",
+        "探索画布",
+        "画布墙"
+      ],
+      "menu_path_student": [
+        "知识拓展",
+        "探索画布",
+        "画布墙"
+      ],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "画布墙",
+      "order": 1
+    },
+    {
+      "id": "export.activity",
+      "parent": "summary-export",
+      "path": "/summary-export?tab=activity",
+      "route": "/summary-export",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "按活动汇总",
+      "title_en": "按活动汇总",
+      "title_student": "",
+      "aliases": [
+        "活动汇总",
+        "按活动统计"
+      ],
+      "keywords": [],
+      "summary": "按活动汇总参与与得分。",
+      "prerequisites": [],
+      "menu_path": [
+        "学情分析",
+        "汇总导出",
+        "按活动汇总"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "按活动汇总",
+      "order": 3
+    },
+    {
+      "id": "export.class",
+      "parent": "summary-export",
+      "path": "/summary-export?tab=class",
+      "route": "/summary-export",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "按班级汇总",
+      "title_en": "按班级汇总",
+      "title_student": "",
+      "aliases": [
+        "班级汇总",
+        "按班级统计"
+      ],
+      "keywords": [],
+      "summary": "按班级汇总得分与完成率。",
+      "prerequisites": [],
+      "menu_path": [
+        "学情分析",
+        "汇总导出",
+        "按班级汇总"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "按班级汇总",
+      "order": 4
+    },
+    {
+      "id": "export.records",
+      "parent": "summary-export",
+      "path": "/summary-export?tab=records",
+      "route": "/summary-export",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "活动明细",
+      "title_en": "活动明细",
+      "title_student": "",
+      "aliases": [
+        "活动明细",
+        "明细记录",
+        "记录"
+      ],
+      "keywords": [],
+      "summary": "按学生与活动查看逐条明细。",
+      "prerequisites": [],
+      "menu_path": [
+        "学情分析",
+        "汇总导出",
+        "活动明细"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "活动明细",
+      "order": 1
+    },
+    {
+      "id": "export.student",
+      "parent": "summary-export",
+      "path": "/summary-export?tab=student",
+      "route": "/summary-export",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "学生汇总",
+      "title_en": "学生汇总",
+      "title_student": "",
+      "aliases": [
+        "学生汇总",
+        "按学生统计"
+      ],
+      "keywords": [],
+      "summary": "按学生汇总得分与完成情况。",
+      "prerequisites": [],
+      "menu_path": [
+        "学情分析",
+        "汇总导出",
+        "学生汇总"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "学生汇总",
+      "order": 2
+    },
+    {
+      "id": "html-files",
+      "path": "/html-files",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "教学与资源",
+      "title": "HTML 资源",
+      "title_en": "HTML 资源",
+      "aliases": [
+        "HTML",
+        "网页资源",
+        "课件",
+        "HTML页面"
+      ],
+      "keywords": [
+        "预览",
+        "分组"
+      ],
+      "summary": "我的 HTML 资源：在线预览、分组与分发。",
+      "prerequisites": [],
+      "menu_path": [
+        "教学与资源",
+        "HTML 页面"
+      ],
+      "menu_path_student": [],
+      "mobile": true,
+      "hidden": false
+    },
+    {
+      "id": "interaction",
+      "path": "/interaction",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "课堂活动",
+      "title": "随堂测验",
+      "title_en": "随堂测验",
+      "aliases": [
+        "随堂测验",
+        "课堂测验",
+        "答题",
+        "测验"
+      ],
+      "keywords": [
+        "发起",
+        "统计",
+        "改判"
+      ],
+      "summary": "课堂随堂测验：题库选题、实时作答、主观题 AI 批改。",
+      "prerequisites": [],
+      "menu_path": [
+        "课堂活动",
+        "随堂测验"
+      ],
+      "menu_path_student": [
+        "互动课堂",
+        "随堂测验"
+      ],
+      "mobile": true,
+      "hidden": false,
+      "aliases_student": [
+        "答题",
+        "参加测验",
+        "随堂测验",
+        "课堂测验"
+      ],
+      "aliases_staff": [
+        "发起测验",
+        "随堂测验",
+        "课堂测验",
+        "改判"
+      ]
+    },
+    {
+      "id": "kb.docs",
+      "parent": "knowledge-base",
+      "path": "/knowledge-base?tab=docs",
+      "route": "/knowledge-base",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "文库文档",
+      "title_en": "文库文档",
+      "title_student": "",
+      "aliases": [
+        "文档列表",
+        "上传文档",
+        "文档管理",
+        "文库"
+      ],
+      "keywords": [],
+      "summary": "上传、查看与检索文库文档。",
+      "prerequisites": [],
+      "menu_path": [
+        "教学与资源",
+        "本地文库",
+        "文档列表"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "文档列表",
+      "order": 1
+    },
+    {
+      "id": "kb.trash",
+      "parent": "knowledge-base",
+      "path": "/knowledge-base?tab=trash",
+      "route": "/knowledge-base",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "文库回收站",
+      "title_en": "文库回收站",
+      "title_student": "",
+      "aliases": [
+        "回收站",
+        "恢复文档",
+        "误删"
+      ],
+      "keywords": [],
+      "summary": "恢复误删的文库文档。",
+      "prerequisites": [],
+      "menu_path": [
+        "教学与资源",
+        "本地文库",
+        "回收站"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "回收站",
+      "order": 2
+    },
+    {
+      "id": "knowledge-base",
+      "path": "/knowledge-base",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "教学与资源",
+      "title": "本地文库",
+      "title_en": "本地文库",
+      "aliases": [
+        "文库",
+        "知识库",
+        "本地文库",
+        "上传文档",
+        "RAG"
+      ],
+      "keywords": [
+        "向量",
+        "切片",
+        "检索"
+      ],
+      "summary": "本地知识库：上传文档、向量化与检索，供 AI 引用。",
+      "prerequisites": [],
+      "menu_path": [
+        "教学与资源",
+        "本地文库"
+      ],
+      "menu_path_student": [],
+      "mobile": true,
+      "hidden": false
+    },
+    {
+      "id": "lesson-admin",
+      "path": "/lesson-admin",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "课堂活动",
+      "title": "课堂清单",
+      "title_en": "课堂清单",
+      "aliases": [
+        "课堂清单",
+        "备课",
+        "编排",
+        "授课",
+        "清单管理"
+      ],
+      "keywords": [
+        "模板",
+        "进度矩阵",
+        "检测"
+      ],
+      "summary": "课堂清单编排：按环节组织资源与活动，拖拽排序、授课可见。",
+      "prerequisites": [],
+      "menu_path": [
+        "课堂活动",
+        "课堂清单"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false
+    },
+    {
+      "id": "lesson-list",
+      "path": "/lesson-list",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "首页与待办",
+      "title": "课堂清单",
+      "title_en": "课堂清单",
+      "aliases": [
+        "课堂清单",
+        "本节课",
+        "清单",
+        "学习进度",
+        "下一项"
+      ],
+      "keywords": [
+        "进度",
+        "继续",
+        "完成",
+        "补学"
+      ],
+      "summary": "查看本节课清单与学习进度，按条目继续学习。",
+      "prerequisites": [],
+      "menu_path": [
+        "首页概览",
+        "课堂清单"
+      ],
+      "menu_path_student": [
+        "首页概览",
+        "课堂清单"
+      ],
+      "mobile": true,
+      "hidden": false
+    },
+    {
+      "id": "lesson.active",
+      "parent": "lesson-admin",
+      "path": "/lesson-admin?tab=active",
+      "route": "/lesson-admin",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "进行中的清单",
+      "title_en": "进行中的清单",
+      "title_student": "",
+      "aliases": [
+        "进行中",
+        "当前清单",
+        "授课中"
+      ],
+      "keywords": [],
+      "summary": "正在使用或即将授课的课堂清单。",
+      "prerequisites": [],
+      "menu_path": [
+        "课堂活动",
+        "课堂清单",
+        "进行中"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "进行中",
+      "order": 1
+    },
+    {
+      "id": "lesson.closed",
+      "parent": "lesson-admin",
+      "path": "/lesson-admin?tab=closed",
+      "route": "/lesson-admin",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "已结课清单",
+      "title_en": "已结课清单",
+      "title_student": "",
+      "aliases": [
+        "已结课",
+        "历史清单",
+        "结课"
+      ],
+      "keywords": [],
+      "summary": "已结束的课堂清单与完成情况。",
+      "prerequisites": [],
+      "menu_path": [
+        "课堂活动",
+        "课堂清单",
+        "已结课"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "已结课",
+      "order": 3
+    },
+    {
+      "id": "lesson.draft",
+      "parent": "lesson-admin",
+      "path": "/lesson-admin?tab=draft",
+      "route": "/lesson-admin",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "草稿清单",
+      "title_en": "草稿清单",
+      "title_student": "",
+      "aliases": [
+        "草稿",
+        "草稿箱",
+        "未发布清单"
+      ],
+      "keywords": [],
+      "summary": "尚未发布的课堂清单草稿。",
+      "prerequisites": [],
+      "menu_path": [
+        "课堂活动",
+        "课堂清单",
+        "草稿"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "草稿",
+      "order": 2
+    },
+    {
+      "id": "news-admin",
+      "path": "/news-admin",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "系统管理",
+      "title": "新闻管理",
+      "title_en": "新闻管理",
+      "aliases": [
+        "新闻管理",
+        "热点管理"
+      ],
+      "keywords": [
+        "抓取",
+        "分类"
+      ],
+      "summary": "维护热点新闻源、分类与缓存。",
+      "prerequisites": [],
+      "menu_path": [
+        "系统管理",
+        "新闻管理"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false
+    },
+    {
+      "id": "news-hub",
+      "path": "/news-hub",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "学习与练习",
+      "title": "热点新闻",
+      "title_en": "热点新闻",
+      "aliases": [
+        "新闻",
+        "热点",
+        "资讯"
+      ],
+      "keywords": [
+        "阅读",
+        "收藏"
+      ],
+      "summary": "热点新闻聚合：按学科筛选、阅读与收藏。",
+      "prerequisites": [],
+      "menu_path": [
+        "知识拓展",
+        "热点新闻"
+      ],
+      "menu_path_student": [
+        "知识拓展",
+        "热点新闻"
+      ],
+      "mobile": true,
+      "hidden": false
+    },
+    {
+      "id": "notif.companion",
+      "parent": "notifications",
+      "path": "/notifications?tab=companion",
+      "route": "/notifications",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "伴学消息",
+      "title_en": "伴学消息",
+      "title_student": "",
+      "aliases": [
+        "伴学消息",
+        "学伴推送",
+        "AI提醒"
+      ],
+      "keywords": [],
+      "summary": "查看 AI 学伴的关心与提醒。",
+      "prerequisites": [],
+      "menu_path": [
+        "系统管理",
+        "通知中心",
+        "伴学"
+      ],
+      "menu_path_student": [
+        "系统服务",
+        "通知中心",
+        "伴学"
+      ],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "伴学",
+      "order": 2
+    },
+    {
+      "id": "notif.system",
+      "parent": "notifications",
+      "path": "/notifications?tab=system",
+      "route": "/notifications",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "系统通知",
+      "title_en": "系统通知",
+      "title_student": "",
+      "aliases": [
+        "通知",
+        "系统通知",
+        "消息",
+        "未读"
+      ],
+      "keywords": [],
+      "summary": "查看作业、考试、催办等系统通知。",
+      "prerequisites": [],
+      "menu_path": [
+        "系统管理",
+        "通知中心",
+        "通知"
+      ],
+      "menu_path_student": [
+        "系统服务",
+        "通知中心",
+        "通知"
+      ],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "通知",
+      "order": 1
+    },
+    {
+      "id": "notifications",
+      "path": "/notifications",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "系统管理",
+      "title": "通知中心",
+      "title_en": "通知中心",
+      "aliases": [
+        "通知",
+        "消息",
+        "提醒",
+        "通知中心"
+      ],
+      "keywords": [
+        "已读",
+        "红点"
+      ],
+      "summary": "个人通知中心：作业、考试、催办与系统消息。",
+      "prerequisites": [],
+      "menu_path": [
+        "系统管理",
+        "通知中心"
+      ],
+      "menu_path_student": [
+        "系统服务",
+        "通知中心"
+      ],
+      "mobile": true,
+      "hidden": false
+    },
+    {
+      "id": "openmaic",
+      "path": "/openmaic",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "教学与资源",
+      "title": "互动课堂",
+      "title_en": "互动课堂",
+      "aliases": [
+        "互动课堂",
+        "多智能体",
+        "AI讲课",
+        "云课堂",
+        "OpenMAIC"
+      ],
+      "keywords": [
+        "插件",
+        "云端",
+        "导入"
+      ],
+      "summary": "OpenMAIC 云引擎：一句话生成多智能体互动课（插件）。",
+      "prerequisites": [],
+      "menu_path": [
+        "教学与资源",
+        "互动课堂"
+      ],
+      "menu_path_student": [],
+      "mobile": true,
+      "hidden": false
+    },
+    {
+      "id": "portfolio",
+      "path": "/portfolio",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "学情分析与激励",
+      "title": "成长档案",
+      "title_en": "成长档案",
+      "aliases": [
+        "档案",
+        "成长档案",
+        "个人档案",
+        "学习记录"
+      ],
+      "keywords": [
+        "轨迹",
+        "成果"
+      ],
+      "summary": "成长档案：学习轨迹、成果与教师评语。",
+      "prerequisites": [],
+      "menu_path": [
+        "学情分析",
+        "个人档案"
+      ],
+      "menu_path_student": [
+        "成长档案",
+        "个人档案"
+      ],
+      "mobile": true,
+      "hidden": false
+    },
+    {
+      "id": "portrait",
+      "path": "/portrait",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "学情分析与激励",
+      "title": "我的画像",
+      "title_en": "我的画像",
+      "aliases": [
+        "画像",
+        "AI画像",
+        "能力雷达",
+        "学习画像"
+      ],
+      "keywords": [
+        "雷达",
+        "周报",
+        "建议"
+      ],
+      "summary": "AI 画像：能力雷达、学习特征与阶段建议。",
+      "prerequisites": [],
+      "menu_path": [
+        "学情分析",
+        "我的画像"
+      ],
+      "menu_path_student": [
+        "成长档案",
+        "我的画像"
+      ],
+      "mobile": true,
+      "hidden": false
+    },
+    {
+      "id": "portrait.gallery",
+      "parent": "portrait",
+      "path": "/portrait?tab=history",
+      "route": "/portrait",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "我的画廊",
+      "title_en": "我的画廊",
+      "title_student": "",
+      "aliases": [
+        "我的画廊",
+        "历史画像",
+        "画像记录"
+      ],
+      "keywords": [],
+      "summary": "查看历史画像与作品。",
+      "prerequisites": [],
+      "menu_path": [
+        "学情分析",
+        "我的画像",
+        "我的画廊"
+      ],
+      "menu_path_student": [
+        "成长档案",
+        "我的画像",
+        "我的画廊"
+      ],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "我的画廊",
+      "order": 2
+    },
+    {
+      "id": "portrait.shared",
+      "parent": "portrait",
+      "path": "/portrait?tab=gallery",
+      "route": "/portrait",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "公共画廊",
+      "title_en": "公共画廊",
+      "title_student": "",
+      "aliases": [
+        "公共画廊",
+        "共享画廊",
+        "优秀画像"
+      ],
+      "keywords": [],
+      "summary": "浏览公开分享的画像与作品。",
+      "prerequisites": [],
+      "menu_path": [
+        "学情分析",
+        "我的画像",
+        "公共画廊"
+      ],
+      "menu_path_student": [
+        "成长档案",
+        "我的画像",
+        "公共画廊"
+      ],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "公共画廊",
+      "order": 3
+    },
+    {
+      "id": "portrait.today",
+      "parent": "portrait",
+      "path": "/portrait?tab=today",
+      "route": "/portrait",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "本周画像",
+      "title_en": "本周画像",
+      "title_student": "",
+      "aliases": [
+        "本周画像",
+        "我的画像",
+        "AI画像",
+        "能力雷达"
+      ],
+      "keywords": [],
+      "summary": "查看本周学习画像与能力雷达。",
+      "prerequisites": [],
+      "menu_path": [
+        "学情分析",
+        "我的画像",
+        "本周画像"
+      ],
+      "menu_path_student": [
+        "成长档案",
+        "我的画像",
+        "本周画像"
+      ],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "本周画像",
+      "order": 1
+    },
+    {
+      "id": "practice",
+      "path": "/practice",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "学习与练习",
+      "title": "同步练习",
+      "title_en": "同步练习",
+      "aliases": [
+        "练习",
+        "刷题",
+        "同步练习",
+        "做题",
+        "作业练习"
+      ],
+      "keywords": [
+        "知识点",
+        "批改",
+        "错题",
+        "名册"
+      ],
+      "summary": "按知识点生成同步练习，主观题可 AI 批改。",
+      "prerequisites": [],
+      "menu_path": [
+        "教学与资源",
+        "同步练习"
+      ],
+      "menu_path_student": [
+        "考核测评",
+        "同步练习"
+      ],
+      "mobile": true,
+      "hidden": false
+    },
+    {
+      "id": "qb.ai",
+      "parent": "question-bank",
+      "path": "/question-bank?tab=generate",
+      "route": "/question-bank",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "AI 生成题目",
+      "title_en": "AI 生成题目",
+      "title_student": "",
+      "aliases": [
+        "AI出题",
+        "生成题目",
+        "自动出题",
+        "批量出题"
+      ],
+      "keywords": [],
+      "summary": "按知识点、题型和难度批量生成题目。",
+      "prerequisites": [],
+      "menu_path": [
+        "教学与资源",
+        "试题管理",
+        "AI 生成"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "AI",
+      "order": 1
+    },
+    {
+      "id": "qb.extract",
+      "parent": "question-bank",
+      "path": "/question-bank?tab=extract",
+      "route": "/question-bank",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "智能提取题目",
+      "title_en": "智能提取题目",
+      "title_student": "",
+      "aliases": [
+        "图片提取",
+        "拍照录题",
+        "OCR",
+        "识别题目",
+        "提取题目"
+      ],
+      "keywords": [],
+      "summary": "从图片或文档中提取题目并入库。",
+      "prerequisites": [],
+      "menu_path": [
+        "教学与资源",
+        "试题管理",
+        "智能提取"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "提取",
+      "order": 2
+    },
+    {
+      "id": "quest",
+      "path": "/quest",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "课堂活动",
+      "title": "闯关挑战",
+      "title_en": "闯关挑战",
+      "aliases": [
+        "闯关",
+        "挑战",
+        "知识闯关",
+        "答题闯关"
+      ],
+      "keywords": [
+        "关卡",
+        "积分",
+        "排行"
+      ],
+      "summary": "学生闯关答题；教师进入闯关管理与题库维护。",
+      "prerequisites": [],
+      "menu_path": [
+        "课堂活动",
+        "闯关管理"
+      ],
+      "menu_path_student": [
+        "知识拓展",
+        "闯关挑战"
+      ],
+      "mobile": true,
+      "hidden": false,
+      "title_student": "闯关挑战"
+    },
+    {
+      "id": "quest.bank",
+      "parent": "quest-records",
+      "path": "/quest-records?tab=bank",
+      "route": "/quest-records",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "闯关题库",
+      "title_en": "闯关题库",
+      "title_student": "",
+      "aliases": [
+        "闯关题库",
+        "关卡管理",
+        "题目管理"
+      ],
+      "keywords": [],
+      "summary": "维护闯关关卡与题目。",
+      "prerequisites": [],
+      "menu_path": [
+        "课堂活动",
+        "闯关管理",
+        "闯关题库"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "题库",
+      "order": 2
+    },
+    {
+      "id": "quest.records",
+      "parent": "quest-records",
+      "path": "/quest-records?tab=records",
+      "route": "/quest-records",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "闯关记录",
+      "title_en": "闯关记录",
+      "title_student": "",
+      "aliases": [
+        "闯关记录",
+        "闯关成绩",
+        "排行"
+      ],
+      "keywords": [],
+      "summary": "查看学生闯关成绩与排行。",
+      "prerequisites": [],
+      "menu_path": [
+        "课堂活动",
+        "闯关管理",
+        "闯关记录"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "",
+      "order": 1
+    },
+    {
+      "id": "question-bank",
+      "path": "/question-bank",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "教学与资源",
+      "title": "试题管理",
+      "title_en": "试题管理",
+      "aliases": [
+        "题库",
+        "试题",
+        "出题",
+        "录题",
+        "题目管理",
+        "试题管理",
+        "删题",
+        "删除题目",
+        "题目删除",
+        "回收站",
+        "怎么删题"
+      ],
+      "keywords": [
+        "难度",
+        "知识点",
+        "公式",
+        "批量"
+      ],
+      "summary": "题库：AI 生成、图片提取、手动录入与标签维护。",
+      "prerequisites": [],
+      "menu_path": [
+        "教学与资源",
+        "试题管理"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "aliases_staff": [
+        "题库",
+        "试题",
+        "出题",
+        "录题",
+        "题目管理",
+        "试题管理",
+        "删题",
+        "删除题目",
+        "题目删除",
+        "回收站",
+        "怎么删题"
+      ]
+    },
+    {
+      "id": "quick-poll",
+      "path": "/quick-poll",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "课堂活动",
+      "title": "课堂投票",
+      "title_en": "课堂投票",
+      "aliases": [
+        "投票",
+        "表决",
+        "课堂投票"
+      ],
+      "keywords": [
+        "选项",
+        "统计",
+        "匿名"
+      ],
+      "summary": "快速发起课堂投票，实时展示结果。",
+      "prerequisites": [],
+      "menu_path": [
+        "课堂活动",
+        "课堂投票"
+      ],
+      "menu_path_student": [
+        "互动课堂",
+        "课堂投票"
+      ],
+      "mobile": true,
+      "hidden": false,
+      "aliases_student": [
+        "投票",
+        "表决",
+        "课堂投票"
+      ],
+      "aliases_staff": [
+        "发起投票",
+        "课堂投票",
+        "投票"
+      ]
+    },
+    {
+      "id": "quick-quiz",
+      "path": "/quick-quiz",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "课堂活动",
+      "title": "抢答竞赛",
+      "title_en": "抢答竞赛",
+      "aliases": [
+        "抢答",
+        "竞赛",
+        "抢答竞赛",
+        "知识抢答"
+      ],
+      "keywords": [
+        "房间",
+        "排名",
+        "计分"
+      ],
+      "summary": "知识抢答：创建房间、学生抢答、实时排名。",
+      "prerequisites": [],
+      "menu_path": [
+        "课堂活动",
+        "抢答竞赛"
+      ],
+      "menu_path_student": [
+        "互动课堂",
+        "抢答竞赛"
+      ],
+      "mobile": true,
+      "hidden": false,
+      "aliases_student": [
+        "抢答",
+        "参加抢答",
+        "竞赛"
+      ],
+      "aliases_staff": [
+        "抢答",
+        "抢答竞赛",
+        "创建房间",
+        "知识抢答"
+      ]
+    },
+    {
+      "id": "rollcall",
+      "path": "/rollcall",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "课堂活动",
+      "title": "点名管理",
+      "title_en": "点名管理",
+      "aliases": [
+        "点名",
+        "考勤",
+        "签到",
+        "点到",
+        "点名管理"
+      ],
+      "keywords": [
+        "出勤",
+        "缺勤",
+        "权重"
+      ],
+      "summary": "智能点名与考勤：随机点名、出勤统计与历史记录。",
+      "prerequisites": [],
+      "menu_path": [
+        "课堂活动",
+        "点名管理"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false
+    },
+    {
+      "id": "rollcall.ledger",
+      "parent": "rollcall",
+      "path": "/rollcall?tab=picks",
+      "route": "/rollcall",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "点名台账",
+      "title_en": "点名台账",
+      "title_student": "",
+      "aliases": [
+        "台账",
+        "点名明细",
+        "抽取记录"
+      ],
+      "keywords": [],
+      "summary": "查看每次抽取的明细台账。",
+      "prerequisites": [],
+      "menu_path": [
+        "课堂活动",
+        "点名管理",
+        "点名台账"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "点名台账",
+      "order": 3
+    },
+    {
+      "id": "rollcall.sessions",
+      "parent": "rollcall",
+      "path": "/rollcall?tab=manage",
+      "route": "/rollcall",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "考勤记录",
+      "title_en": "考勤记录",
+      "title_student": "",
+      "aliases": [
+        "考勤记录",
+        "点名历史",
+        "出勤统计"
+      ],
+      "keywords": [],
+      "summary": "查看与导出历史点名、出勤数据。",
+      "prerequisites": [],
+      "menu_path": [
+        "课堂活动",
+        "点名管理",
+        "数据管理"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "数据管理",
+      "order": 2
+    },
+    {
+      "id": "rollcall.tool",
+      "parent": "rollcall",
+      "path": "/rollcall?tab=tool",
+      "route": "/rollcall",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "随机点名",
+      "title_en": "随机点名",
+      "title_student": "",
+      "aliases": [
+        "随机点名",
+        "抽人",
+        "点名工具",
+        "点到"
+      ],
+      "keywords": [],
+      "summary": "按权重随机抽取学生并记录回答。",
+      "prerequisites": [],
+      "menu_path": [
+        "课堂活动",
+        "点名管理",
+        "随机点名"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "随机点名",
+      "order": 1
+    },
+    {
+      "id": "score",
+      "path": "/score",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "学情分析与激励",
+      "title": "积分中心",
+      "title_en": "积分中心",
+      "aliases": [
+        "积分",
+        "称号",
+        "成就",
+        "积分中心",
+        "积分管理",
+        "加分"
+      ],
+      "keywords": [
+        "12级",
+        "徽章",
+        "奖励"
+      ],
+      "summary": "学生查看积分、称号与成就；教师管理积分与奖励。",
+      "prerequisites": [],
+      "menu_path": [
+        "学情分析",
+        "积分管理"
+      ],
+      "menu_path_student": [
+        "成长档案",
+        "积分中心"
+      ],
+      "mobile": true,
+      "hidden": false,
+      "title_student": "积分中心",
+      "aliases_student": [
+        "积分",
+        "称号",
+        "成就",
+        "积分中心",
+        "加分规则"
+      ],
+      "aliases_staff": [
+        "积分",
+        "积分管理",
+        "加分",
+        "扣分",
+        "积分规则",
+        "班级加分",
+        "给学生加分"
+      ]
+    },
+    {
+      "id": "score.badges",
+      "parent": "score",
+      "path": "/score?tab=badges",
+      "route": "/score",
+      "roles": [
+        "student"
+      ],
+      "group": "",
+      "title": "成就徽章",
+      "title_en": "成就徽章",
+      "title_student": "",
+      "aliases": [
+        "成就徽章",
+        "徽章",
+        "解锁成就"
+      ],
+      "keywords": [],
+      "summary": "查看已解锁与未解锁的成就徽章。",
+      "prerequisites": [],
+      "menu_path": [
+        "学情分析",
+        "积分管理",
+        "成就徽章"
+      ],
+      "menu_path_student": [
+        "成长档案",
+        "积分中心",
+        "成就徽章"
+      ],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "成就徽章",
+      "order": 3
+    },
+    {
+      "id": "score.main",
+      "parent": "score",
+      "path": "/score?tab=main",
+      "route": "/score",
+      "roles": [
+        "student"
+      ],
+      "group": "",
+      "title": "主称号与积分",
+      "title_en": "主称号与积分",
+      "title_student": "",
+      "aliases": [
+        "积分",
+        "称号",
+        "等级",
+        "升级",
+        "总分"
+      ],
+      "keywords": [],
+      "summary": "查看总积分、主称号与升级进度。",
+      "prerequisites": [],
+      "menu_path": [
+        "学情分析",
+        "积分管理",
+        "主称号"
+      ],
+      "menu_path_student": [
+        "成长档案",
+        "积分中心",
+        "主称号"
+      ],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "主称号",
+      "order": 1
+    },
+    {
+      "id": "score.subject",
+      "parent": "score",
+      "path": "/score?tab=subject",
+      "route": "/score",
+      "roles": [
+        "student"
+      ],
+      "group": "",
+      "title": "学科称号",
+      "title_en": "学科称号",
+      "title_student": "",
+      "aliases": [
+        "学科称号",
+        "学科积分",
+        "学科等级"
+      ],
+      "keywords": [],
+      "summary": "查看各学科称号与正确率。",
+      "prerequisites": [],
+      "menu_path": [
+        "学情分析",
+        "积分管理",
+        "学科称号"
+      ],
+      "menu_path_student": [
+        "成长档案",
+        "积分中心",
+        "学科称号"
+      ],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "学科称号",
+      "order": 2
+    },
+    {
+      "id": "shared-center",
+      "path": "/shared-center",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "教学与资源",
+      "title": "资源中心",
+      "title_en": "资源中心",
+      "aliases": [
+        "共享",
+        "资源中心",
+        "共享中心",
+        "文件",
+        "资料"
+      ],
+      "keywords": [
+        "共享范围",
+        "下载",
+        "预览",
+        "分组"
+      ],
+      "summary": "资源中心：HTML 资源、文件中心与资源管理三合一。",
+      "prerequisites": [],
+      "menu_path": [
+        "教学与资源",
+        "资源中心"
+      ],
+      "menu_path_student": [
+        "学习中心",
+        "共享中心"
+      ],
+      "mobile": true,
+      "hidden": false,
+      "title_student": "共享中心"
+    },
+    {
+      "id": "shared.browse",
+      "parent": "shared-center",
+      "path": "/shared-center?tab=browse",
+      "route": "/shared-center",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "资源浏览",
+      "title_en": "资源浏览",
+      "title_student": "",
+      "aliases": [
+        "资源浏览",
+        "看资源",
+        "HTML资源",
+        "共享资源",
+        "浏览课件"
+      ],
+      "keywords": [],
+      "summary": "按学科/课程浏览共享的 HTML 资源。",
+      "prerequisites": [],
+      "menu_path": [
+        "教学与资源",
+        "资源中心",
+        "资源浏览"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "",
+      "order": 1
+    },
+    {
+      "id": "shared.files",
+      "parent": "shared-center",
+      "path": "/shared-center?tab=downloads",
+      "route": "/shared-center",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "文件中心",
+      "title_en": "文件中心",
+      "title_student": "共享文件",
+      "aliases": [
+        "文件中心",
+        "下载中心",
+        "上传文件",
+        "下载文件",
+        "附件",
+        "文件下载"
+      ],
+      "keywords": [],
+      "summary": "上传、下载与批量管理文件。",
+      "prerequisites": [],
+      "menu_path": [
+        "教学与资源",
+        "资源中心",
+        "文件中心"
+      ],
+      "menu_path_student": [
+        "学习中心",
+        "共享中心",
+        "共享文件"
+      ],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "",
+      "order": 3
+    },
+    {
+      "id": "shared.html",
+      "parent": "shared-center",
+      "path": "/shared-center?tab=html",
+      "route": "/shared-center",
+      "roles": [
+        "student"
+      ],
+      "group": "",
+      "title": "共享资源",
+      "title_en": "共享资源",
+      "title_student": "",
+      "aliases": [
+        "共享资源",
+        "老师发的资源",
+        "看课件",
+        "班级资料"
+      ],
+      "keywords": [],
+      "summary": "查看老师共享的 HTML 资源。",
+      "prerequisites": [],
+      "menu_path": [
+        "学习中心",
+        "共享中心",
+        "共享资源"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "",
+      "order": 4
+    },
+    {
+      "id": "shared.manage",
+      "parent": "shared-center",
+      "path": "/shared-center?tab=manage",
+      "route": "/shared-center",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "",
+      "title": "资源管理",
+      "title_en": "资源管理",
+      "title_student": "",
+      "aliases": [
+        "资源管理",
+        "批量删除",
+        "资源分组",
+        "共享管理",
+        "自动归类"
+      ],
+      "keywords": [],
+      "summary": "管理资源文件、分组与共享范围。",
+      "prerequisites": [],
+      "menu_path": [
+        "教学与资源",
+        "资源中心",
+        "资源管理"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "ui_text": "",
+      "order": 2
+    },
+    {
+      "id": "showcase",
+      "path": "/showcase",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "学情分析与激励",
+      "title": "荣耀殿堂",
+      "title_en": "荣耀殿堂",
+      "aliases": [
+        "荣耀",
+        "展示",
+        "风采",
+        "优秀作品",
+        "排行榜"
+      ],
+      "keywords": [
+        "作品",
+        "点赞"
+      ],
+      "summary": "荣耀殿堂：优秀作品与班级风采展示。",
+      "prerequisites": [],
+      "menu_path": [
+        "学情分析",
+        "荣耀殿堂"
+      ],
+      "menu_path_student": [
+        "成长档案",
+        "荣耀殿堂"
+      ],
+      "mobile": true,
+      "hidden": false
+    },
+    {
+      "id": "student-questions",
+      "path": "/student-questions",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "课堂活动",
+      "title": "课堂提问",
+      "title_en": "课堂提问",
+      "aliases": [
+        "提问",
+        "学生提问",
+        "答疑",
+        "提问管理"
+      ],
+      "keywords": [
+        "答疑",
+        "待回复"
+      ],
+      "summary": "学生提交问题；教师集中查看与答复。",
+      "prerequisites": [],
+      "menu_path": [
+        "课堂活动",
+        "提问管理"
+      ],
+      "menu_path_student": [
+        "互动课堂",
+        "课堂提问"
+      ],
+      "mobile": true,
+      "hidden": false,
+      "aliases_student": [
+        "提问",
+        "课堂提问",
+        "问老师"
+      ],
+      "aliases_staff": [
+        "提问管理",
+        "学生提问",
+        "答疑",
+        "待回复"
+      ]
+    },
+    {
+      "id": "summary-export",
+      "path": "/summary-export",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "学情分析与激励",
+      "title": "汇总导出",
+      "title_en": "汇总导出",
+      "aliases": [
+        "导出",
+        "汇总",
+        "报表",
+        "Excel",
+        "CSV",
+        "导出成绩",
+        "成绩导出",
+        "考试成绩导出",
+        "成绩怎么导出"
+      ],
+      "keywords": [
+        "CSV",
+        "报表"
+      ],
+      "summary": "汇总统计与导出：成绩、考勤、活动数据一键导出。",
+      "prerequisites": [],
+      "menu_path": [
+        "学情分析",
+        "汇总导出"
+      ],
+      "menu_path_student": [],
+      "mobile": true,
+      "hidden": false
+    },
+    {
+      "id": "system-config",
+      "path": "/system-config",
+      "roles": [
+        "admin"
+      ],
+      "group": "系统管理",
+      "title": "系统配置",
+      "title_en": "系统配置",
+      "aliases": [
+        "配置",
+        "系统设置",
+        "AI引擎",
+        "API Key",
+        "模型",
+        "日志",
+        "插件"
+      ],
+      "keywords": [
+        "云端",
+        "本地",
+        "Ollama",
+        "DashScope"
+      ],
+      "summary": "全局配置：AI 引擎、知识库、日志轮转、插件与在线升级。",
+      "prerequisites": [],
+      "menu_path": [
+        "系统管理",
+        "系统配置"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false
+    },
+    {
+      "id": "task-todo",
+      "path": "/task-todo",
+      "roles": [
+        "student"
+      ],
+      "group": "首页与待办",
+      "title": "任务清单",
+      "title_en": "任务清单",
+      "aliases": [
+        "待办",
+        "任务",
+        "今天要做",
+        "任务清单",
+        "作业清单"
+      ],
+      "keywords": [
+        "未完成",
+        "截止",
+        "提醒"
+      ],
+      "summary": "学生待办聚合：作业、考试、练习与课堂清单。",
+      "prerequisites": [],
+      "menu_path": [
+        "首页概览",
+        "任务清单"
+      ],
+      "menu_path_student": [
+        "首页概览",
+        "任务清单"
+      ],
+      "mobile": true,
+      "hidden": false
+    },
+    {
+      "id": "tasks",
+      "path": "/tasks",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "课堂活动",
+      "title": "作业中心",
+      "title_en": "作业中心",
+      "aliases": [
+        "作业",
+        "作业中心",
+        "交作业",
+        "批改",
+        "催交",
+        "截止时间",
+        "作业截止",
+        "作业时间"
+      ],
+      "keywords": [
+        "提交",
+        "截止",
+        "名单"
+      ],
+      "summary": "作业中心：对话/文件作业、AI 批改、应交名单与催交。",
+      "prerequisites": [],
+      "menu_path": [
+        "课堂活动",
+        "作业中心"
+      ],
+      "menu_path_student": [
+        "考核测评",
+        "作业中心"
+      ],
+      "mobile": true,
+      "hidden": false,
+      "aliases_student": [
+        "作业",
+        "作业中心",
+        "交作业",
+        "提交作业",
+        "截止时间",
+        "作业截止",
+        "作业时间"
+      ],
+      "aliases_staff": [
+        "作业",
+        "作业中心",
+        "布置作业",
+        "批改",
+        "催交",
+        "应交名单"
+      ]
+    },
+    {
+      "id": "user-mgmt",
+      "path": "/user-mgmt",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "系统管理",
+      "title": "用户管理",
+      "title_en": "用户管理",
+      "aliases": [
+        "用户",
+        "账号",
+        "密码",
+        "改密码",
+        "学生导入",
+        "权限",
+        "用户管理",
+        "学生名单",
+        "名单",
+        "任教学生",
+        "学员",
+        "忘记密码",
+        "重置密码",
+        "密码忘了",
+        "找回密码"
+      ],
+      "keywords": [
+        "CSV",
+        "批量导入",
+        "毕业",
+        "升级"
+      ],
+      "summary": "管理员管理用户与权限；学生在此修改密码。",
+      "prerequisites": [],
+      "menu_path": [
+        "系统管理",
+        "用户管理"
+      ],
+      "menu_path_student": [
+        "系统服务",
+        "修改密码"
+      ],
+      "mobile": false,
+      "hidden": false,
+      "title_student": "修改密码",
+      "aliases_student": [
+        "密码",
+        "改密码",
+        "修改密码",
+        "账号",
+        "登录",
+        "忘记密码",
+        "重置密码",
+        "密码忘了",
+        "找回密码"
+      ],
+      "aliases_staff": [
+        "用户",
+        "账号",
+        "学生导入",
+        "批量导入",
+        "学生名单",
+        "名单",
+        "权限",
+        "用户管理",
+        "忘记密码",
+        "重置密码",
+        "密码忘了",
+        "找回密码"
+      ]
+    },
+    {
+      "id": "whiteboard",
+      "path": "/whiteboard",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "课堂活动",
+      "title": "教学白板",
+      "title_en": "教学白板",
+      "aliases": [
+        "白板",
+        "协作白板",
+        "画板",
+        "板书",
+        "白板打不开",
+        "白板没反应"
+      ],
+      "keywords": [
+        "画笔",
+        "实时",
+        "房间"
+      ],
+      "summary": "协作白板：多人实时书写、绘图与投屏。",
+      "prerequisites": [],
+      "menu_path": [
+        "课堂活动",
+        "教学白板"
+      ],
+      "menu_path_student": [
+        "互动课堂",
+        "教学白板"
+      ],
+      "mobile": false,
+      "hidden": false
+    },
+    {
+      "id": "wrong-book",
+      "path": "/wrong-book",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "学习与练习",
+      "title": "错题本",
+      "title_en": "错题本",
+      "aliases": [
+        "错题",
+        "错题本",
+        "错题巩固",
+        "错题管理",
+        "重练",
+        "学生错题",
+        "查看错题",
+        "错题分析",
+        "看错题"
+      ],
+      "keywords": [
+        "薄弱",
+        "掌握",
+        "重做"
+      ],
+      "summary": "错题归集与巩固：按知识点重练，教师可查看班级错题。",
+      "prerequisites": [],
+      "menu_path": [
+        "教学与资源",
+        "错题管理"
+      ],
+      "menu_path_student": [
+        "学习中心",
+        "错题巩固"
+      ],
+      "mobile": true,
+      "hidden": false,
+      "title_student": "错题巩固",
+      "aliases_student": [
+        "错题",
+        "错题本",
+        "错题巩固",
+        "重练"
+      ],
+      "aliases_staff": [
+        "错题",
+        "错题本",
+        "错题管理",
+        "班级错题",
+        "学生错题",
+        "查看错题",
+        "错题分析",
+        "看错题"
+      ]
+    },
+    {
+      "id": "author-panel",
+      "path": "/console",
+      "roles": [
+        "admin"
+      ],
+      "group": "系统管理",
+      "title": "作者面板",
+      "title_en": "作者面板",
+      "aliases": [
+        "作者面板",
+        "内部工具"
+      ],
+      "keywords": [],
+      "summary": "内部作者面板，仅管理员可见。",
+      "prerequisites": [],
+      "menu_path": [],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": true
+    },
+    {
+      "id": "discussion-monitor",
+      "path": "/discussion-monitor/:discId",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "课堂活动",
+      "title": "讨论监控",
+      "title_en": "讨论监控",
+      "aliases": [
+        "讨论监控",
+        "讨论总结"
+      ],
+      "keywords": [],
+      "summary": "教师查看分组讨论进度并生成总结。",
+      "prerequisites": [],
+      "menu_path": [],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": true
+    },
+    {
+      "id": "discussion-room",
+      "path": "/discussion-room/:groupId",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "课堂活动",
+      "title": "讨论室",
+      "title_en": "讨论室",
+      "aliases": [
+        "讨论室",
+        "小组聊天"
+      ],
+      "keywords": [],
+      "summary": "分组讨论室：实时消息与材料。",
+      "prerequisites": [],
+      "menu_path": [],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": true
+    },
+    {
+      "id": "exam-compose",
+      "path": "/exam-compose/:examId",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "教学与资源",
+      "title": "试卷编排",
+      "title_en": "试卷编排",
+      "aliases": [
+        "组卷",
+        "编辑试卷",
+        "出卷",
+        "试卷",
+        "编排"
+      ],
+      "keywords": [
+        "题目",
+        "分值",
+        "乱序",
+        "预览"
+      ],
+      "summary": "编辑试卷：选题、题序、分值、选项与发布设置。",
+      "prerequisites": [],
+      "menu_path": [],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": true
+    },
+    {
+      "id": "exam-take",
+      "path": "/exam-take/:examId",
+      "roles": [
+        "student"
+      ],
+      "group": "教学与资源",
+      "title": "考试作答",
+      "title_en": "考试作答",
+      "aliases": [
+        "答题",
+        "考试作答",
+        "交卷"
+      ],
+      "keywords": [],
+      "summary": "学生考试作答页（沉浸式，不显示向导）。",
+      "prerequisites": [],
+      "menu_path": [],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": true
+    },
+    {
+      "id": "explore-canvas",
+      "path": "/explore/:canvasId",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "学习与练习",
+      "title": "画布工作台",
+      "title_en": "画布工作台",
+      "aliases": [
+        "画布工作台",
+        "编辑画布"
+      ],
+      "keywords": [],
+      "summary": "探索画布编辑页：节点、连线与 AI 伴随。",
+      "prerequisites": [],
+      "menu_path": [],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": true
+    },
+    {
+      "id": "learn-cast",
+      "path": "/learn/:kpId",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "教学与资源",
+      "title": "AI 讲演",
+      "title_en": "AI 讲演",
+      "aliases": [
+        "讲演",
+        "AI讲课",
+        "播放",
+        "课件播放"
+      ],
+      "keywords": [],
+      "summary": "AI 讲演播放页：舞台、目录与字幕。",
+      "prerequisites": [],
+      "menu_path": [],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": true
+    },
+    {
+      "id": "quest-battle",
+      "path": "/quest/battle/:questId",
+      "roles": [
+        "student"
+      ],
+      "group": "课堂活动",
+      "title": "闯关答题",
+      "title_en": "闯关答题",
+      "aliases": [
+        "闯关答题",
+        "开始闯关"
+      ],
+      "keywords": [],
+      "summary": "学生闯关答题页。",
+      "prerequisites": [],
+      "menu_path": [],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": true
+    },
+    {
+      "id": "quest-records",
+      "path": "/quest-records",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "课堂活动",
+      "title": "闯关记录",
+      "title_en": "闯关记录",
+      "aliases": [
+        "闯关记录",
+        "闯关管理",
+        "闯关题库"
+      ],
+      "keywords": [
+        "记录",
+        "排行"
+      ],
+      "summary": "闯关记录与题库管理：查看学生成绩与题目配置。",
+      "prerequisites": [],
+      "menu_path": [],
+      "menu_path_student": [],
+      "mobile": true,
+      "hidden": true
+    },
+    {
+      "id": "question-bank-analytics",
+      "path": "/question-bank/analytics",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "教学与资源",
+      "title": "题库分析",
+      "title_en": "题库分析",
+      "aliases": [
+        "题库分析",
+        "题目统计",
+        "难度分布",
+        "题量"
+      ],
+      "keywords": [
+        "统计",
+        "覆盖",
+        "报表"
+      ],
+      "summary": "题库分析：题量、难度与知识点覆盖统计。",
+      "prerequisites": [],
+      "menu_path": [
+        "教学与资源",
+        "试题管理",
+        "题库分析"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false,
+      "parent": "question-bank",
+      "route": "/question-bank/analytics",
+      "order": 3,
+      "level": 2
+    },
+    {
+      "id": "question-exam",
+      "path": "/question-exam",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "教学与资源",
+      "title": "试题详情",
+      "title_en": "试题详情",
+      "aliases": [
+        "单题",
+        "题目详情",
+        "试题详情"
+      ],
+      "keywords": [
+        "编辑",
+        "预览"
+      ],
+      "summary": "单题查看与编辑页，通常从题库或试卷进入。",
+      "prerequisites": [],
+      "menu_path": [],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": true
+    },
+    {
+      "id": "quick-quiz-room",
+      "path": "/quick-quiz/lobby/:roomId",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "课堂活动",
+      "title": "抢答房间",
+      "title_en": "抢答房间",
+      "aliases": [
+        "抢答房间",
+        "抢答大厅"
+      ],
+      "keywords": [],
+      "summary": "抢答竞赛房间：大厅、作答、控制台与结果。",
+      "prerequisites": [],
+      "menu_path": [],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": true
+    },
+    {
+      "id": "resource-mgmt",
+      "path": "/resource-mgmt",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "教学与资源",
+      "title": "资源管理",
+      "title_en": "资源管理",
+      "aliases": [
+        "资源管理",
+        "批量删除",
+        "资源库"
+      ],
+      "keywords": [
+        "分组",
+        "清理",
+        "共享"
+      ],
+      "summary": "资源管理：树形表格、筛选、批量删除与共享范围维护。",
+      "prerequisites": [],
+      "menu_path": [],
+      "menu_path_student": [],
+      "mobile": true,
+      "hidden": true
+    },
+    {
+      "id": "whiteboard-room",
+      "path": "/whiteboard-room/:roomId",
+      "roles": [
+        "student",
+        "teacher",
+        "admin"
+      ],
+      "group": "课堂活动",
+      "title": "白板房间",
+      "title_en": "白板房间",
+      "aliases": [
+        "白板房间",
+        "协作白板"
+      ],
+      "keywords": [],
+      "summary": "协作白板房间：多人实时书写。",
+      "prerequisites": [],
+      "menu_path": [],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": true
+    }
+  ]
+}

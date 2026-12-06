@@ -6,7 +6,7 @@
 >
 > It covers the five tracks **teach · learn · practise · assess · manage**, with one chapter per track across the 54 feature areas and 60+ capabilities:
 >
-> - 🏠 **Entry · Home and To-Dos** — role-aware dashboard, student task list (multi-facet filters · views · focus mode), always-visible lesson checklist
+> - 🏠 **Entry · Home and To-Dos** — role-aware dashboard, student task list (multi-facet filters · views · focus mode), always-visible lesson checklist, global platform guide (Kai · find features · how-to · one-click jump)
 > - 🧑‍🏫 **Teach · Teaching and Resources** — course syllabus (five-level tree · three view modes), AI lesson cast, AI podcast, AI interactive classroom (OpenMAIC cloud engine · multi-agent lessons · lesson materials · cloud import), AI teaching assistant (teaching snapshot), smart question bank (generate / extract / manual entry / id link · cross-subject formula and chemical-equation rendering), deterministic figure rendering (function graphs / charts / geometry) with tag maintenance, online exams (pre-publish checklist · zero-attempt unpublish · per-student question & option shuffling), paper composing with Word export (native formulas, no dropped questions), AI resource recommendations, AI-generated HTML resources (2D canvas / 3D interactive scenes), resource centre and management (tree table · filters · bulk delete), file centre (bulk delete), local library (standalone knowledge base)
 > - 🎓 **Learn · Learning and Practice** — AI knowledge Q&A, AI learning companion (profile · memory · care), explore canvas (AI-powered infinite canvas), course exercises, targeted practice (AI-graded subjective answers · roster reminders), wrong-answer review, daily picks and trending news, code practice
 > - 🎪 **Practise · Classroom Activities** — class quiz (AI-graded subjective answers · manual re-grading · pick from question bank), classroom voting, question management, class drill, class ladder, buzzer rounds, group discussions, collaborative whiteboard, smart roll call and attendance, knowledge quests, assignments (chat / files, AI grading, expected roster & reminders), lesson checklist (modal editor · completion rules · AI checkpoints · scores · progress matrix)
@@ -33,6 +33,7 @@
 
 > 📌 **Highlights of V9.4.0** (outline · grouped by feature)
 >
+> - 🧭 **Platform guide (Kai)**: global popup / Ctrl+K; find features, read how-to and jump straight in; multi-level features, role filtering and in-page anchors, draggable and hideable
 > - 📌 **Lesson checklist authoring**: stage-based planning, centered modal editor, checklist/item drag, multi-select and cross-stage moves; just-in-time prep, recommendations, subject templates and audit
 > - ✅ **Completion rules**: HTML / files no longer complete on open; judged by active time, reading depth and media progress; external links use open + confirm; 30-day make-up window after closing
 > - 🧠 **AI standards & checkpoints**: AI suggests reading time and completion rules, checks checklist health; after reading, generates checkpoints with one-question flow, formulas, images and 合格 / 良好 / 优秀 rating
@@ -41,7 +42,7 @@
 > - 🚦 **Teaching & realtime**: start / end visibility, WebSocket sync, merged start and reminder notifications
 > - 🗂 **Templates, i18n & stability**: personal/global stage templates; zh/en switching; checkpoint lifecycle, deletion audit, dialog layering and answer-preservation fixes
 >
-> 🔄 **Upgrade notes**: desktop installs over the previous version with data preserved; the lesson checklist needs no configuration. Behaviour changes — HTML/files no longer complete on open, external links need confirmation, closed lessons keep a 30-day make-up window; AI checkpoints default to "submit = complete", with correctness used only for rating; strict mode is optional. Scoring — retaken exams keep the best score, subjective answers only count once graded.
+> 🔄 **Upgrade notes**: desktop installs over the previous version with data preserved; the lesson checklist needs no configuration. Behaviour changes — HTML/files no longer complete on open, external links need confirmation, closed lessons keep a 30-day make-up window; AI checkpoints default to "submit = complete", with correctness used only for rating; strict mode is optional. The platform guide needs no configuration and is available immediately. Scoring — retaken exams keep the best score, subjective answers only count once graded.
 
 ---
 
@@ -49,7 +50,7 @@
 
 ## Project Introduction
 
-**SmartKBS** puts lesson preparation, question authoring, classroom activities, practice, exams, learning analytics, honours and operations inside one account system and one data pipeline. A whole school, a single teaching group or one teacher can use it directly instead of stitching several tools together.
+**SmartKBS** puts lesson preparation, question authoring, classroom activities, practice, exams, learning analytics, honours and operations inside one account system and one data pipeline. A whole school, a single teaching group or one teacher can use it directly instead of stitching several tools together. The global Kai platform guide is available on every page — open it from the floating button, Ctrl+K or the avatar menu to find a feature, read how-to steps and jump straight in.
 
 The platform is **subject-agnostic**. The subject list, grades, classes, question types, titles, AI models and prompt templates all come from configuration (`backend/system_config.json` and the master-data tables), so switching the course system means changing configuration, not code; the **display order of subjects** can be dragged in the Curriculum sidebar (admins only, applies school-wide). The platform itself started from a single "Artificial Intelligence" subject and was generalised into a multi-subject layout, so "zero subject hard-coding" is a delivered fact rather than a slogan.
 
@@ -1290,6 +1291,12 @@ Current version **9.4.0**. Only changes a reader can notice are listed; per-comm
 - 🧠 **AI standards & checkpoints**: AI reading-time and completion-rule suggestions, checklist health check; checkpoints after reading, one-question flow, formulas/images, 合格 / 良好 / 优秀 rating
 - 📊 **Progress drill-down**: item completion rate, filter by unfinished item, checkpoint status/rating, started count; student tri-state progress, continue-with-next and mobile checklist
 - 🛡 **Stability**: checkpoint lifecycle cleanup, answer preservation, dialog layering and abnormal-close fixes, deletion audit with item titles
+
+**🧭 Platform Guide (Kai)**
+
+- 🧭 **Global entry**: floating button / Ctrl+K / avatar menu; draggable, hideable, resets on refresh
+- 🔎 **Search & jump**: catalogue + guide index, multi-level features, role filtering, colloquial aliases and "take me there" deep links
+- 💬 **Q&A & operations**: local-first with zero tokens; permission and subject questions handed off; unanswered questions collected for content ops
 
 ### v7.x – v9.3.0
 

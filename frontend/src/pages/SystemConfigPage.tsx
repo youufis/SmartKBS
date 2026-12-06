@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useTranslation, Trans } from 'react-i18next'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Card, Tabs, Form, Input, InputNumber, Button, Switch, Radio, Spin, Typography, Divider, Space, Alert, Tag, Checkbox, Select, Tooltip, Collapse } from 'antd'
 import { message, modalApi } from '../utils/feedback'
 import { swallowLoadError } from '../utils/loadError'
@@ -2583,6 +2583,18 @@ const SystemConfigPage: React.FC = () => {
   const aiModeWatch = Form.useWatch('AI_MODE', form) as string | undefined
   const [query, setQuery] = useState('')                // 顶部搜索关键词
   const [activeSec, setActiveSec] = useState('brand')   // 左栏当前小节（主从视图右侧只渲染它）
+
+  // 支持从平台向导深链直达具体配置小节：/system-config?tab=global&zone=kb
+  const [cfgSearchParams] = useSearchParams()
+  const zoneParam = cfgSearchParams.get('zone') || ''
+  useEffect(() => {
+    const zoneToSection: Record<string, string> = {
+      brand: 'brand', teaching: 'incentive', ai: 'credentials', kb: 'knowledgebase',
+      logs: 'logs', plugins: 'openmaic', storage: 'upload',
+    }
+    const sec = zoneToSection[zoneParam]
+    if (sec) setActiveSec(sec)
+  }, [zoneParam])
   const [dirty, setDirty] = useState<string[]>([])      // 与已加载值不同的配置键
   const loadedRef = useRef<Record<string, unknown>>({}) // 上次加载/保存后的表单快照（脏值对比 + 放弃修改）
   const [meta, setMeta] = useState<ConfigMeta | null>(null)        // 后端校验元数据（取值范围/长度上限）
