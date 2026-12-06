@@ -118,7 +118,7 @@ const LessonItemRow: React.FC<Props> = ({ item, onOpen, onConfirm, compact, read
               {item.type === 'note' ? t('view')
                 : state === 'check' ? t('checkNow')
                 : state === 'learning' ? t('continueLearning')
-                : state === 'opened' ? (item.type === 'link' ? t('open') : t('continueLearning'))
+                : state === 'opened' ? (item.type === 'link' ? t('open') : t('switchToResource'))
                 : item.type === 'link' ? t('open')
                 : item.type === 'html' || item.type === 'download' ? t('startLearning')
                 : t('go')}
