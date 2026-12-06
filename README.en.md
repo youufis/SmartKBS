@@ -1294,7 +1294,7 @@ Current version **9.4.0**. Only changes a reader can notice are listed; per-comm
 
 **🧭 Platform Guide (Kai)**
 
-- 🧭 **Global entry**: floating button / Ctrl+K / avatar menu; draggable, hideable, resets on refresh
+- 🧭 **Global entry**: floating button / Ctrl+K / avatar menu; draggable, hideable and remembered, resets on refresh
 - 🔎 **Search & jump**: catalogue + guide index, multi-level features, role filtering, colloquial aliases and "take me there" deep links
 - 💬 **Q&A & operations**: local-first with zero tokens; permission and subject questions handed off; unanswered questions collected for content ops
 

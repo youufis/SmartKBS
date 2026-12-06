@@ -27,7 +27,7 @@
   "siblings": "Related entries",
   "hideLauncher": "Hide floating button",
   "showLauncher": "Show floating button",
-  "launcherHidden": "Hidden for this session. It will be back after refresh. Ctrl+K still works",
+  "launcherHidden": "Hidden. It stays hidden after sign-in; press Ctrl+K anytime to open",
   "launcherShown": "Floating button shown",
   "hiddenHint": "Hidden · Ctrl+K to open",
   "loadFailed": "Failed to load the guide catalog. Check your network and retry",

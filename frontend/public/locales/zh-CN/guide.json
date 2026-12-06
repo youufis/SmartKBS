@@ -27,7 +27,7 @@
   "siblings": "同类功能",
   "hideLauncher": "隐藏悬浮球",
   "showLauncher": "显示悬浮球",
-  "launcherHidden": "已隐藏，本次会话有效；刷新后自动恢复，Ctrl+K 仍可打开",
+  "launcherHidden": "已隐藏，下次登录仍保持隐藏；Ctrl+K 可随时打开",
   "launcherShown": "已显示悬浮球",
   "hiddenHint": "已隐藏 · Ctrl+K 打开",
   "loadFailed": "向导目录加载失败，请检查网络后重试",

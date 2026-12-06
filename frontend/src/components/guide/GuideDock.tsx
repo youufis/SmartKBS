@@ -207,8 +207,14 @@ const GuideDock: React.FC = () => {
   const user = useAuthStore((s) => s.user)
 
   const [hidden, setHidden] = useState(false)
-  // 默认显示：隐藏只作用于当前页面生命周期，刷新/下次打开自动恢复
-  const [launcherHidden, setLauncherHidden] = useState(false)
+  // 首次默认显示；用户主动隐藏后记住（localStorage），可在面板/头像菜单恢复
+  const [launcherHidden, setLauncherHidden] = useState(() => {
+    try {
+      return localStorage.getItem(HIDDEN_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
   const [open, setOpen] = useState(false)
   const [catalog, setCatalog] = useState<GuideCatalog | null>(null)
   const [catalogError, setCatalogError] = useState(false)
@@ -613,7 +619,7 @@ const GuideDock: React.FC = () => {
     const next = !launcherHidden
     setLauncherHidden(next)
     try {
-      localStorage.removeItem(HIDDEN_KEY) // 清掉旧版可能留下的永久隐藏标记
+      localStorage.setItem(HIDDEN_KEY, next ? '1' : '0')
     } catch {
       /* ignore */
     }
