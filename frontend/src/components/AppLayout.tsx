@@ -33,6 +33,7 @@ import {
   DownloadOutlined,
   QuestionCircleOutlined,
   ReadOutlined,
+  CompassOutlined,
 } from '@ant-design/icons'
 import { Outlet, useNavigate, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -51,6 +52,7 @@ import { useIsMobile } from '../hooks/useIsMobile'
 import { isMobileAllowedPath } from '../constants/mobileNav'
 import MobileTabBar from './MobileTabBar'
 import DesktopOnlyGuide from './DesktopOnlyGuide'
+import GuideDock from './guide/GuideDock'
 
 const { Header, Sider, Content } = Layout
 
@@ -368,12 +370,14 @@ const AppLayout: React.FC = () => {
       { key: 'info', label: `${user?.name || user?.username} (${user?.role})`, disabled: true },
       { type: 'divider' as const },
       { key: 'security', icon: <SafetyCertificateOutlined />, label: t('securitySettings') },
+      { key: 'guide', icon: <CompassOutlined />, label: t('guide', { defaultValue: '小K' }) },
       { type: 'divider' as const },
       { key: 'logout', icon: <LogoutOutlined />, label: t('logout'), danger: true },
     ],
     onClick: ({ key }: { key: string }) => {
       if (key === 'logout') handleLogout()
       else if (key === 'security') setSecuritySetupOpen(true)
+      else if (key === 'guide') window.dispatchEvent(new CustomEvent('smartkb:guide-open'))
     },
   }
 
@@ -540,6 +544,9 @@ const AppLayout: React.FC = () => {
           </Drawer>
         </>
       )}
+
+      {/* 平台向导：全局悬浮入口（Ctrl+K），沉浸页由路由层排除 */}
+      <GuideDock />
 
       {/* 密保设置弹窗 */}
       <SecuritySetupModal
