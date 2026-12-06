@@ -11,6 +11,7 @@ const STUDENT_ALLOWED = [
   '/dashboard',
   '/chat',
   '/wrong-book',
+  '/lesson-list',          // 课堂清单：手机至少能看清单、打开 HTML/便签
   '/daily-discovery',
   '/news-hub',
   '/explore',                // 探索画布（师生个人无限画布）

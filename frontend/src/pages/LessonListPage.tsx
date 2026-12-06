@@ -1,10 +1,10 @@
 /** 学生 · 本节课清单页（进行中 / 已结课） */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Button, Card, Empty, Input, Select, Skeleton, Tabs, Tag } from 'antd'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { Button, Card, Empty, Input, Progress, Select, Skeleton, Tabs, Tag } from 'antd'
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { PlayCircleFilled, PushpinFilled, ReloadOutlined } from '@ant-design/icons'
-import { getCurrent, getCurrentVersions, getHistory, getPreview, markItemDone, type LessonItem, type LessonList } from '../api/lessonList'
+import { getCurrent, getCurrentVersions, getHistory, getPreview, markItemDone, markItemOpened, type LessonItem, type LessonList } from '../api/lessonList'
 import LessonItemRow, { NoteModal } from '../components/LessonItemRow'
 import PageHeader from '../components/PageHeader'
 import { STAGE_TYPE_META } from '../utils/lessonStageTemplates'
@@ -27,18 +27,23 @@ const ListCard: React.FC<{
   list: LessonList
   highlight?: boolean
   onChanged: () => void
-  onOpenNote: (it: LessonItem) => void
+  onOpenNote: (it: LessonItem, readonly: boolean) => void
+  onConfirm: (it: LessonItem) => void
   readonly?: boolean
-}> = ({ list, highlight, onChanged, onOpenNote, readonly = false }) => {
+}> = ({ list, highlight, onChanged, onOpenNote, onConfirm, readonly = false }) => {
   const { t } = useTranslation('lessonList')
   const navigate = useNavigate()
   const liveStageId = list.live?.status === 'running' ? list.live.stage_id : 0
   const handleOpen = async (item: LessonItem) => {
-    if (item.type === 'note') { onOpenNote(item); return }
+    if (item.type === 'note') { onOpenNote(item, readonly); return }
+    // window.open 必须在用户手势同步栈内调用，不能先 await 再打开（会被弹窗拦截）
+    const markOpened = () => {
+      if (!['link', 'html', 'download'].includes(item.type)) return
+      void markItemOpened(item.item_id).then(() => onChanged()).catch(() => {})
+    }
     if (item.type === 'link' && item.url) {
       window.open(item.url, '_blank', 'noopener')
-      try { await markItemDone(item.item_id, true) } catch { /* ignore */ }
-      onChanged()
+      markOpened()
       return
     }
     if (item.url) {
@@ -50,6 +55,7 @@ const ListCard: React.FC<{
       } else {
         navigate(item.url)
       }
+      markOpened()
     }
   }
   return (
@@ -77,6 +83,27 @@ const ListCard: React.FC<{
         </div>
       }
     >
+      {list.progress.total > 0 && (
+        <Progress
+          percent={Math.round(list.progress.done * 100 / list.progress.total)}
+          size="small" showInfo={false}
+          strokeColor={list.progress.done >= list.progress.total ? 'var(--color-success, #52c41a)' : undefined}
+          style={{ margin: '2px 0 8px' }}
+        />
+      )}
+      {(() => {
+        const next = list.stages.flatMap((s) => s.items)
+          .find((it) => it.required && !it.done && it.type !== 'activity' && (it.type === 'note' || !!it.url))
+        if (!next || list.progress.done >= list.progress.total) return null
+        return (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 12, opacity: 0.6 }}>下一项：</span>
+            <Button size="small" type="primary" onClick={() => void handleOpen(next)}>
+              {t('continueLearning')} · {next.title}
+            </Button>
+          </div>
+        )
+      })()}
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
         {list.stages.map((s) => (
           <Tag
@@ -96,6 +123,13 @@ const ListCard: React.FC<{
           💬 {list.note}
         </div>
       )}
+      {!!list.closed_at && (
+        <div style={{ fontSize: 12, marginBottom: 8, color: list.can_makeup ? 'var(--color-warning-text, #ad6800)' : 'var(--text-secondary)' }}>
+          {list.can_makeup
+            ? `已结课 · 可在 ${String(list.makeup_until || '').slice(0, 16)} 前补学`
+            : '已结课 · 仅可查看'}
+        </div>
+      )}
       <div style={{ borderLeft: '2px solid var(--border-color, #f0f0f0)', paddingLeft: 14 }}>
         {list.stages.map((s) => (
           <div key={s.id} style={{ marginBottom: 12 }}>
@@ -107,7 +141,7 @@ const ListCard: React.FC<{
             </div>
             {s.items.length === 0 && <div style={{ fontSize: 12, opacity: 0.45 }}>{t('noItems')}</div>}
             {s.items.map((it) => (
-              <LessonItemRow key={it.item_id} item={it} onOpen={handleOpen} readonly={readonly} />
+              <LessonItemRow key={it.item_id} item={it} onOpen={handleOpen} onConfirm={onConfirm} readonly={readonly} />
             ))}
           </div>
         ))}
@@ -136,6 +170,7 @@ const LessonListPage: React.FC = () => {
   const sigRef = useRef('')
   const verRef = useRef('')
   const [noteItem, setNoteItem] = useState<LessonItem | null>(null)
+  const [noteReadonly, setNoteReadonly] = useState(false)
   const [lastUpdated, setLastUpdated] = useState('')
   const [fSub, setFSub] = useState<string | undefined>(undefined)
   const [fKw, setFKw] = useState('')
@@ -193,6 +228,30 @@ const LessonListPage: React.FC = () => {
   }, 20_000)
   useLessonLive(() => load(true))
 
+  // 从 HTML 新标签页返回 / 完成心跳后，主动刷新清单（BroadcastChannel 即时，focus 兜底）
+  useEffect(() => {
+    let last = 0
+    const refresh = () => {
+      const now = Date.now()
+      if (now - last < 1500) return
+      last = now
+      load(true)
+    }
+    const onVisible = () => { if (document.visibilityState === 'visible') refresh() }
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', onVisible)
+    let bc: BroadcastChannel | null = null
+    try {
+      bc = new BroadcastChannel('smartkb-lesson')
+      bc.onmessage = () => refresh()
+    } catch { /* 老浏览器不支持 */ }
+    return () => {
+      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', onVisible)
+      try { bc?.close() } catch { /* ignore */ }
+    }
+  }, [load])
+
   useEffect(() => {
     if (loading) return
     if (openId && !previewId && current.length && history.length
@@ -208,6 +267,16 @@ const LessonListPage: React.FC = () => {
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
     }
   }, [loading, openId, tab, previewId])
+
+  const handleConfirm = async (item: LessonItem) => {
+    try {
+      await markItemDone(item.item_id, true)
+      message.success(t('doneOk'))
+      load(true)
+    } catch {
+      message.error(t('opFailed'))
+    }
+  }
 
   const handleNoteDone = async (item: LessonItem) => {
     try {
@@ -290,8 +359,10 @@ const LessonListPage: React.FC = () => {
                   📚 {subj}（{arr.length}）
                 </div>
                 {arr.map((l) => (
-                  <ListCard key={l.id} list={l} highlight={l.id === openId} onChanged={() => load(true)} onOpenNote={setNoteItem}
-                    readonly={!!previewId || !!l.closed_at} />
+                  <ListCard key={l.id} list={l} highlight={l.id === openId} onChanged={() => load(true)}
+                    onOpenNote={(it, ro) => { setNoteItem(it); setNoteReadonly(ro) }}
+                    onConfirm={handleConfirm}
+                    readonly={!!previewId || (!!l.closed_at && !l.can_makeup)} />
                 ))}
               </div>
             ))
@@ -299,7 +370,8 @@ const LessonListPage: React.FC = () => {
         )}
       </Card>
 
-      <NoteModal item={noteItem} onClose={() => setNoteItem(null)} onDone={handleNoteDone} canMark={!previewId && tab === 'current'} />
+      <NoteModal item={noteItem} onClose={() => setNoteItem(null)} onDone={handleNoteDone}
+        canMark={!previewId && !noteReadonly} />
     </div>
   )
 }

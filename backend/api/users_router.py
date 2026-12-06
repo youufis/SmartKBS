@@ -323,6 +323,8 @@ def _delete_user_completely(username: str):
         # 资源查看日志
         ("DELETE FROM resource_view_logs WHERE student_username=?", (username,)),
         ("DELETE FROM resource_view_logs WHERE owner_username=?", (username,)),
+        ("DELETE FROM lesson_list_done WHERE student_username=?", (username,)),
+        ("DELETE FROM lesson_item_progress WHERE student_username=?", (username,)),
         # 以 username 为创建者/拥有者的表
         # 先清理共享资源关联的课程绑定
         ("DELETE FROM curriculum_bindings WHERE resource_id IN (SELECT id FROM shared_resources WHERE owner_username=?)", (username,)),

@@ -1,26 +1,19 @@
 /** 本节课条目行（学生端清单页共用） */
 import React from 'react'
 import { Button, Modal, Tag, Typography } from 'antd'
-import {
-  CheckCircleFilled, LinkOutlined, FileTextOutlined, ThunderboltOutlined, ClockCircleOutlined,
-} from '@ant-design/icons'
+import { CheckCircleFilled, ClockCircleOutlined } from '@ant-design/icons'
 import { useTranslation } from 'react-i18next'
-import { resourceIcon } from '../utils/resourceType'
+import { itemIcon } from '../utils/resourceType'
 import type { LessonItem } from '../api/lessonList'
 import { percentStatus } from '../utils/score'
 
 const { Text } = Typography
 
-export function itemIcon(type: string): React.ReactNode {
-  if (type === 'link') return <LinkOutlined />
-  if (type === 'note') return <FileTextOutlined />
-  if (type === 'activity') return <ThunderboltOutlined />
-  return resourceIcon(type)
-}
-
 interface Props {
   item: LessonItem
   onOpen: (item: LessonItem) => void
+  /** 外链/下载/确认类：已打开后由学生点“我已完成” */
+  onConfirm?: (item: LessonItem) => void
   compact?: boolean
   /** 历史/预览只读：不提供参与动作，仅可查看已完成内容 */
   readonly?: boolean
@@ -47,11 +40,15 @@ function statusLabel(raw: string | undefined, t: (k: string, o?: Record<string, 
   return key ? t(key) : s
 }
 
-const LessonItemRow: React.FC<Props> = ({ item, onOpen, compact, readonly = false }) => {
+const LessonItemRow: React.FC<Props> = ({ item, onOpen, onConfirm, compact, readonly = false }) => {
   const { t } = useTranslation('lessonList')
   const done = item.done
   const isActivity = item.type === 'activity'
+  const state = item.state || ''
+  const percent = item.percent == null ? null : Number(item.percent)
   const canAct = !readonly && !done && !isActivity && (item.type === 'note' || !!item.url)
+  const canConfirm = !readonly && !done && state === 'opened'
+    && item.done_mode === 'confirm' && !!onConfirm
   // 成绩类条目（作业/练习/考试/课堂测）统一按百分制着色，80/60 阈值与全站结果页一致
   const scoredPct = done && item.score_pct != null ? Number(item.score_pct) : null
   const pendingGrading = done && String(item.status_text || '').includes('等批改')
@@ -78,6 +75,11 @@ const LessonItemRow: React.FC<Props> = ({ item, onOpen, compact, readonly = fals
           {item.instruction || (item.type === 'note' ? t('noteHint') : '')}
           {item.minutes ? t('aboutMinutes', { n: item.minutes }) : ''}
         </div>
+        {!done && state === 'learning' && percent != null && (
+          <div style={{ height: 4, borderRadius: 4, background: 'var(--border-color, #f0f0f0)', marginTop: 6, overflow: 'hidden' }}>
+            <div style={{ height: 4, width: `${Math.max(2, Math.min(100, percent))}%`, background: 'var(--primary-color)', borderRadius: 4 }} />
+          </div>
+        )}
       </div>
       {done ? (
         <div style={{ display: 'flex', gap: 4, alignItems: 'center', flex: 'none' }}>
@@ -88,6 +90,10 @@ const LessonItemRow: React.FC<Props> = ({ item, onOpen, compact, readonly = fals
           >
             <CheckCircleFilled /> {statusLabel(item.status_text, t) || t('statusDone')}
           </Tag>
+          {item.check_rating && (
+            <Tag color={item.check_rating === '优秀' ? 'gold' : item.check_rating === '良好' ? 'green' : 'default'}
+              style={{ marginInlineEnd: 0 }}>{item.check_rating}</Tag>
+          )}
           {(item.type === 'note' || !!item.url) && (
             <Button size="small" type="text" onClick={() => onOpen(item)}>
               {item.type === 'note' ? t('view') : t('reopen')}
@@ -97,13 +103,25 @@ const LessonItemRow: React.FC<Props> = ({ item, onOpen, compact, readonly = fals
       ) : (
         <div style={{ display: 'flex', gap: 6, alignItems: 'center', flex: 'none' }}>
           {item.status_text && (
-            <Tag color={isActivity ? 'default' : 'warning'} style={{ marginInlineEnd: 0 }}>
-              {isActivity ? <ClockCircleOutlined /> : null} {statusLabel(item.status_text, t)}
+            <Tag color={isActivity ? 'default' : state === 'learning' || state === 'check' ? 'processing' : state === 'opened' ? 'warning' : 'warning'}
+              style={{ marginInlineEnd: 0 }}>
+              {isActivity ? <ClockCircleOutlined /> : null} {state === 'learning' && percent != null ? `学习中 ${percent}%` : statusLabel(item.status_text, t)}
             </Tag>
           )}
+          {canConfirm && (
+            <Button size="small" type="primary" onClick={() => onConfirm?.(item)}>{t('markDone')}</Button>
+          )}
           {canAct && (
-            <Button size="small" type={item.type === 'link' ? 'default' : 'primary'} onClick={() => onOpen(item)}>
-              {item.type === 'note' ? t('view') : item.type === 'link' ? t('open') : t('go')}
+            <Button size="small"
+              type={item.type === 'link' || state === 'opened' ? 'default' : 'primary'}
+              onClick={() => onOpen(item)}>
+              {item.type === 'note' ? t('view')
+                : state === 'check' ? t('checkNow')
+                : state === 'learning' ? t('continueLearning')
+                : state === 'opened' ? (item.type === 'link' ? t('open') : t('continueLearning'))
+                : item.type === 'link' ? t('open')
+                : item.type === 'html' || item.type === 'download' ? t('startLearning')
+                : t('go')}
             </Button>
           )}
         </div>

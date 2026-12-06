@@ -18,7 +18,7 @@ import KpAiToolModal from '../components/KpAiToolModal'
 import ResourceRecommendModal from '../components/ResourceRecommendModal'
 import PageHeader from '../components/PageHeader'
 import * as api from '../api/lessonList'
-import type { ItemDraft, ManageList, ProgressResp, StageDraft, PickItem } from '../api/lessonList'
+import type { DoneRule, ItemDraft, ManageList, ProgressResp, StageDraft, PickItem } from '../api/lessonList'
 import { stageSeedsFor, STAGE_TYPE_META, type StageType } from '../utils/lessonStageTemplates'
 import useSubjectOptions from '../hooks/useSubjectOptions'
 import './lessonAdmin.css'
@@ -27,6 +27,7 @@ import { useAuthStore } from '../stores/authStore'
 import { useTranslation } from 'react-i18next'
 import { message, modalApi } from '../utils/feedback'
 import { authedFileUrl } from '../api/client'
+import { itemIcon } from '../utils/resourceType'
 
 interface EditorState {
   id?: string
@@ -73,6 +74,25 @@ function fmtTime(s?: string): string {
 
 const emptyScope = (): ActivityScopeValue => ({ target_scope: 'teacher_classes', target_grade: '', target_class: '', target_users: '' })
 
+function defaultDoneRule(rt: string): DoneRule {
+  if (rt === 'html') return { mode: 'read', min_seconds: 60, min_scroll_pct: 80, respect_minutes: true, media_pct: 80 }
+  if (rt === 'download' || rt === 'link' || rt === 'note') return { mode: 'confirm', min_seconds: 0, min_scroll_pct: 0 }
+  return { mode: 'auto' }
+}
+
+function ruleText(rt: string, rule?: DoneRule, minutes = 0): string {
+  const r = rule || defaultDoneRule(rt)
+  if (r.mode === 'read') {
+    const need = Math.max(Number(r.min_seconds || 60), r.respect_minutes && minutes > 0 ? minutes * 36 : 0)
+    const ck = r.require_checkpoint ? (r.checkpoint_gate === 'pass' ? ' + 检测答对' : ' + 检测提交') : ''
+    return `阅读达标 · ≥${Math.max(1, Math.round(need / 60))} 分钟 · 深度 ${r.min_scroll_pct || 80}%` + ck
+  }
+  if (r.mode === 'media') return `媒体播放 ≥${r.media_pct || 80}%`
+  if (r.mode === 'confirm') return rt === 'link' ? '打开后学生确认' : rt === 'note' ? '阅读后学生确认' : rt === 'download' ? '打开/下载后学生确认' : '学生确认完成'
+  if (r.mode === 'none') return '仅展示，不计完成'
+  return '系统自动判定'
+}
+
 /** 下拉菜单图标统一宽度：不同图标 intrinsic 宽度不同，会让文字起始位置错开 */
 const menuIcon = (icon: React.ReactNode) => (
   <span style={{ display: 'inline-flex', width: 16, height: 16, alignItems: 'center', justifyContent: 'center' }}>
@@ -115,7 +135,7 @@ const LessonAdminPage: React.FC = () => {
   const [genOpen, setGenOpen] = useState(false)
   const [kpAiOpen, setKpAiOpen] = useState(false)
   const [recOpen, setRecOpen] = useState(false)
-  const [itemEdit, setItemEdit] = useState<{ idx: number; title: string; instruction: string; minutes: number; required: boolean; done_kind: string } | null>(null)
+  const [itemEdit, setItemEdit] = useState<{ idx: number; resource_type: string; title: string; instruction: string; minutes: number; required: boolean; done_kind: string; done_rule: DoneRule; checkpoint_count: number } | null>(null)
   const [stageAdd, setStageAdd] = useState<{ type: StageType; name: string; minutes: number } | null>(null)
   const [dragIdx, setDragIdx] = useState<number | null>(null)
   const [dragItemIdx, setDragItemIdx] = useState<number | null>(null)
@@ -135,6 +155,11 @@ const LessonAdminPage: React.FC = () => {
   const [aiApplyMode, setAiApplyMode] = useState<'merge' | 'replace'>('merge')
   const [aiUndo, setAiUndo] = useState<EditorState | null>(null)
   const [itemAiBusy, setItemAiBusy] = useState(false)
+  const [ruleBusy, setRuleBusy] = useState(false)
+  const [checkpointBusy, setCheckpointBusy] = useState(false)
+  const [reviewOpen, setReviewOpen] = useState(false)
+  const [reviewBusy, setReviewBusy] = useState(false)
+  const [reviewData, setReviewData] = useState<api.ReviewResp | null>(null)
   const [aiQuery, setAiQuery] = useState('')
   const [aiRec, setAiRec] = useState<api.PickItem[]>([])
   const [publishOpen, setPublishOpen] = useState(false)
@@ -143,6 +168,7 @@ const LessonAdminPage: React.FC = () => {
   const [progGrade, setProgGrade] = useState<string | undefined>(undefined)
   const [progClass, setProgClass] = useState<string | undefined>(undefined)
   const [progPage, setProgPage] = useState(1)
+  const [progItem, setProgItem] = useState<number | undefined>(undefined)
   const [noteBusy, setNoteBusy] = useState(false)
   const [titleKps, setTitleKps] = useState<{ value: string; subject?: string }[]>([])
   const [stageTpl, setStageTpl] = useState<Record<string, { type: StageType; name: string; minutes: number }[]>>({})
@@ -286,6 +312,8 @@ const LessonAdminPage: React.FC = () => {
           resource_type: it.resource_type, resource_id: it.resource_id,
           payload: it.payload, title: it.title, instruction: it.instruction,
           minutes: it.minutes, required: it.required, done_kind: it.done_kind,
+          done_rule: it.done_rule || defaultDoneRule(it.resource_type),
+          checkpoint_count: it.checkpoint_count || 0,
         })),
         status: list.status as EditorState['status'],
       })
@@ -387,7 +415,9 @@ const LessonAdminPage: React.FC = () => {
 
   const appendItem = (it: Omit<ItemDraft, 'stage_idx'>) => {
     if (!editor) return
-    setEditor({ ...editor, items: [...editor.items, { ...it, stage_idx: stageIdx }] })
+    const rule = it.done_rule || defaultDoneRule(it.resource_type)
+    const doneKind = rule.mode === 'confirm' ? 'manual' : rule.mode === 'none' ? 'none' : 'auto'
+    setEditor({ ...editor, items: [...editor.items, { ...it, done_rule: rule, done_kind: doneKind, stage_idx: stageIdx }] })
   }
 
   const updateStage = (i: number, patch: Partial<StageDraft>) => {
@@ -520,6 +550,60 @@ const LessonAdminPage: React.FC = () => {
     } finally { setItemAiBusy(false) }
   }
 
+  const runAiRule = async () => {
+    if (!itemEdit) return
+    setRuleBusy(true)
+    try {
+      const r = await api.aiCompletionRule({
+        resource_type: itemEdit.resource_type, resource_id: editor?.items[itemEdit.idx]?.resource_id,
+        title: itemEdit.title, minutes: itemEdit.minutes, subject: editor?.subject,
+      })
+      setItemEdit({
+        ...itemEdit, minutes: r.minutes, done_rule: r.rule,
+        done_kind: r.mode === 'confirm' ? 'manual' : r.mode === 'none' ? 'none' : 'auto',
+      })
+      message.success(`${r.ai_used ? 'AI 已推荐' : '已按内容估算'}：${r.reason}`)
+    } catch (e: any) {
+      message.error(e?.response?.data?.detail || '推荐失败')
+    } finally {
+      setRuleBusy(false)
+    }
+  }
+
+  const runGenCheckpoint = async () => {
+    if (!itemEdit) return
+    const iid = editor?.items[itemEdit.idx]?.id
+    if (!iid) { message.warning('请先保存清单后再生成检测题'); return }
+    setCheckpointBusy(true)
+    try {
+      const r = await api.generateCheckpoint(iid, 2)
+      setItemEdit({ ...itemEdit, checkpoint_count: r.count })
+      patchItem(itemEdit.idx, { checkpoint_count: r.count })
+      message.success(`已生成 ${r.count} 道检测题`)
+    } catch (e: any) {
+      message.error(e?.response?.data?.detail || '生成检测题失败')
+    } finally {
+      setCheckpointBusy(false)
+    }
+  }
+
+  const runReview = async () => {
+    if (!editor) return
+    setReviewBusy(true)
+    try {
+      const r = await api.reviewList({
+        subject: editor.subject, title: editor.title, target_minutes: 40,
+        stages: editor.stages, items: editor.items,
+      })
+      setReviewData(r)
+      setReviewOpen(true)
+    } catch (e: any) {
+      message.error(e?.response?.data?.detail || '体检失败')
+    } finally {
+      setReviewBusy(false)
+    }
+  }
+
   const runAiNote = async () => {
     if (!editor) return
     const idea = String(editor.title || aiIdea || '').trim()
@@ -620,7 +704,11 @@ const LessonAdminPage: React.FC = () => {
       target_class: editor.scope.target_class,
       target_users: editor.scope.target_users,
       stages: editor.stages.map((s) => ({ id: s.id, type: s.type, name: s.name, minutes: s.minutes, note: s.note || '' })),
-      items: editor.items.map((it) => ({ ...it, stage_idx: Math.max(0, Math.min(it.stage_idx, editor.stages.length - 1)) })),
+      items: editor.items.map((it) => ({
+        ...it,
+        stage_idx: Math.max(0, Math.min(it.stage_idx, editor.stages.length - 1)),
+        done_rule: it.done_rule || defaultDoneRule(it.resource_type),
+      })),
       publish,
     }
     try {
@@ -646,7 +734,7 @@ const LessonAdminPage: React.FC = () => {
   const openProgress = async (id: string) => {
     setProgressLoading(true)
     setProgress(null)
-    setProgKw(''); setProgStatus('all'); setProgGrade(undefined); setProgClass(undefined); setProgPage(1)
+    setProgKw(''); setProgStatus('all'); setProgGrade(undefined); setProgClass(undefined); setProgPage(1); setProgItem(undefined)
     try {
       setProgress(await api.getProgress(id))
     } catch { message.error('读取进度失败') } finally { setProgressLoading(false) }
@@ -660,7 +748,6 @@ const LessonAdminPage: React.FC = () => {
     if (!id || openedOnceRef.current) return
     openedOnceRef.current = true
     void openProgress(id)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams])
 
   const editorSubject = editor?.subject
@@ -748,7 +835,7 @@ const LessonAdminPage: React.FC = () => {
     }
   }
   useEffect(() => { setPage(1) }, [tab, kwFilter, subjectFilter])
-  useEffect(() => { setProgPage(1) }, [progKw, progStatus, progGrade, progClass])
+  useEffect(() => { setProgPage(1) }, [progKw, progStatus, progGrade, progClass, progItem])
   useEffect(() => { setProgClass(undefined) }, [progGrade])
   const progFiltered = useMemo(() => {
     if (!progress) return []
@@ -758,10 +845,11 @@ const LessonAdminPage: React.FC = () => {
       if (progStatus === 'undone' && s.finished) return false
       if (progGrade && s.grade !== progGrade) return false
       if (progClass && s.class_name !== progClass) return false
+      if (progItem && (s.done_items || []).includes(progItem)) return false
       if (kw && !`${s.name} ${s.username}`.toLowerCase().includes(kw)) return false
       return true
     })
-  }, [progress, progKw, progStatus, progGrade, progClass])
+  }, [progress, progKw, progStatus, progGrade, progClass, progItem])
   const progPageSize = 12
   const progPaged = progFiltered.slice((progPage - 1) * progPageSize, progPage * progPageSize)
   const progGrades = useMemo(() => (
@@ -778,7 +866,8 @@ const LessonAdminPage: React.FC = () => {
   }, [filtered.length, page])
 
   const scopeText = (l: ManageList) => (
-    l.target_scope === 'teacher_classes' ? '任教班级'
+    l.scope_text ? l.scope_text
+    : l.target_scope === 'teacher_classes' ? '任教班级'
       : l.target_scope === 'all' ? '全体学生'
       : l.target_scope === 'grade' ? `${l.target_grade || ''}年级`
       : l.target_scope === 'class' ? `${l.target_grade || ''} ${l.target_class || ''}班`
@@ -912,7 +1001,9 @@ const LessonAdminPage: React.FC = () => {
                 </div>
                 <div style={{ fontSize: 12, opacity: 0.5, marginTop: 4 }}>
                   {l.stage_count} 环节 · {l.item_count} 条目
-                  {l.status === 'active' ? ` · ${l.student_count} 人可见` : ''}
+                  {l.status === 'active' ? ` · 覆盖 ${l.student_count} 人` : ''}
+                  {l.status === 'active' && l.finished_count != null && l.expected_count
+                    ? ` · 完成 ${l.finished_count}/${l.expected_count}` : ''}
                   {' · '}{fmtTime(l.updated_at || l.created_at)}
                 </div>
                 {l.note && (
@@ -1007,6 +1098,7 @@ const LessonAdminPage: React.FC = () => {
             </Space>
             <span style={{ flex: 1 }} />
             <Space size={8}>
+              <Button icon={<BulbOutlined />} loading={reviewBusy} onClick={runReview}>体检</Button>
               <Button icon={<RobotOutlined />} onClick={() => { setAiIdea(''); setAiDraft(null); setAiRec([]); setAiQuery(''); setAiForNew(false); setAiOpen(true) }}>{t('AI 生成')}</Button>
               <Button onClick={() => setEditor(null)}>{t('取消')}</Button>
               {editor.status === 'active' ? (
@@ -1045,6 +1137,21 @@ const LessonAdminPage: React.FC = () => {
                 style={{ position: 'absolute', right: 4, bottom: 3, opacity: 0.75 }}
                 onClick={runAiNote}>✨ AI 生成</Button>
             </div>
+            {(() => {
+              const totalMin = editor.stages.reduce((n, s) => n + Number(s.minutes || 0), 0)
+              const requiredCount = editor.items.filter((it) => Number(it.required) === 1).length
+              const autoCount = editor.items.filter((it) => (it.done_rule || defaultDoneRule(it.resource_type)).mode !== 'confirm').length
+              return (
+                <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center', fontSize: 12,
+                  padding: '6px 10px', marginBottom: 10, borderRadius: 8, background: 'color-mix(in srgb, var(--primary-color) 5%, transparent)' }}>
+                  <span>{editor.stages.length} 环节</span>
+                  <span>{editor.items.length} 条目</span>
+                  <span>必做 {requiredCount}</span>
+                  <span style={{ color: totalMin > 45 ? '#d48806' : undefined }}>预计 {totalMin} 分钟{totalMin > 45 ? '（偏长）' : ''}</span>
+                  <span>自动判定 {autoCount}</span>
+                </div>
+              )
+            })()}
 
             <div style={{ display: 'grid', gridTemplateColumns: narrow ? '1fr' : `${railWide ? 340 : 260}px minmax(0, 1fr)`, gap: 12, alignItems: 'start' }}>
               {/* 环节 */}
@@ -1197,20 +1304,26 @@ const LessonAdminPage: React.FC = () => {
                       opacity: dragItemIdx === idx ? 0.4 : 1,
                     }}>
                     <Checkbox checked={selItems.has(idx)} onChange={() => toggleSel(idx)} />
+                    <span style={{ width: 22, display: 'inline-flex', justifyContent: 'center', opacity: 0.72, flex: 'none' }}>
+                      {itemIcon(it.resource_type)}
+                    </span>
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {it.title || `（${KP_TYPE_LABELS[it.resource_type] || it.resource_type}）`}
                         {!it.required && <Tag style={{ marginLeft: 6 }}>选做</Tag>}
                       </div>
                       <div style={{ fontSize: 12, opacity: 0.55, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {it.instruction || '无要求说明'}{it.minutes ? ` · ${it.minutes}′` : ''}
+                        {it.instruction || '未填写学习要求'}{it.minutes ? ` · ${it.minutes}′` : ''}
+                        <span style={{ marginLeft: 8, color: 'var(--primary-color)' }}>{ruleText(it.resource_type, it.done_rule, it.minutes)}</span>
                       </div>
                     </div>
                     <Button size="small" type="text" icon={<ArrowUpOutlined />} onClick={() => moveItem(idx, -1)} />
                     <Button size="small" type="text" icon={<ArrowDownOutlined />} onClick={() => moveItem(idx, 1)} />
                     <Button size="small" type="text" icon={<SettingOutlined />} onClick={() => setItemEdit({
-                      idx, title: it.title, instruction: it.instruction, minutes: it.minutes,
-                      required: !!it.required, done_kind: it.done_kind,
+                      idx, resource_type: it.resource_type, title: it.title, instruction: it.instruction,
+                      minutes: it.minutes, required: !!it.required, done_kind: it.done_kind,
+                      done_rule: it.done_rule || defaultDoneRule(it.resource_type),
+                      checkpoint_count: it.checkpoint_count || 0,
                     })} />
                     <Button size="small" type="text" danger icon={<DeleteOutlined />} onClick={() => {
                       setEditor({ ...editor, items: editor.items.filter((_, i) => i !== idx) })
@@ -1363,37 +1476,108 @@ const LessonAdminPage: React.FC = () => {
       {/* 条目设置 */}
       <Modal open={!!itemEdit} title="条目设置" onCancel={() => setItemEdit(null)} onOk={() => {
         if (!itemEdit) return
+        const mode = itemEdit.done_rule.mode
         patchItem(itemEdit.idx, {
           title: itemEdit.title, instruction: itemEdit.instruction,
           minutes: itemEdit.minutes, required: itemEdit.required ? 1 : 0,
-          done_kind: itemEdit.done_kind,
+          done_kind: mode === 'confirm' ? 'manual' : mode === 'none' ? 'none' : 'auto',
+          done_rule: itemEdit.done_rule,
         })
         setItemEdit(null)
       }}>
-        {itemEdit && (
-          <Space orientation="vertical" style={{ width: '100%' }}>
-            <Input value={itemEdit.title} onChange={(e) => setItemEdit({ ...itemEdit, title: e.target.value })} placeholder="条目标题" />
-            <Input.TextArea rows={2} value={itemEdit.instruction} onChange={(e) => setItemEdit({ ...itemEdit, instruction: e.target.value })} placeholder="一句要求：做到什么程度" />
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: -4 }}>
-              <Button size="small" type="link" loading={itemAiBusy} onClick={runAiInstruction}>✨ {t('AI 生成')}</Button>
-            </div>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <span>预计用时</span>
-              <InputNumber min={0} max={180} value={itemEdit.minutes} onChange={(v) => setItemEdit({ ...itemEdit, minutes: Number(v) || 0 })} />
-              <span>{t('分钟')}</span>
-              <Checkbox checked={itemEdit.required} onChange={(e) => setItemEdit({ ...itemEdit, required: e.target.checked })}>必做</Checkbox>
-            </div>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <span>完成方式</span>
-              <Select style={{ width: 180 }} value={itemEdit.done_kind} onChange={(v) => setItemEdit({ ...itemEdit, done_kind: v })}
-                options={[
-                  { label: '自动（按数据判定）', value: 'auto' },
-                  { label: '学生自查', value: 'manual' },
-                  { label: '仅展示', value: 'none' },
-                ]} />
-            </div>
-          </Space>
-        )}
+        {itemEdit && (() => {
+          const rt = itemEdit.resource_type
+          const rule = itemEdit.done_rule
+          const options = rt === 'html'
+            ? [
+                { label: '深度学习（阅读达标 + 检测题）', value: 'read_check' },
+                { label: '标准阅读（有效时长 + 阅读深度）', value: 'read' },
+                { label: '媒体听完/看完 80%', value: 'media' },
+                { label: '学生自己确认', value: 'confirm' },
+              ]
+            : rt === 'link'
+              ? [{ label: '打开后学生确认（外部页面无法验证）', value: 'confirm' }]
+              : rt === 'note'
+                ? [{ label: '阅读后学生确认', value: 'confirm' }]
+                : rt === 'download'
+                  ? [{ label: '打开/下载后学生确认', value: 'confirm' }]
+                  : [
+                      { label: '系统自动判定', value: 'auto' },
+                      { label: '学生自查', value: 'confirm' },
+                      { label: '仅展示，不计完成', value: 'none' },
+                    ]
+          const currentMode = rule.mode === 'read' && rule.require_checkpoint ? 'read_check' : rule.mode
+          const setMode = (mode: string) => setItemEdit({
+            ...itemEdit,
+            done_rule: mode === 'read_check'
+              ? { ...defaultDoneRule(rt), ...rule, mode: 'read', require_checkpoint: true }
+              : { ...defaultDoneRule(rt), ...rule, mode: mode as DoneRule['mode'], require_checkpoint: false, checkpoint_gate: 'attempt' },
+          })
+          return (
+            <Space orientation="vertical" style={{ width: '100%' }}>
+              <Input value={itemEdit.title} onChange={(e) => setItemEdit({ ...itemEdit, title: e.target.value })} placeholder="条目标题" />
+              <Input.TextArea rows={2} value={itemEdit.instruction} onChange={(e) => setItemEdit({ ...itemEdit, instruction: e.target.value })} placeholder="一句要求：做到什么程度" />
+              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: -4 }}>
+                <Button size="small" type="link" loading={itemAiBusy} onClick={runAiInstruction}>✨ {t('AI 生成')}</Button>
+              </div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <span>预计用时</span>
+                <InputNumber min={0} max={180} value={itemEdit.minutes} onChange={(v) => setItemEdit({ ...itemEdit, minutes: Number(v) || 0 })} />
+                <span>{t('分钟')}</span>
+                <Checkbox checked={itemEdit.required} onChange={(e) => setItemEdit({ ...itemEdit, required: e.target.checked })}>必做</Checkbox>
+              </div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <span>完成标准</span>
+                <Select style={{ flex: 1, minWidth: 220 }} value={currentMode} onChange={setMode} options={options} />
+                <Button size="small" type="link" loading={ruleBusy} onClick={runAiRule}>✨ 智能推荐</Button>
+              </div>
+              {rule.mode === 'read' && (
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 12 }}>
+                  <span>至少有效阅读</span>
+                  <InputNumber min={0} max={3600} value={Number(rule.min_seconds || 0)}
+                    onChange={(v) => setItemEdit({ ...itemEdit, done_rule: { ...rule, min_seconds: Number(v) || 0 } })} />
+                  <span>秒</span>
+                  <span style={{ marginLeft: 8 }}>阅读深度</span>
+                  <InputNumber min={0} max={100} value={Number(rule.min_scroll_pct ?? 80)}
+                    onChange={(v) => setItemEdit({ ...itemEdit, done_rule: { ...rule, min_scroll_pct: Number(v) || 0 } })} />
+                  <span>%</span>
+                  <Checkbox checked={!!rule.respect_minutes}
+                    onChange={(e) => setItemEdit({ ...itemEdit, done_rule: { ...rule, respect_minutes: e.target.checked } })}>
+                    按“预计用时”自动提高下限
+                  </Checkbox>
+                </div>
+              )}
+              {rule.mode === 'read' && rule.require_checkpoint && (
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 12, flexWrap: 'wrap' }}>
+                  <span>检测题：</span>
+                  <span style={{ color: itemEdit.checkpoint_count ? '#52c41a' : '#d48806' }}>
+                    {itemEdit.checkpoint_count ? `已生成 ${itemEdit.checkpoint_count} 道` : '尚未生成（未生成时按普通阅读判定）'}
+                  </span>
+                  <Button size="small" loading={checkpointBusy} onClick={runGenCheckpoint}>
+                    {itemEdit.checkpoint_count ? '重新生成' : 'AI 生成 2 道'}
+                  </Button>
+                  <Checkbox checked={rule.checkpoint_gate === 'pass'}
+                    onChange={(e) => setItemEdit({ ...itemEdit, done_rule: { ...rule, checkpoint_gate: e.target.checked ? 'pass' : 'attempt' } })}>
+                    答对才算完成（默认关闭，提交即完成）
+                  </Checkbox>
+                </div>
+              )}
+              {rule.mode === 'media' && (
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 12 }}>
+                  <span>媒体播放达到</span>
+                  <InputNumber min={0} max={100} value={Number(rule.media_pct ?? 80)}
+                    onChange={(v) => setItemEdit({ ...itemEdit, done_rule: { ...rule, media_pct: Number(v) || 0 } })} />
+                  <span>% 算完成</span>
+                </div>
+              )}
+              <div style={{ fontSize: 12, opacity: 0.55, lineHeight: 1.7 }}>
+                当前规则：{ruleText(rt, rule, itemEdit.minutes)}
+                {rt === 'html' && rule.mode === 'read' && '。系统只累计页面可见时的有效时长；关闭页面不算完成。'}
+                {rt === 'link' && '。外部页面无法被系统验证，学生打开后需自己点“我已完成”。'}
+              </div>
+            </Space>
+          )
+        })()}
       </Modal>
 
       {/* 环节设置 */}
@@ -1622,6 +1806,39 @@ const LessonAdminPage: React.FC = () => {
         })}
       />
 
+      {/* 清单体检 */}
+      <Modal open={reviewOpen} title="清单体检" width={640} footer={null} onCancel={() => setReviewOpen(false)}>
+        {reviewData && (
+          <div>
+            <div style={{ display: 'flex', gap: 14, alignItems: 'center', marginBottom: 12 }}>
+              <Progress type="circle" size={68} percent={reviewData.score}
+                strokeColor={reviewData.level === 'bad' ? '#ff4d4f' : reviewData.level === 'warn' ? '#faad14' : '#52c41a'} />
+              <div style={{ fontSize: 13, lineHeight: 1.8 }}>
+                <div style={{ fontWeight: 600 }}>
+                  {reviewData.level === 'bad' ? '需要调整' : reviewData.level === 'warn' ? '可以再优化' : '结构良好'}
+                  <span style={{ marginLeft: 8, opacity: 0.55, fontWeight: 400 }}>
+                    {reviewData.stats.items} 条目 · 必做 {reviewData.stats.required} · 预计 {reviewData.stats.total_minutes} 分钟
+                  </span>
+                </div>
+                <div style={{ opacity: 0.6 }}>目标 {reviewData.stats.target_minutes} 分钟 · 便签 {reviewData.stats.notes} 个</div>
+              </div>
+            </div>
+            <div style={{ maxHeight: 380, overflow: 'auto' }}>
+              {reviewData.findings.map((f, i) => (
+                <div key={i} style={{
+                  padding: '8px 10px', marginBottom: 6, borderRadius: 8,
+                  background: f.level === 'bad' ? 'rgba(255,77,79,.07)' : f.level === 'warn' ? 'rgba(250,173,20,.08)' : 'rgba(22,119,255,.05)',
+                  borderLeft: `3px solid ${f.level === 'bad' ? '#ff4d4f' : f.level === 'warn' ? '#faad14' : f.level === 'ok' ? '#52c41a' : '#1677ff'}`,
+                }}>
+                  <div style={{ fontSize: 13, fontWeight: 600 }}>{f.title}</div>
+                  <div style={{ fontSize: 12, opacity: 0.68, marginTop: 2, lineHeight: 1.7 }}>{f.detail}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </Modal>
+
       {/* 进度 */}
       <Modal open={progressLoading || !!progress} title={t('完成进度')} width={720} footer={null} onCancel={() => setProgress(null)}>
         {progress && (
@@ -1630,7 +1847,7 @@ const LessonAdminPage: React.FC = () => {
               <Progress type="circle" size={64} percent={progress.expected_count ? Math.round(progress.finished_count * 100 / progress.expected_count) : 0} />
               <div>
                 <div>{t('全部完成：{{a}} / {{b}} 人', { a: progress.finished_count, b: progress.expected_count })}
-                  <span style={{ marginLeft: 8, opacity: 0.55 }}>· {t('已发奖')} {progress.rewarded_count || 0} 人</span>
+                  <span style={{ marginLeft: 8, opacity: 0.55 }}>· 已开始 {progress.started_count || 0} 人 · {t('已发奖')} {progress.rewarded_count || 0} 人</span>
                 </div>
                 <Space size={8} wrap style={{ marginTop: 4 }}
                   split={<span style={{ color: 'var(--text-secondary)', opacity: 0.45 }}>·</span>}>
@@ -1664,6 +1881,11 @@ const LessonAdminPage: React.FC = () => {
                 value={progClass} onChange={setProgClass}
                 disabled={!progGrade}
                 options={progClasses.map((c) => ({ label: /^\d+$/.test(c) ? `${c}班` : c, value: c }))} />
+              <Select allowClear placeholder="按条目筛未完成" style={{ width: 180 }}
+                value={progItem} onChange={setProgItem}
+                options={progress.items.map((it) => ({
+                  label: `${it.title}（${it.done_count} 人完成）`, value: it.item_id,
+                }))} />
               <span style={{ fontSize: 12, opacity: 0.5 }}>{t('共 {{n}} 人', { n: progFiltered.length })}</span>
               {progress.truncated && (
                 <span style={{ fontSize: 12, color: '#d48806' }}>名单超 200 人，仅统计前 200</span>
@@ -1677,15 +1899,57 @@ const LessonAdminPage: React.FC = () => {
                 ))}
               </div>
             )}
+            <div style={{ fontSize: 12, fontWeight: 600, opacity: 0.65, margin: '2px 0 4px' }}>条目完成率</div>
+            <div style={{ maxHeight: 128, overflow: 'auto', marginBottom: 8 }}>
+              {progress.items.map((it) => {
+                const pct = progress.expected_count ? Math.round(it.done_count * 100 / progress.expected_count) : 0
+                return (
+                  <div key={it.item_id}
+                    onClick={() => setProgItem(progItem === it.item_id ? undefined : it.item_id)}
+                    style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '2px 0', fontSize: 12, cursor: 'pointer',
+                      opacity: progItem && progItem !== it.item_id ? 0.45 : 1 }}>
+                    <span style={{ width: 210, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {it.required === false ? '选做 · ' : ''}{it.title}
+                    </span>
+                    <Progress percent={pct} size="small" showInfo={false} style={{ flex: 1, margin: 0 }} />
+                    <span style={{ width: 66, textAlign: 'right', opacity: 0.65 }}>{it.done_count}/{progress.expected_count}</span>
+                  </div>
+                )
+              })}
+            </div>
             <div style={{ maxHeight: 340, overflow: 'auto' }}>
               {progPaged.map((s) => {
                 const scored = Object.entries(s.scores || {})
-                const tip = scored.length ? (
+                const doneSet = new Set(s.done_items || [])
+                const checkSet = new Set(s.check_items || [])
+                const missing = progress.items.filter((it) => it.required && !doneSet.has(it.item_id) && !checkSet.has(it.item_id))
+                const learning = Object.entries(s.learning_items || {})
+                const checks = s.check_items || []
+                const ratings = Object.entries(s.check_ratings || {})
+                const tip = (scored.length || missing.length || learning.length || checks.length || ratings.length) ? (
                   <div style={{ fontSize: 12, lineHeight: 1.9 }}>
                     {scored.map(([iid, pct]) => (
-                      <div key={iid}>
+                      <div key={`s-${iid}`}>
                         {progress.items.find((it) => String(it.item_id) === iid)?.title || iid}：{pct}/100
                       </div>
+                    ))}
+                    {learning.map(([iid, pct]) => (
+                      <div key={`l-${iid}`} style={{ color: '#1677ff' }}>
+                        学习中：{progress.items.find((it) => String(it.item_id) === iid)?.title || iid} {pct}%
+                      </div>
+                    ))}
+                    {checks.map((iid) => (
+                      <div key={`c-${iid}`} style={{ color: '#1677ff' }}>
+                        待检测：{progress.items.find((it) => it.item_id === iid)?.title || iid}
+                      </div>
+                    ))}
+                    {ratings.map(([iid, rating]) => (
+                      <div key={`r-${iid}`} style={{ color: rating === '优秀' ? '#d48806' : rating === '良好' ? '#389e0d' : '#8c8c8c' }}>
+                        检测评价：{progress.items.find((it) => String(it.item_id) === iid)?.title || iid} · {rating}
+                      </div>
+                    ))}
+                    {missing.map((it) => (
+                      <div key={`m-${it.item_id}`} style={{ color: '#ad6800' }}>未完成：{it.title}</div>
                     ))}
                   </div>
                 ) : null
@@ -1697,6 +1961,7 @@ const LessonAdminPage: React.FC = () => {
                       <span style={{ opacity: 0.5, marginLeft: 8 }}>{s.grade}{s.class_name}</span>
                     </span>
                     <span style={{ opacity: 0.6 }}>{s.done}/{s.total}</span>
+                    {!s.finished && missing.length > 0 && <span style={{ fontSize: 12, color: '#ad6800' }}>缺 {missing.length} 项</span>}
                     {s.finished ? <Tag color="success">{t('已完成')}</Tag> : <Tag color="warning">{t('未完成')}</Tag>}
                   </div>
                 )
