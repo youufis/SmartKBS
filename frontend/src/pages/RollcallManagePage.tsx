@@ -1,4 +1,4 @@
-import { downloadBlob } from '../utils/downloadBlob'
+import { downloadBlob, downloadAuthedFile } from '../utils/downloadBlob'
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { Card, Table, Button, Space, Typography, Modal, Tag, Spin, Empty, Descriptions, Divider, Tooltip, Statistic, Row, Col, Select, Tabs, Input, DatePicker, Switch } from 'antd'
 import { message, modalApi } from '../utils/feedback'
@@ -770,7 +770,7 @@ const SessionsManager: React.FC = () => {
         extra={(
           <>
             <Button icon={<ReloadOutlined />} onClick={loadSessions} loading={loading} aria-label={t('refresh')} />
-            <Button icon={<DownloadOutlined />} onClick={() => window.open('/api/export/rollcall', '_blank')}>
+            <Button icon={<DownloadOutlined />} onClick={() => void downloadAuthedFile('/api/export/rollcall', 'rollcall.xlsx')}>
               {t('exportRecords')}
             </Button>
           </>

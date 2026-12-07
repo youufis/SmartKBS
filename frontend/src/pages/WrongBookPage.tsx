@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { Layout, Card, Button, Tag, Space, Typography, Spin, Collapse, Modal, Select, Pagination, Divider, Input, InputNumber, Segmented, Checkbox, Empty, Tooltip } from 'antd'
 import { message } from '../utils/feedback'
+import { downloadAuthedFile } from '../utils/downloadBlob'
 import { ReloadOutlined, BookOutlined, RobotOutlined, DownloadOutlined, SearchOutlined, CheckCircleFilled, CloseCircleFilled, DownOutlined, UpOutlined, ThunderboltOutlined, ExportOutlined } from '@ant-design/icons'
 import FormulaRenderer from '../components/FormulaRenderer'
 import MediaDisplay from '../components/MediaDisplay'
@@ -586,7 +587,7 @@ const WrongBookPage: React.FC = () => {
     if (!data) return
     const params = new URLSearchParams({ status: wrongStatus })
     if (!isStudent && selectedStudent) params.set('student_username', selectedStudent)
-    window.open(`/api/wrong-book/export?${params.toString()}`, '_blank')
+    void downloadAuthedFile(`/api/wrong-book/export?${params.toString()}`, 'wrong-book.xlsx')
   }
 
   const generatePracticeFromWrong = async () => {
@@ -936,7 +937,7 @@ const WrongBookPage: React.FC = () => {
                 const params = new URLSearchParams()
                 if (selectedStudent) params.set('student_username', selectedStudent)
                 const qs = params.toString()
-                window.open(`/api/wrong-book/review-plan/export${qs ? `?${qs}` : ''}`, '_blank')
+                void downloadAuthedFile(`/api/wrong-book/review-plan/export${qs ? `?${qs}` : ''}`, 'review-plan.docx')
               }}>{t('exportWord')}</Button>
               <Button onClick={() => setPlanModal(false)}>{t('close')}</Button>
             </Space>

@@ -1,4 +1,4 @@
-import { downloadBlob } from '../utils/downloadBlob'
+import { downloadBlob, downloadAuthedFile } from '../utils/downloadBlob'
 import React, { useState, useEffect, useRef } from 'react'
 import { Alert, Card, Row, Col, Typography, Spin, Select, Button, Space, Empty, Tabs, Statistic, Tag, Tooltip } from 'antd'
 import { message } from '../utils/feedback'
@@ -414,7 +414,7 @@ const AnalyticsPage: React.FC = () => {
 
   const exportExamExcel = () => {
     if (!selectedExam) return
-    window.open(`/api/export/exam/${selectedExam}`, '_blank')
+    void downloadAuthedFile(`/api/export/exam/${selectedExam}`, 'exam-report.xlsx')
   }
 
   const exportProgressExcel = () => {
@@ -426,7 +426,7 @@ const AnalyticsPage: React.FC = () => {
       params.set('class_name', m ? m[1] : progressClass)
     }
     const qs = params.toString()
-    window.open(`/api/export/progress${qs ? `?${qs}` : ''}`, '_blank')
+    void downloadAuthedFile(`/api/export/progress${qs ? `?${qs}` : ''}`, 'progress.xlsx')
   }
 
   const typeLabel: Record<string, string> = {

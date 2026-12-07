@@ -26,6 +26,8 @@ import { deadlineInfo, friendlyTime } from './dashboard/fmt'
 import { useChartTheme, withAlpha, type ChartColorToken } from './dashboard/chartTheme'
 import { useAutoRefresh } from './dashboard/useAutoRefresh'
 import { message } from '../utils/feedback'
+import { downloadAuthedFile } from '../utils/downloadBlob'
+import { authedFileUrl } from '../api/client'
 import PageHeader from '../components/PageHeader'
 import TaskTodoSkeleton from './TaskTodoSkeleton'
 import './dashboard/dashboard.css'
@@ -881,8 +883,14 @@ const TaskTodoPage: React.FC = () => {
   )
 
   const go = (url: string) => {
-    if (url.startsWith('/api/')) window.open(url, '_blank', 'noopener')
-    else navigate(url)
+    // 导出/作业文件 → 带鉴权下载；课件/练习等 /api/files/ 页面 → 新标签打开（带 token，桌面版也不 401）
+    if (url.startsWith('/api/export/') || url.startsWith('/api/tasks/file/')) {
+      void downloadAuthedFile(url)
+    } else if (url.startsWith('/api/')) {
+      window.open(authedFileUrl(url), '_blank', 'noopener')
+    } else {
+      navigate(url)
+    }
   }
 
   const compact = density === 'compact'

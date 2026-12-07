@@ -272,7 +272,7 @@ const QuestionPreview: React.FC<QuestionPreviewProps> = ({
                 <div style={{ marginTop: 8 }}>
                   <Image.PreviewGroup>
                     <Space wrap>
-                      {record.media_files.map((mf: any, idx: number) => (
+                      {record.media_files.filter((mf: any) => mf?.role !== 'inline').map((mf: any, idx: number) => (
                         mf?.url ? (
                           <Image
                             key={idx}

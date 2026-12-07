@@ -2,6 +2,7 @@ import { studentLabel } from '../utils/studentLabel'
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { Card, Table, Button, Modal, Input, Tag, Space, Checkbox, Alert, Radio, Typography, Spin, Popconfirm, Popover, Tooltip, Collapse, Select, Empty, Dropdown } from 'antd'
 import { message, modalApi } from '../utils/feedback'
+import { downloadAuthedFile } from '../utils/downloadBlob'
 import {
   PlusOutlined, SendOutlined, ReloadOutlined, DeleteOutlined,
   CheckCircleOutlined, EyeOutlined, UndoOutlined,
@@ -346,7 +347,7 @@ const TaskPage: React.FC = () => {
     if (key === 'copy') { openCopy(record); return }
     if (key === 'export') {
       // 复用既有导出端点（/api/export/tasks 支持 task_id，且校验归属）
-      window.open('/api/export/tasks?task_id=' + encodeURIComponent(record.id), '_blank')
+      void downloadAuthedFile('/api/export/tasks?task_id=' + encodeURIComponent(record.id), 'tasks.xlsx')
       return
     }
     if (key === 'end') {

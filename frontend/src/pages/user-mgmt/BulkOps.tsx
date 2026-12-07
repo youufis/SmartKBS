@@ -6,6 +6,7 @@ import React, { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Alert, Button, Card, Checkbox, Input, Modal, Popconfirm, Popover, InputNumber, Progress, Select, Space, Table, Tag, Tooltip, Typography, Upload } from 'antd'
 import { message, modalApi } from '../../utils/feedback'
+import { downloadAuthedFile } from '../../utils/downloadBlob'
 import {
   CheckCircleOutlined, CloseCircleOutlined, DownloadOutlined, QuestionCircleOutlined,
   ReloadOutlined, RiseOutlined, RollbackOutlined, UploadOutlined, WarningOutlined,
@@ -100,7 +101,7 @@ export const ImportUsersModal: React.FC<ImportProps> = ({ open, onClose, onImpor
               <Upload beforeUpload={handleImport} showUploadList={false} accept=".csv">
                 <Button type="primary" icon={<UploadOutlined />}>{t('selectCsv')}</Button>
               </Upload>
-              <Button icon={<DownloadOutlined />} onClick={() => window.open('/api/users/import/template', '_blank')}>
+              <Button icon={<DownloadOutlined />} onClick={() => void downloadAuthedFile('/api/users/import/template', 'import-template.csv')}>
                 {t('downloadTemplate')}
               </Button>
             </Space>

@@ -1,4 +1,10 @@
 {
+  "pmInlineTitle": "Inline images ({{count}})",
+  "pmInlineTip": "These images were inserted into the stem/analysis by the old “Insert image” button and still render. Upload new images with “Upload image” above; deleting one also removes its reference in the text.",
+  "pmInlineTag": "Inline",
+  "pmInlineWhere": "Shown where it was inserted in the stem / reference answer / analysis",
+  "pmDeleteInlineTitle": "Delete this inline image?",
+  "pmDeleteInlineContent": "The Markdown reference to this image ({{name}}) will be removed from the stem/analysis as well. This cannot be undone.",
   "unansweredOneShot": "You cannot change answers after submitting, and it uses one of your attempts.",
   "title": "Exam Center",
   "createExam": "Create Exam",

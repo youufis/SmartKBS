@@ -20,6 +20,8 @@ export interface MediaEntry {
   url?: string
   /** 是否有对应占位符（万相直接配图没有占位符） */
   fromPlaceholder: boolean
+  /** 正文内嵌图（role=inline）：只在配图管理里列出与删除，不再新增 */
+  inline: boolean
 }
 
 /** JSON 字段兼容层：不同接口有的已解析成数组、有的还是 JSON 字符串 */
@@ -64,6 +66,7 @@ export function buildMediaEntries(
       status,
       url,
       fromPlaceholder: true,
+      inline: file?.role === 'inline',
     }
   })
 
@@ -80,6 +83,7 @@ export function buildMediaEntries(
       status: f.exists === false ? 'missing' : 'generated',
       url: f.url,
       fromPlaceholder: false,
+      inline: f.role === 'inline',
     })
   })
   return entries

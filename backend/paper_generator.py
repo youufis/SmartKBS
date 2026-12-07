@@ -695,10 +695,13 @@ def _svg_to_png(svg_content: str, width_cm: float = 6, question_id: Any = 0) -> 
     return None
 
 
-def _embed_media_files(paragraph, media_files: list | str | None, question_id: int):
+def _embed_media_files(paragraph, media_files: list | str | None, question_id: int,
+                       done: set[str] | None = None):
     """在段落后嵌入媒体图片（从已生成的 media_files 中读取）
 
     media_files 格式: [{"key": "img1", "type": "image", "url": "..."}]
+    done: 本题已经嵌过的 URL 集合，跨「配图清单」与「正文引用」共用，
+    同一张图两边都提到时只嵌一遍。
     """
     if not media_files:
         return
@@ -712,26 +715,66 @@ def _embed_media_files(paragraph, media_files: list | str | None, question_id: i
     if not isinstance(media_files, list):
         return
 
+    urls = []
     for mf in media_files:
         if not isinstance(mf, dict):
             continue
-        mtype = mf.get("type", "")
-        if mtype not in ("image",):
+        if mf.get("type", "") != "image":
+            continue
+        # role=inline 是正文 Markdown 引用的登记项：由 _extract_md_images 那条路径嵌图，
+        # 这里再嵌一次就会在同一道题下出现两张一样的图
+        if str(mf.get("role") or "") == "inline":
             continue
         url = mf.get("url", "")
-        if not url:
-            continue
+        if url:
+            urls.append(url)
+    _embed_image_urls(paragraph, urls, question_id, done=done)
 
-        # 尝试定位本地文件
-        image_path = _resolve_media_path(url, question_id)
-        if image_path and image_path.exists():
-            try:
-                run = paragraph.add_run()
-                # 根据图片类型调整最大宽度
-                run.add_picture(str(image_path), width=Cm(8))
-                run.add_break(WD_BREAK.LINE)
-            except Exception as e:
-                logger.warning(f"嵌入媒体图片失败: {url} - {e}")
+
+_MD_IMG_RE = re.compile(r'!\[[^\]]*\]\(\s*([^)\s]+)(?:\s+"[^"]*")?\s*\)')
+
+
+def _extract_md_images(text: str) -> tuple[str, list[str]]:
+    """把正文里的 Markdown 图片摘出来：返回（去掉图片语法后的文本, [url, ...]）。
+
+    「正文内嵌图」是早期插入入口留在题干/解析里的历史数据。Word 里不能把
+    `![说明](url)` 原样印出去，必须先摘掉语法、再按 URL 把图片嵌进本题配图区。
+    """
+    if not text:
+        return text or "", []
+    urls = [m.group(1) for m in _MD_IMG_RE.finditer(text)]
+    if not urls:
+        return text, []
+    cleaned = _MD_IMG_RE.sub("", text)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+    return cleaned, urls
+
+
+def _embed_image_urls(paragraph, urls: list[str], question_id: int,
+                      done: set[str] | None = None) -> int:
+    """按 URL 嵌入图片，返回成功张数；同一张图被多处引用只嵌一次。
+
+    done 可由调用方传入，让同一道题的多个图片来源共用一份「已嵌清单」。
+    """
+    embedded = 0
+    seen: set[str] = done if done is not None else set()
+    for url in urls:
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        # 本题目录找不到时，再按 URL 自带的 id 找一次（跨题引用 / 共享素材）
+        image_path = _resolve_media_path(url, question_id) or _resolve_media_path(url, None)
+        if not image_path or not image_path.exists():
+            logger.info(f"Word 导出跳过定位不到的图片: {url}")
+            continue
+        try:
+            run = paragraph.add_run()
+            run.add_picture(str(image_path), width=Cm(8))
+            run.add_break(WD_BREAK.LINE)
+            embedded += 1
+        except Exception as e:
+            logger.warning(f"嵌入正文图片失败: {url} - {e}")
+    return embedded
 
 
 def _resolve_media_path(url: str, question_id: int) -> Path | None:
@@ -872,13 +915,25 @@ def _create_student_info_table(doc, school_name, exam_title, subject,
     return doc
 
 
-def _render_options(paragraph, options_dict: dict[str, str] | None, doc=None):
+def _render_options(paragraph, options_dict: dict[str, str] | None, doc=None) -> list[str]:
     """在段落中渲染选项（A. xxx    B. xxx    C. xxx    D. xxx）
 
-    支持选项文本中的 LaTeX 公式 $...$
+    支持选项文本中的 LaTeX 公式 $...$。
+    返回选项里摘出来的图片 URL：Word 不能把 `![说明](url)` 原样印出去，
+    调用方要把这些图嵌进本题配图区。
     """
+    image_urls: list[str] = []
     if not options_dict:
-        return
+        return image_urls
+    kept: dict[str, Any] = {}
+    for k, v in options_dict.items():
+        if isinstance(v, str) and "![" in v:
+            text_part, urls = _extract_md_images(v)
+            kept[k] = text_part
+            image_urls.extend(urls)
+        else:
+            kept[k] = v
+    options_dict = kept
     keys = list(options_dict.keys())
     # 每行两个选项
     for i in range(0, len(keys), 2):
@@ -902,6 +957,8 @@ def _render_options(paragraph, options_dict: dict[str, str] | None, doc=None):
             run.font.name = docx_font_body()
             run._element.rPr.rFonts.set(qn('w:eastAsia'), docx_font_body())
             run.font.size = SIZE_OPTION
+
+    return image_urls
 
 
 def _render_true_false_options(paragraph):
@@ -1115,6 +1172,9 @@ def generate_exam_paper(
         for q in group:
             question_number += 1
             q_text = _sanitize_text(q.get("question_text", ""))
+            # 正文内嵌图（早期「插入图片」留下的 Markdown）：先摘掉语法，稍后按 URL 嵌进配图区
+            q_text, stem_urls = _extract_md_images(q_text)
+            answer_urls: list[str] = []
             q_score = float(q.get("question_score", q.get("score", 5)))
             q_options = q.get("options")
             if isinstance(q_options, str):
@@ -1127,7 +1187,8 @@ def generate_exam_paper(
             p_q = _add_paragraph(doc, "", space_before=4, space_after=1)
             if show_answer_key:
                 # 答案卷：题号后标注答案
-                correct = _sanitize_text(q.get("correct_answer", ""))
+                correct, answer_urls = _extract_md_images(
+                    _sanitize_text(q.get("correct_answer", "")))
                 _add_run(p_q, f"{question_number}. ", docx_font_body(), SIZE_QUESTION, bold=True)
                 _render_question_text(p_q, q_text)
                 _add_run(p_q, "  【答案】", docx_font_body(), Pt(11), bold=True, color=COLOR_ANSWER)
@@ -1142,8 +1203,9 @@ def generate_exam_paper(
                          color=COLOR_LIGHT_GRAY)
 
             # 选项渲染
+            option_urls: list[str] = []
             if type_key == "single" or type_key == "multiple":
-                _render_options(p_q, q_options, doc)
+                option_urls = _render_options(p_q, q_options, doc) or []
             elif type_key == "true_false":
                 _render_true_false_options(p_q)
 
@@ -1159,9 +1221,17 @@ def generate_exam_paper(
                     run.add_picture(svg_png, width=Cm(10))
 
             # ── 媒体文件嵌入（已上传的图片） ──
+            # 同一道题里，配图清单与正文引用可能指向同一张图：共用一份已嵌集合去重
+            embedded_urls: set[str] = set()
             media_files = q.get("media_files")
             if media_files:
-                _embed_media_files(p_q, media_files, q.get("id", 0))
+                _embed_media_files(p_q, media_files, q.get("id", 0), done=embedded_urls)
+
+            # 题干 / 选项 / 参考答案里的内嵌图统一嵌到本题配图区，
+            # 否则 Word 里会原样印出 ![说明](/api/files/...) 这种文本
+            inline_urls = list(dict.fromkeys(stem_urls + option_urls + answer_urls))
+            if inline_urls:
+                _embed_image_urls(p_q, inline_urls, q.get("id", 0), done=embedded_urls)
 
             # 简答题留空（仅在学生试卷中）
             if type_key == "short" and not show_answer_key:
@@ -1170,7 +1240,8 @@ def generate_exam_paper(
 
             # 答案卷：显示解析
             if show_answer_key:
-                explanation = _sanitize_text(q.get("explanation", ""))
+                explanation, exp_urls = _extract_md_images(
+                    _sanitize_text(q.get("explanation", "")))
                 if explanation:
                     p_exp = _add_paragraph(doc, "", space_before=1, space_after=2)
                     _add_run(p_exp, "【解析】", docx_font_body(), Pt(10),
@@ -1179,6 +1250,9 @@ def generate_exam_paper(
                     # 答案卷上（题干和选项都走公式渲染，只有解析漏了）
                     _render_question_text(p_exp, explanation,
                                           color=COLOR_EXPLANATION, size=Pt(10))
+                if exp_urls:
+                    p_exp_img = _add_paragraph(doc, "", space_before=1, space_after=2)
+                    _embed_image_urls(p_exp_img, exp_urls, q.get("id", 0), done=embedded_urls)
                 # 知识点
                 kp = _sanitize_text(q.get("knowledge_points", ""))
                 if kp:
@@ -1342,7 +1416,8 @@ def generate_answer_sheet(
             for q in group:
                 question_number += 1
                 # 答题卡格子里放不下公式图片，而且截断会把 $...$ 切成半边 —— 先转可读文本再截
-                q_text = _plain_text(q.get("question_text", ""))[:40]
+                # 内嵌图语法在答题卡格子里既放不下也没意义：摘掉语法只留文字
+                q_text = _plain_text(_extract_md_images(q.get("question_text", ""))[0])[:40]
                 _add_paragraph(doc, f"{question_number}. {q_text}", docx_font_body(), Pt(10),
                                space_before=2, space_after=1)
                 _render_short_answer_lines(doc, 4)
@@ -1354,7 +1429,8 @@ def generate_answer_sheet(
             _add_paragraph(doc, label, docx_font_heading(), SIZE_SECTION, bold=True, space_before=6, space_after=4)
             for q in group:
                 question_number += 1
-                q_text = _plain_text(q.get("question_text", ""))[:40]
+                # 内嵌图语法在答题卡格子里既放不下也没意义：摘掉语法只留文字
+                q_text = _plain_text(_extract_md_images(q.get("question_text", ""))[0])[:40]
                 _add_paragraph(doc, f"{question_number}. {q_text}", docx_font_body(), Pt(10),
                                space_before=2, space_after=1)
                 try:

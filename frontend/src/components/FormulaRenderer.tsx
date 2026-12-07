@@ -594,6 +594,13 @@ const codeComponents: Components = {
   code: ({ node, children, ...rest }) => (
     <code className="formula-code-inline" {...rest}>{children}</code>
   ),
+  // 正文内嵌图（题干/答案里的 ![](...)）：不限宽会把弹窗撑爆，统一压到容器宽度
+  img: ({ node, ...rest }) => (
+    <img
+      {...rest}
+      style={{ maxWidth: '100%', height: 'auto', display: 'block', margin: '8px auto', borderRadius: 4, ...(rest.style || {}) }}
+    />
+  ),
 }
 
 interface FormulaRendererProps {

@@ -135,6 +135,22 @@ const QuestionFormModal: React.FC<Props> = ({
 
   const markDirty = () => setDirty(true)
 
+  /**
+   * 配图面板删掉「正文内嵌图」时，后端会顺手清掉题干/解析里的图片引用。
+   * 表单没被编辑过就同步回显，避免老师拿着旧文案再点一次保存、把已经删掉的引用写回去。
+   * （后端也做了兜底：保存时会剔除指向已删除配图的引用，两边都堵上。）
+   */
+  useEffect(() => {
+    if (!mediaQuestion || dirty || tab !== 'form') return
+    form.setFieldsValue({
+      question_text: mediaQuestion.question_text || '',
+      explanation: mediaQuestion.explanation || '',
+    })
+    if (TEXT_ANSWER.has(String(mediaQuestion.type || ''))) {
+      setRefAnswer(String(mediaQuestion.correct_answer || ''))
+    }
+  }, [mediaQuestion, dirty, tab, form])
+
   const onTypeChange = (v: string) => {
     markDirty()
     if (CHOICE.has(v)) {
@@ -382,7 +398,11 @@ const QuestionFormModal: React.FC<Props> = ({
       )}
 
       {isTextAnswer && (
-        <Form.Item label={t('referenceAnswer')} required extra={t('referenceAnswerTip')}>
+        <Form.Item
+          label={t('referenceAnswer')}
+          required
+          extra={t('referenceAnswerTip')}
+        >
           <TextArea rows={3} value={refAnswer} disabled={readOnly} onChange={(e) => { markDirty(); setRefAnswer(e.target.value) }} />
         </Form.Item>
       )}
@@ -416,7 +436,10 @@ const QuestionFormModal: React.FC<Props> = ({
         style={{ marginBottom: 16 }}
       />
 
-      <Form.Item label={t('explanation')} name="explanation">
+      <Form.Item
+        label={t('explanation')}
+        name="explanation"
+      >
         <TextArea rows={2} placeholder={t('explanation')} />
       </Form.Item>
 

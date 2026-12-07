@@ -6,6 +6,7 @@ import { PointsCell } from '../components/PointsCell'
 import { useParams, useNavigate } from 'react-router-dom'
 import { Card, Row, Col, Statistic, Typography, Spin, Tag, Space, Timeline, Empty, Alert, Button, Select, Table, Modal } from 'antd'
 import { message } from '../utils/feedback'
+import { downloadAuthedFile } from '../utils/downloadBlob'
 import {
   TrophyOutlined, FileAddOutlined, CheckCircleOutlined,
   AuditOutlined, MessageOutlined,
@@ -639,7 +640,7 @@ const PortfolioPage: React.FC = () => {
             <Space style={{ display: 'flex', justifyContent: 'space-between', width: '100%' }}>
               <Button icon={<DownloadOutlined />} onClick={() => {
                 if (!targetUsername) return
-                window.open(`/api/portfolio/${targetUsername}/report/export?${new URLSearchParams({ days: String(reportDays), period: t('portfolio.recentDays', { days: reportDays }) }).toString()}`, '_blank')
+                void downloadAuthedFile(`/api/portfolio/${targetUsername}/report/export?${new URLSearchParams({ days: String(reportDays), period: t('portfolio.recentDays', { days: reportDays }) }).toString()}`, 'portfolio-report.docx')
               }}>{t('portfolio.exportWord')}</Button>
               <Button onClick={() => setReportModal(false)}>{t('cancel')}</Button>
             </Space>

@@ -38,6 +38,8 @@ const MediaDisplay: React.FC<MediaDisplayProps> = ({
   } else if (typeof mediaFiles === 'string') {
     try { files = JSON.parse(mediaFiles) } catch { /* ignore */ }
   }
+  // 正文内嵌图（role=inline）由 FormulaRenderer 按 Markdown 渲染，这里不再重复展示
+  files = files.filter(f => f.role !== 'inline')
 
   const hasSvgFlag = hasSvg === 1
   const hasMediaImages = files.length > 0

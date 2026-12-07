@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Layout, Card, Table, Select, Button, Tag, Space, Typography, Row, Col, Statistic, Tooltip, Spin, Tabs } from 'antd'
 import { message } from '../utils/feedback'
+import { downloadAuthedFile } from '../utils/downloadBlob'
 import {
   ReloadOutlined, TeamOutlined, BookOutlined, CheckCircleOutlined,
   ClockCircleOutlined, StopOutlined, BarChartOutlined, DownloadOutlined,
@@ -129,7 +130,7 @@ const CurriculumProgressPage: React.FC = () => {
       params.set('class_name', m ? m[1] : String(className))
     }
     const qs = params.toString()
-    window.open(`/api/export/progress${qs ? `?${qs}` : ''}`, '_blank')
+    void downloadAuthedFile(`/api/export/progress${qs ? `?${qs}` : ''}`, 'progress.xlsx')
   }
 
   // ── 筛选条件变化时重新加载（仅当用户主动选择过课程） ──

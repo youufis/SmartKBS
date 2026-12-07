@@ -8,6 +8,7 @@ import ResizableModal from '../components/ResizableModal'
 import { previewSrc } from '../api/files'
 import { Layout, Card, Tree, Button, Modal, Form, Input, Select, InputNumber, Tag, Space, Typography, Tooltip, Popconfirm, Row, Col, Spin, Empty, Progress, Collapse, Segmented, Drawer, Grid, Alert, Switch } from 'antd'
 import { message, modalApi } from '../utils/feedback'
+import { downloadAuthedFile } from '../utils/downloadBlob'
 
 const { Sider, Content } = Layout
 import type { DataNode } from 'antd/es/tree'
@@ -2919,7 +2920,7 @@ const CurriculumPage: React.FC = () => {
               <Button icon={<DownloadOutlined />} onClick={() => {
                 if (!lessonPlanData) { message.warning(t('generateLessonPlanFirst')); return }
                 if (!selectedKp) { message.warning(t('noKpSelected')); return }
-                window.open(`/api/curriculum/ai-lesson-plan/${selectedKp.id}/export`, '_blank')
+                void downloadAuthedFile(`/api/curriculum/ai-lesson-plan/${selectedKp.id}/export`, 'lesson-plan.docx')
               }}>{t('exportWord')}</Button>
               <Button onClick={() => setLessonPlanModal(false)}>{t('close')}</Button>
             </Space>
