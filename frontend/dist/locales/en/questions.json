@@ -1,4 +1,9 @@
 {
+  "inlineImageCount": "Inline {{count}}",
+  "manualUploadOrDrop": "Or drop images straight into this panel",
+  "dropImageOnly": "Please drop image files (jpg/png/gif/webp/bmp)",
+  "manualUploadImage": "Upload image",
+  "manualUploadHint": "Upload an image manually (no AI). jpg/png/gif/webp/bmp, up to 5MB each",
   "qualityFilter": "Quality",
   "qualityNoExplanation": "No explanation",
   "qualityNoMedia": "No media",
