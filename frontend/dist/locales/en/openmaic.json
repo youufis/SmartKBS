@@ -238,5 +238,9 @@
   "kbPrevDocs": "{{first}}… and {{n}} docs",
   "dupToast": "This requirement was just submitted and is generating — no extra daily quota was used",
   "matOverCap": "{{n}} attachments already queued; with enhancement on the cap is {{cap}} (the digest takes 1 slot). Remove {{drop}} first",
-  "kbStOff": "Enhancement off"
+  "kbStOff": "Enhancement off",
+  "headerSub": "OpenMAIC cloud engine · generate interactive lessons from one prompt, then share them with students",
+  "quickStartHint": "Pick a template to fill in the brief",
+  "activeN": "{{n}} generating",
+  "autoRefresh": "Progress refreshes automatically"
 }
