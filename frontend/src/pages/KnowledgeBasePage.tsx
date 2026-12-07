@@ -14,6 +14,7 @@ import {
 import { kbApi } from '../api/kb'
 import type { FolderReorderItem, KbDoc, KbStats } from '../api/kb'
 import AiRuntimeChips from '../components/AiRuntimeChips'
+import PageHeader from '../components/PageHeader'
 import { useAiRuntimeStore } from '../stores/aiRuntimeStore'
 
 const EXT_OK_FALLBACK = ['.md', '.txt', '.docx', '.pdf']
@@ -1173,7 +1174,12 @@ export default function KnowledgeBasePage() {
 
   if (disabled) {
     return (
-      <div style={{ padding: 16 }}>
+      <div>
+        <PageHeader
+          icon={<DatabaseOutlined />}
+          title={t('title')}
+          subtitle={t('pageSub', '教材、讲义、试题统一入库，检索与互动课堂都从这里取资料')}
+        />
         <Card>
           <Alert type="warning" showIcon title={t('disabledTitle')} description={t('disabledHint')} />
         </Card>
@@ -1182,7 +1188,69 @@ export default function KnowledgeBasePage() {
   }
 
   return (
-    <div style={{ padding: 16 }}>
+    <div>
+      <PageHeader
+        icon={<DatabaseOutlined />}
+        title={t('title')}
+        subtitle={t('pageSub', '教材、讲义、试题统一入库，检索与互动课堂都从这里取资料')}
+        extra={(
+          <>
+            <AiRuntimeChips density="compact" />
+            <Button type="primary" icon={<CloudUploadOutlined />}
+              onClick={() => { setUploadFolder(folderId === 'all' ? 'none' : folderId); setUploadOpen(true) }}>
+              {t('upload')}
+            </Button>
+            {!isAdmin && (
+              <Button icon={<SearchOutlined />} onClick={() => { setTestOpen(true); setTestRes(null) }}>{t('menuTest')}</Button>
+            )}
+            {isAdmin && (
+              <Dropdown
+                menu={{
+                  items: [
+                    { key: 'test', label: t('menuTest') },
+                    { key: 'refill', label: t('menuRefill'), disabled: refillBusy },
+                    { key: 'rebuild', label: t('menuRebuild') },
+                  ],
+                  onClick: ({ key }) => {
+                    if (key === 'test') { setTestOpen(true); setTestRes(null) }
+                    if (key === 'refill') doRefill()
+                    if (key === 'rebuild') setRebuildOpen(true)
+                  },
+                }}
+              >
+                <Button icon={<SettingOutlined />}>{t('maintenance')}</Button>
+              </Dropdown>
+            )}
+          </>
+        )}
+      >
+        {(localVecPending || vecGap > 0) && (
+          <Space wrap size={12}>
+            {localVecPending && (
+              <Tooltip title={t('localChannelHint', { model: localEmbedModel })} styles={{ root: { maxWidth: 380, lineHeight: 1.7 } }}>
+                {/* 可聚焦：键盘 Tab 到它也能看到同一份说明 */}
+                <span tabIndex={0} style={{ fontSize: 12, color: 'var(--text-secondary)', cursor: 'default', whiteSpace: 'nowrap' }}>
+                  <InfoCircleOutlined style={{ marginInlineEnd: 4 }} />{t('localChannelPending')}
+                </span>
+              </Tooltip>
+            )}
+            {vecGap > 0 && (
+              <Tooltip title={t('vecGapAlert', { n: vecGap })} styles={{ root: { maxWidth: 380, lineHeight: 1.7 } }}>
+                <span tabIndex={0} style={{ fontSize: 12, color: token.colorWarningText, cursor: 'default', whiteSpace: 'nowrap' }}>
+                  <ExclamationCircleOutlined style={{ marginInlineEnd: 4 }} />{t('vecGapInline', { n: vecGap })}
+                </span>
+              </Tooltip>
+            )}
+            {vecGap > 0 && isAdmin && (
+              <Button size="small" type="link" loading={refillBusy} onClick={doRefill}
+                style={{ paddingInline: 2, fontSize: 12, color: token.colorWarningText }}>
+                {t('vecGapAction')}
+              </Button>
+            )}
+          </Space>
+        )}
+      </PageHeader>
+
       <Row gutter={[12, 12]} align="stretch">
         <Col xs={12} md={6}>
           <Card size="small" style={{ height: '100%' }}>
@@ -1242,65 +1310,7 @@ export default function KnowledgeBasePage() {
         </Col>
       </Row>
 
-      <Card
-        style={{ marginTop: 12 }}
-        title={
-          <Space wrap>
-            <DatabaseOutlined />{t('title')}
-            <AiRuntimeChips density="compact" />
-            {localVecPending && (
-              <Tooltip title={t('localChannelHint', { model: localEmbedModel })} styles={{ root: { maxWidth: 380, lineHeight: 1.7 } }}>
-                {/* 可聚焦：键盘 Tab 到它也能看到同一份说明 */}
-                <span tabIndex={0} style={{ fontSize: 12, color: 'var(--text-secondary)', cursor: 'default', whiteSpace: 'nowrap' }}>
-                  <InfoCircleOutlined style={{ marginInlineEnd: 4 }} />{t('localChannelPending')}
-                </span>
-              </Tooltip>
-            )}
-            {vecGap > 0 && (
-              <Tooltip title={t('vecGapAlert', { n: vecGap })} styles={{ root: { maxWidth: 380, lineHeight: 1.7 } }}>
-                <span tabIndex={0} style={{ fontSize: 12, color: token.colorWarningText, cursor: 'default', whiteSpace: 'nowrap' }}>
-                  <ExclamationCircleOutlined style={{ marginInlineEnd: 4 }} />{t('vecGapInline', { n: vecGap })}
-                </span>
-              </Tooltip>
-            )}
-            {vecGap > 0 && isAdmin && (
-              <Button size="small" type="link" loading={refillBusy} onClick={doRefill}
-                style={{ paddingInline: 2, fontSize: 12, color: token.colorWarningText }}>
-                {t('vecGapAction')}
-              </Button>
-            )}
-          </Space>
-        }
-        extra={
-          <Space>
-            <Button type="primary" icon={<CloudUploadOutlined />}
-              onClick={() => { setUploadFolder(folderId === 'all' ? 'none' : folderId); setUploadOpen(true) }}>
-              {t('upload')}
-            </Button>
-            {!isAdmin && (
-              <Button icon={<SearchOutlined />} onClick={() => { setTestOpen(true); setTestRes(null) }}>{t('menuTest')}</Button>
-            )}
-            {isAdmin && (
-              <Dropdown
-                menu={{
-                  items: [
-                    { key: 'test', label: t('menuTest') },
-                    { key: 'refill', label: t('menuRefill'), disabled: refillBusy },
-                    { key: 'rebuild', label: t('menuRebuild') },
-                  ],
-                  onClick: ({ key }) => {
-                    if (key === 'test') { setTestOpen(true); setTestRes(null) }
-                    if (key === 'refill') doRefill()
-                    if (key === 'rebuild') setRebuildOpen(true)
-                  },
-                }}
-              >
-                <Button icon={<SettingOutlined />}>{t('maintenance')}</Button>
-              </Dropdown>
-            )}
-          </Space>
-        }
-      >
+      <Card style={{ marginTop: 16 }}>
         <Tabs
           activeKey={tab}
           onChange={setTab}

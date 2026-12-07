@@ -21,6 +21,7 @@ import type { OpenmaicClassroom, OpenmaicKbInfo, OpenmaicKbPreview, OpenmaicMate
 import ArchiveReader from '../components/openmaic/ArchiveReader'
 import RequirementAssistModal from '../components/openmaic/RequirementAssistModal'
 import ImportCloudModal from '../components/openmaic/ImportCloudModal'
+import PageHeader from '../components/PageHeader'
 
 const { Paragraph, Text } = Typography
 
@@ -418,25 +419,50 @@ export default function OpenMaicPage() {
   const activeCount = rows.filter(r => r.status === 'queued' || r.status === 'running').length
 
   return (
-    <div style={{ padding: 16 }}>
-      <Space align="center" style={{ marginBottom: 12 }} wrap>
-        <RobotOutlined style={{ fontSize: 20, color: '#1677ff' }} />
-        <Text strong style={{ fontSize: 18 }}>{t('title', '互动课堂')}</Text>
-        {statusPill()}
-        {status?.enabled && (
-          <Tooltip title={t('quotaTip', 'OpenMAIC 云端按访问码限额，每日重置')}>
-            <Tag>{t('quota', '今日 {{used}}/{{limit}}', { used: status.today_used, limit: status.today_limit })}</Tag>
-          </Tooltip>
+    <div>
+      <PageHeader
+        icon={<RobotOutlined />}
+        title={t('title', '互动课堂')}
+        subtitle={t('headerSub', 'OpenMAIC 云端引擎 · 一句话生成互动课件，登记后即可共享给学生')}
+        extra={(
+          <>
+            {statusPill()}
+            {status?.enabled && (
+              <Tooltip title={t('quotaTip', 'OpenMAIC 云端按访问码限额，每日重置')}>
+                <Tag style={{ marginInlineEnd: 0 }}>{t('quota', '今日 {{used}}/{{limit}}', { used: status.today_used, limit: status.today_limit })}</Tag>
+              </Tooltip>
+            )}
+            <Button icon={<ReloadOutlined />} onClick={refresh}>{t('refresh', '刷新')}</Button>
+            <Tooltip title={t('syncViewsTip', '汇总学生访问次数（本地入口日志为主，云端参考值一并更新）')}>
+              <Button type="text" icon={<SyncOutlined spin={syncing} />} onClick={doSync} aria-label={t('syncViews', '刷新访问统计')} />
+            </Tooltip>
+            <Tooltip title={t('impTip', '把在 open.maic.chat 里已经做好的课登记进来，就能在本页打开、存档、共享给学生；不占生成额度')}>
+              <Button icon={<CloudDownloadOutlined />} onClick={() => setImportOpen(true)}
+                disabled={!status?.enabled || !status?.configured}>{t('impBtn2', '导入云端课程')}</Button>
+            </Tooltip>
+          </>
         )}
-        <Button size="small" icon={<ReloadOutlined />} onClick={refresh}>{t('refresh', '刷新')}</Button>
-        <Tooltip title={t('impTip', '把在 open.maic.chat 里已经做好的课登记进来，就能在本页打开、存档、共享给学生；不占生成额度')}>
-          <Button size="small" icon={<CloudDownloadOutlined />} onClick={() => setImportOpen(true)}
-            disabled={!status?.enabled || !status?.configured}>{t('impBtn2', '导入云端课程')}</Button>
-        </Tooltip>
-        <Tooltip title={t('syncViewsTip', '汇总学生访问次数（本地入口日志为主，云端参考值一并更新）')}>
-          <Button size="small" type="text" icon={<SyncOutlined spin={syncing} />} onClick={doSync} aria-label={t('syncViews', '刷新访问统计')} />
-        </Tooltip>
-      </Space>
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <Segmented
+            value={listStatus}
+            onChange={v => { setListStatus(String(v)); setListPage(1) }}
+            options={[
+              { value: '', label: t('fAll', '全部') },
+              { value: 'active', label: t('fActive', '进行中') },
+              { value: 'succeeded', label: t('fDone', '已完成') },
+              { value: 'failed', label: t('fFailed', '失败') },
+            ]}
+          />
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            {t('totalN', '共 {{n}} 条', { n: total })}
+            {activeCount > 0 ? ` · ${t('activeN', '{{n}} 个生成中', { n: activeCount })}` : ''}
+          </Text>
+          <Text type="secondary" style={{ fontSize: 12, marginLeft: 'auto' }}>
+            {t('autoRefresh', '生成进度自动刷新')}
+          </Text>
+        </div>
+      </PageHeader>
 
       {!status?.enabled && (
         <Alert type="info" showIcon style={{ marginBottom: 12 }}
@@ -447,8 +473,17 @@ export default function OpenMaicPage() {
 
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         <div style={{ flex: '1 1 340px', minWidth: 320, maxWidth: 520 }}>
-          <Card size="small" title={t('newTask', '新建互动课堂')}>
+          <Card size="small" style={{ borderRadius: 10 }}
+            title={(
+              <Space size={8}>
+                <ThunderboltOutlined style={{ color: 'var(--primary-color)' }} />
+                <span>{t('newTask', '新建互动课堂')}</span>
+              </Space>
+            )}>
             <Space direction="vertical" style={{ width: '100%' }}>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: -2 }}>
+                {t('quickStartHint', '选一个模板，填入需求骨架')}
+              </div>
               <Space wrap size={4}>
                 {TEMPLATES.map(tp => (
                   <Tag key={tp.key} style={{ cursor: 'pointer' }} color="blue"
@@ -576,19 +611,8 @@ export default function OpenMaicPage() {
         </div>
 
         <div style={{ flex: '2 1 460px', minWidth: 340 }}>
-          <Segmented
-            style={{ marginBottom: 10 }}
-            value={listStatus}
-            onChange={v => { setListStatus(String(v)); setListPage(1) }}
-            options={[
-              { value: '', label: t('fAll', '全部') },
-              { value: 'active', label: t('fActive', '进行中') },
-              { value: 'succeeded', label: t('fDone', '已完成') },
-              { value: 'failed', label: t('fFailed', '失败') },
-            ]}
-          />
           {total === 0 && (
-            <Card size="small">
+            <Card size="small" style={{ borderRadius: 10 }}>
               <Empty description={t('empty', '还没有课堂任务')} />
               <Paragraph type="secondary" style={{ textAlign: 'center', fontSize: 12, marginBottom: 0 }}>
                 {t('flowHint', '流程：写需求 → 云端生成 → 登记到我的资源 → 在资源中心共享给学生或绑定课程知识点')}
@@ -601,7 +625,7 @@ export default function OpenMaicPage() {
                 : r.scenes_total ? Math.round(((r.scenes_done || 0) / r.scenes_total) * 100)
                 : r.status === 'queued' ? 3 : 10
               return (
-                <Card key={r.id} size="small" style={{ width: '100%' }}
+                <Card key={r.id} size="small" style={{ width: '100%', borderRadius: 10 }}
                   title={
                     <Space>
                       <Tag color={r.status === 'succeeded' ? 'green' : r.status === 'failed' ? 'red'

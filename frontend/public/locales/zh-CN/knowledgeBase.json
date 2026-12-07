@@ -175,5 +175,6 @@
   "vecChanLocal": "本地",
   "vecChanDocs": "{{n}} 篇",
   "statChunksSub": "单次检索注入上限 {{n}} 字",
-  "pagesUnit": "页"
+  "pagesUnit": "页",
+  "pageSub": "教材、讲义、试题统一入库，检索与互动课堂都从这里取资料"
 }

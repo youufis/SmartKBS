@@ -238,5 +238,9 @@
   "kbPrevDocs": "《{{first}}》等 {{n}} 篇",
   "dupToast": "这条需求刚刚已经提交过了，云端正在生成中，没有重复扣额度",
   "matOverCap": "附件已有 {{n}} 个，开启增强后最多带 {{cap}} 个（资料包占 1 槽），请先去掉 {{drop}} 个",
-  "kbStOff": "未启用增强"
+  "kbStOff": "未启用增强",
+  "headerSub": "OpenMAIC 云端引擎 · 一句话生成互动课件，登记后即可共享给学生",
+  "quickStartHint": "选一个模板，填入需求骨架",
+  "activeN": "{{n}} 个生成中",
+  "autoRefresh": "生成进度自动刷新"
 }
