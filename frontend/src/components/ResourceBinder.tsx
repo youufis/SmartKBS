@@ -15,6 +15,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Checkbox, Empty, Input, Modal, Pagination, Segmented, Space, Spin, Tag, Tooltip, Typography } from 'antd'
 import { message } from '../utils/feedback'
+import { authedFileUrl } from '../api/client'
+import FilePreviewModal, { type PreviewFile } from './FilePreviewModal'
 import {
   AppstoreOutlined, BarsOutlined, ClearOutlined, MenuUnfoldOutlined,
   PlusOutlined, ReloadOutlined, SearchOutlined, StarFilled,
@@ -400,10 +402,13 @@ const ResourceBinder: React.FC<ResourceBinderProps> = ({ kpId, kpName, open, onC
     })
   }
 
+  /** 网页/文件类资源统一应用内预览（window.open 在桌面版会跳系统浏览器且没有登录态） */
+  const [previewFile, setPreviewFile] = useState<PreviewFile | null>(null)
+
   const openResource = (r: CurriculumResource) => {
     if (!r.resource_url) return
     const isFile = r.resource_type === 'html' || r.resource_type === 'download'
-    if (isFile) window.open(r.resource_url, '_blank', 'noopener')
+    if (isFile) setPreviewFile({ url: authedFileUrl(r.resource_url), name: r.resource_name || '' })
     else navigate(r.resource_url)
   }
 
@@ -882,7 +887,11 @@ const ResourceBinder: React.FC<ResourceBinderProps> = ({ kpId, kpName, open, onC
             </div>
           </div>
         </>
-      )}    </Modal>
+      )}
+
+      {/* 网页/文件类资源的应用内预览弹窗（PDF 走 pdf.js，office 提示下载） */}
+      <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} storageKey="smartkb_preview_bind_v1" />
+    </Modal>
   )
 }
 

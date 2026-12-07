@@ -4,6 +4,8 @@ import { message } from '../utils/feedback'
 import { ReloadOutlined } from '@ant-design/icons'
 import { getFileIcon } from '../utils/fileIcon'
 import * as resourcesApi from '../api/resources'
+import { authedFileUrl } from '../api/client'
+import FilePreviewModal, { type PreviewFile } from '../components/FilePreviewModal'
 import type { ResourceFile } from '../types'
 import { useTranslation } from 'react-i18next'
 
@@ -22,6 +24,8 @@ const ResourceCategoryPage: React.FC<{ subdir: string; title?: string }> = ({ su
   const displayTitle = title || CATEGORY_MAP[subdir] || subdir
   const [files, setFiles] = useState<ResourceFile[]>([])
   const [loading, setLoading] = useState(false)
+  /** 统一预览弹窗：以前是 <a target="_blank">，桌面版会跳系统浏览器且没有登录态 */
+  const [previewFile, setPreviewFile] = useState<PreviewFile | null>(null)
 
   const loadData = async () => {
     setLoading(true)
@@ -56,10 +60,12 @@ const ResourceCategoryPage: React.FC<{ subdir: string; title?: string }> = ({ su
               <Card.Meta
                 avatar={getFileIcon(f.url_path || f.name, { fontSize: 18})}
                 title={
-                  <a href={fileUrl} target="_blank" rel="noreferrer"
-                    style={{ wordBreak: 'break-all', whiteSpace: 'normal' }}>
+                  <Typography.Text
+                    style={{ wordBreak: 'break-all', whiteSpace: 'normal', cursor: 'pointer', color: '#1677ff' }}
+                    onClick={() => setPreviewFile({ url: authedFileUrl(fileUrl), name: f.display_name || f.name })}
+                  >
                     {f.display_name}
-                  </a>
+                  </Typography.Text>
                 }
               />
             </Card>
@@ -68,6 +74,7 @@ const ResourceCategoryPage: React.FC<{ subdir: string; title?: string }> = ({ su
           {files.length === 0 && <Typography.Text type="secondary">{t('noFiles')}</Typography.Text>}
         </div>
       </Space>
+      <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} storageKey="smartkb_preview_category_v1" />
     </Layout>
   )
 }

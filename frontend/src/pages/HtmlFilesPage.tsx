@@ -15,10 +15,10 @@ import KindTag from '../components/KindTag'
 import { useTranslation } from 'react-i18next'
 import PageHeader from '../components/PageHeader'
 import ResizableModal from '../components/ResizableModal'
-import { previewSrc } from '../api/files'
+import FilePreview from '../components/FilePreview'
 
 const HtmlFilesPage: React.FC = () => {
-  const { t } = useTranslation(['menu', 'curriculum'])
+  const { t } = useTranslation(['menu', 'curriculum', 'common'])
   const { token } = theme.useToken()
   const user = useAuthStore((s) => s.user)
   const isAdminOrTeacher = user?.role === 'admin' || user?.role === 'teacher'
@@ -859,19 +859,14 @@ const HtmlFilesPage: React.FC = () => {
         footer={
           <Space>
             <a href={previewRes?.url} download style={{ textDecoration: 'none' }}>
-              <Button icon={<DownloadOutlined />}>{t('curriculum:cyDownloadCourseware')}</Button>
+              <Button icon={<DownloadOutlined />}>{t('common:download')}</Button>
             </a>
             <Button onClick={() => setPreviewRes(null)}>{t('curriculum:cyClose')}</Button>
           </Space>
         }
       >
         {previewRes && (
-          <iframe
-            src={previewSrc(previewRes.url)}
-            sandbox="allow-scripts allow-forms allow-popups allow-modals allow-same-origin"
-            style={{ width: '100%', height: '100%', border: 'none' }}
-            title={previewRes.name}
-          />
+          <FilePreview url={previewRes.url} name={previewRes.name} />
         )}
       </ResizableModal>
     </Layout>

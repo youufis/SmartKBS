@@ -113,8 +113,6 @@ whiteboard_assets/
 chat_assets/
 # 互动课堂（OpenMAIC 插件）云端产物正文归档目录
 openmaic_assets/
-# 研学伙伴（DeepTutor 插件）任务产物目录
-dt_assets/
 
 # ── 开发期验证产物（活动重置功能调试用） ──
 .playwright-mcp/

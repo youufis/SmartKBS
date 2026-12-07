@@ -641,7 +641,7 @@ const ClassQuestionPage: React.FC = () => {
                   </Text>
                   {/* 同上：流水里的题干也常带 LaTeX，用 CSS 截断 + 公式渲染（antd ellipsis 只吃纯字符串） */}
                   <div
-                    title={r.question_text}
+                    title={(r.question_text || '').replace(/!\[[^\]]*\]\([^)]*\)/g, '[图片]')}
                     style={{ flex: 1, fontSize: 13, overflow: 'hidden',
                              textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                              color: 'var(--text-secondary, #595959)' }}

@@ -1,4 +1,5 @@
 {
+  "preview": "预览",
   "group_docx": "文档导出",
   "field_DOCX_FONT_BODY": "Word/Excel 正文字体",
   "field_DOCX_FONT_BODY_desc": "导出 Word/Excel 的中文正文与表格字体（Word 西文配对 Times New Roman）；CSV 为纯文本不含字体信息，跟随打开软件默认；改后重新导出即生效",

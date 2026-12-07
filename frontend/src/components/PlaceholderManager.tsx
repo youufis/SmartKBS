@@ -16,12 +16,13 @@
  */
 import { useTranslation } from 'react-i18next'
 import React, { useCallback, useMemo, useState } from 'react'
-import { Card, Button, Upload, Space, Tag, Spin, Image, Empty, Alert } from 'antd'
-import { message } from '../utils/feedback'
+import { Card, Button, Upload, Space, Tag, Spin, Image, Empty, Alert, Typography } from 'antd'
+import { message, modalApi } from '../utils/feedback'
 import {
   UploadOutlined, ReloadOutlined, DeleteOutlined, PictureOutlined, ExclamationCircleOutlined,
 } from '@ant-design/icons'
 import SVGViewer from './SVGViewer'
+import { authedFileUrl } from '../api/client'
 import { buildMediaEntries, type MediaEntry } from '../utils/mediaEntries'
 import type { MediaFile, MediaPlaceholder } from '../types'
 
@@ -79,8 +80,11 @@ const PlaceholderManager: React.FC<PlaceholderManagerProps> = ({
     () => buildMediaEntries(placeholders, mediaFiles),
     [placeholders, mediaFiles],
   )
+  // 正文内嵌图（历史遗留）与题干下方配图分开管理：前者只能删，不能再"生成"
+  const blockEntries = useMemo(() => entries.filter(e => !e.inline), [entries])
+  const inlineEntries = useMemo(() => entries.filter(e => e.inline), [entries])
   // "全部重试"只针对明确失败/文件丢失的条目：待配图是教师还没决定要不要生成，不该顺手烧配额
-  const retryableKeys = entries
+  const retryableKeys = blockEntries
     .filter(e => e.fromPlaceholder && (e.status === 'failed' || e.status === 'missing'))
     .map(e => e.key)
 
@@ -112,7 +116,8 @@ const PlaceholderManager: React.FC<PlaceholderManagerProps> = ({
   }, [handleGenerateMedia, onGenerateMedia, retryableKeys, t])
 
   const showSvgSection = hasSvg === 1 || !!onRegenerateSVG
-  const showImageSection = entries.length > 0
+  const showImageSection = blockEntries.length > 0
+  const showInlineSection = inlineEntries.length > 0
 
   // 进度条：异步生图（后台任务）时显示，没有它教师只能盯着转圈猜进行到哪一步
   const progressLine = progressText ? (
@@ -126,7 +131,7 @@ const PlaceholderManager: React.FC<PlaceholderManagerProps> = ({
     </div>
   ) : null
 
-  if (!showSvgSection && !showImageSection) {
+  if (!showSvgSection && !showImageSection && !showInlineSection) {
     return (
       <div>
         {progressLine}
@@ -134,6 +139,63 @@ const PlaceholderManager: React.FC<PlaceholderManagerProps> = ({
       </div>
     )
   }
+
+  /** 删除正文内嵌图：会同时清掉题干/解析里的 Markdown 引用，必须先说清楚 */
+  const confirmDeleteInline = (entry: MediaEntry) => {
+    if (!onDeleteMedia) return
+    modalApi.confirm({
+      title: t('pmDeleteInlineTitle'),
+      content: t('pmDeleteInlineContent', { name: entry.description || entry.key }),
+      okText: t('pmDelete'),
+      okButtonProps: { danger: true },
+      cancelText: t('cancel'),
+      onOk: () => onDeleteMedia(entry.key),
+    })
+  }
+
+  /** 渲染一条正文内嵌图：只给预览与删除，不给 AI 生成/上传替换 */
+  const renderInlineItem = (entry: MediaEntry) => (
+    <div
+      key={entry.key}
+      style={{
+        display: 'flex', alignItems: 'flex-start', gap: 12, padding: 8,
+        border: '1px solid #f0f0f0', borderRadius: 6, background: '#fafafa',
+      }}
+    >
+      <div style={{ width: 120, height: 90, overflow: 'hidden', borderRadius: 4, flexShrink: 0 }}>
+        {entry.url ? (
+          <Image
+            src={authedFileUrl(entry.url)}
+            alt={entry.description}
+            style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+            preview={{ mask: t('preview') }}
+          />
+        ) : (
+          <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-tertiary)' }}>
+            <PictureOutlined style={{ fontSize: 22 }} />
+          </div>
+        )}
+      </div>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontWeight: 500, marginBottom: 4, wordBreak: 'break-word' }}>
+          {entry.description?.slice(0, 60)}{entry.description?.length > 60 ? '...' : ''}
+        </div>
+        <Space size={4} wrap style={{ marginBottom: 4 }}>
+          <Tag color="purple">{t('pmInlineTag')}</Tag>
+        </Space>
+        <div>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('pmInlineWhere')}</Typography.Text>
+        </div>
+        <Space size={4} wrap style={{ marginTop: 6 }}>
+          {onDeleteMedia && (
+            <Button size="small" danger icon={<DeleteOutlined />} onClick={() => confirmDeleteInline(entry)}>
+              {t('pmDelete')}
+            </Button>
+          )}
+        </Space>
+      </div>
+    </div>
+  )
 
   /** 渲染单条配图条目 */
   const renderMediaItem = (entry: MediaEntry) => {
@@ -161,7 +223,7 @@ const PlaceholderManager: React.FC<PlaceholderManagerProps> = ({
         <div style={{ width: 120, height: 90, overflow: 'hidden', borderRadius: 4, flexShrink: 0 }}>
           {url && !isMissing ? (
             <Image
-              src={url}
+              src={authedFileUrl(url)}
               alt={entry.description}
               style={{ width: '100%', height: '100%', objectFit: 'contain' }}
               preview={{ mask: t('preview') }}
@@ -284,7 +346,7 @@ const PlaceholderManager: React.FC<PlaceholderManagerProps> = ({
       {showImageSection && (
         <Card
           size="small"
-          title={t('pmPhotoWithCount', { count: entries.length })}
+          title={t('pmPhotoWithCount', { count: blockEntries.length })}
           extra={
             onGenerateMedia && retryableKeys.length > 0 ? (
               <Button size="small" icon={<ReloadOutlined />} onClick={handleRetryAll}>
@@ -293,7 +355,7 @@ const PlaceholderManager: React.FC<PlaceholderManagerProps> = ({
             ) : undefined
           }
         >
-          {entries.some(e => e.status === 'missing') && (
+          {blockEntries.some(e => e.status === 'missing') && (
             <Alert
               type="warning"
               showIcon
@@ -302,7 +364,26 @@ const PlaceholderManager: React.FC<PlaceholderManagerProps> = ({
             />
           )}
           <Space orientation="vertical" style={{ width: '100%' }}>
-            {entries.map(renderMediaItem)}
+            {blockEntries.map(renderMediaItem)}
+          </Space>
+        </Card>
+      )}
+
+      {/* 正文内嵌图（旧入口遗留）：统一在这里看到并删除，新图请一律用上面的「上传图片」 */}
+      {showInlineSection && (
+        <Card
+          size="small"
+          title={t('pmInlineTitle', { count: inlineEntries.length })}
+          style={{ marginTop: 12 }}
+        >
+          <Alert
+            type="info"
+            showIcon
+            style={{ marginBottom: 8 }}
+            message={t('pmInlineTip')}
+          />
+          <Space orientation="vertical" style={{ width: '100%' }}>
+            {inlineEntries.map(renderInlineItem)}
           </Space>
         </Card>
       )}

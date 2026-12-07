@@ -188,6 +188,8 @@ export interface MediaFile {
   key: string;
   type: 'image' | 'video' | 'audio';
   url: string;
+  /** 仅服务正文内嵌图的标记（不进配图面板、不在题干下重复渲染） */
+  role?: string;
   /** 后端读接口附带：图片文件是否还在磁盘上（false = 记录在但文件已丢失） */
   exists?: boolean;
   alt?: string;

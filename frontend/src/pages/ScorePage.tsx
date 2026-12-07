@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import { Card, Select, Table, Button, Statistic, Row, Col, Space, Typography, Divider, Tooltip, Alert, Drawer, Input, InputNumber, Modal, Spin, Empty, Popconfirm, Tag } from 'antd'
 import { message } from '../utils/feedback'
+import { downloadAuthedFile } from '../utils/downloadBlob'
 import {
   PlusOutlined, MinusOutlined, TrophyOutlined,
   ReloadOutlined, BarChartOutlined, TeamOutlined,
@@ -596,7 +597,7 @@ const ScorePage: React.FC = () => {
               <Tooltip title={t('exportExcel')}>
                 <Button icon={<DownloadOutlined />} onClick={() => {
                   const params = new URLSearchParams({ teacher: currentTeacher, grade, cls })
-                  window.open(`/api/export/scores?${params.toString()}`, '_blank')
+                  void downloadAuthedFile(`/api/export/scores?${params.toString()}`, 'scores.xlsx')
                 }} disabled={!cls} />
               </Tooltip>
             </Space>

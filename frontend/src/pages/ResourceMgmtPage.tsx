@@ -3,7 +3,8 @@ import { Layout, Card, Space, Button, Table, Modal, Typography, Dropdown, Toolti
 import { message, modalApi } from '../utils/feedback'
 import { UploadOutlined, DeleteOutlined, ReloadOutlined, FolderOutlined, FolderOpenOutlined, EditOutlined, SearchOutlined, AppstoreOutlined, UnorderedListOutlined, BulbOutlined, LoadingOutlined, EyeOutlined } from '@ant-design/icons'
 import * as resourcesApi from '../api/resources'
-import apiClient from '../api/client'
+import apiClient, { authedFileUrl } from '../api/client'
+import FilePreviewModal, { type PreviewFile } from '../components/FilePreviewModal'
 import type { TreeNode } from '../types'
 import KindTag from '../components/KindTag'
 import RenderTag from '../components/RenderTag'
@@ -486,6 +487,8 @@ const ResourceMgmtPage: React.FC = () => {
 
   // ── 视图切换 & 搜索 ──
   const [viewMode, setViewMode] = useState<'tree' | 'grid'>('tree')
+  /** 统一预览弹窗：PDF / 图片 / 音视频 / 文本在应用内看，不再 window.open（桌面版会跳系统浏览器且没有登录态） */
+  const [previewFile, setPreviewFile] = useState<PreviewFile | null>(null)
   const [searchText, setSearchText] = useState('')
   const [kindFilter, setKindFilter] = useState<string[]>([])
   const [timeFilter, setTimeFilter] = useState<'all' | '7d' | '30d' | 'semester' | 'custom'>('all')
@@ -776,7 +779,7 @@ const ResourceMgmtPage: React.FC = () => {
                           title: t('resource.colName'), dataIndex: 'title', key: 'title',
                           render: (name: string, node: any) => node.isLeaf ? (
                             <Space style={{ cursor: 'pointer' }}
-                              onClick={() => window.open('/api/files/' + username + '/html/' + node.key, '_blank')}>
+                              onClick={() => setPreviewFile({ url: authedFileUrl('/api/files/' + username + '/html/' + node.key), name })}>
                               {getFileIcon(name)}
                               <Tooltip title={name}>
                                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block', maxWidth: 380, verticalAlign: 'bottom' }}>{name}</span>
@@ -840,7 +843,7 @@ const ResourceMgmtPage: React.FC = () => {
                       {gridFiles.slice((gridPage - 1) * GRID_PAGE_SIZE, gridPage * GRID_PAGE_SIZE).map((file) => (
                         <Card
                           key={file.path}
-                          onClick={() => window.open(`/api/files/${username}/html/${file.path}`, '_blank')}
+                          onClick={() => setPreviewFile({ url: authedFileUrl(`/api/files/${username}/html/${file.path}`), name: file.name })}
                           size="small"
                           hoverable
                           style={{ position: 'relative' }}
@@ -1220,6 +1223,7 @@ const ResourceMgmtPage: React.FC = () => {
           display: none !important;
         }
       `}</style>
+      <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} storageKey="smartkb_preview_mgmt_v1" />
     </Layout>
   )
 }

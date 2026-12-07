@@ -408,3 +408,27 @@ export async function extractQuestions(formData: FormData): Promise<ExtractRespo
   });
   return data;
 }
+
+/** 手动上传试题配图（配图管理里的唯一上传入口）
+ * 写入 media_files + placeholder，图片统一显示在题干下方。
+ * 历史遗留的正文内嵌图（media_files 里 role=inline）只能在配图管理里删除，接口不再接受 inline 模式。
+ */
+export interface UploadedQuestionMedia {
+  url: string;
+  key: string;
+  alt: string;
+  mode: string;
+}
+
+export async function uploadQuestionMedia(
+  questionId: number,
+  file: File,
+): Promise<UploadedQuestionMedia> {
+  const fd = new FormData();
+  fd.append('file', file);
+  const { data } = await apiClient.post(`/api/questions/${questionId}/media/upload`, fd, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 120000,
+  });
+  return data as UploadedQuestionMedia;
+}

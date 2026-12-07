@@ -19,6 +19,8 @@ import React, { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Card, Space, Tag, Tooltip, Typography, Button, Dropdown, Empty } from 'antd'
 import { message } from '../utils/feedback'
+import { authedFileUrl } from '../api/client'
+import FilePreviewModal, { type PreviewFile } from './FilePreviewModal'
 import {
   NodeIndexOutlined, SettingOutlined, FormOutlined, BulbOutlined, DownOutlined,
   CheckCircleOutlined, ClockCircleOutlined, PlusOutlined, EditOutlined, CloseOutlined,
@@ -93,6 +95,9 @@ const KpDetailPanel: React.FC<KpDetailPanelProps> = ({
   const shownResources = resCollapsed ? resources.slice(0, RES_COLLAPSE_AT) : resources
 
   // 打开资源：文件类开新标签；站内活动（考试/讨论/测验/任务）走 SPA 路由，避免跳出课程页
+  /** 应用内预览弹窗：桌面版里 window.open 会被甩给系统浏览器（没有登录态 → 401） */
+  const [previewFile, setPreviewFile] = useState<PreviewFile | null>(null)
+
   const openResource = (r: CurriculumResource) => {
     if (!r.resource_url) return
     const isFileType = r.resource_type === 'html' || r.resource_type === 'download'
@@ -110,7 +115,7 @@ const KpDetailPanel: React.FC<KpDetailPanelProps> = ({
       }).catch(() => { /* 统计失败不影响打开 */ })
     }
     if (isFileType) {
-      window.open(r.resource_url, '_blank', 'noopener')
+      setPreviewFile({ url: authedFileUrl(r.resource_url), name: r.resource_name || '' })
     } else {
       navigate(r.resource_url)
     }
@@ -336,6 +341,7 @@ const KpDetailPanel: React.FC<KpDetailPanelProps> = ({
       }
     >
       {body}
+      <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} storageKey="smartkb_preview_kp_v1" />
     </Card>
   )
 }

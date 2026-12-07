@@ -846,6 +846,9 @@ def attach_media(placeholders: list[dict[str, Any]], media_files: Any) -> list[d
     for item in _as_list(media_files):
         if not isinstance(item, dict):
             continue
+        # inline 图只服务正文里的 Markdown 引用，不在配图面板重复展示
+        if item.get("role") == "inline":
+            continue
         key = item.get("key")
         if not key or not item.get("url"):
             continue
@@ -880,12 +883,14 @@ def normalize_media_files(raw: Any) -> list[dict[str, Any]]:
         if not url or not key or key in seen:
             continue
         seen.add(key)
+        role = str(item.get("role") or "").strip()[:16]
         entry = {
             "key": key,
             "type": str(item.get("type") or "image")[:20],
             "url": url,
             "alt": str(item.get("alt") or "")[:300],
             "created_at": str(item.get("created_at") or "")[:32],
+            "role": role,
         }
         out.append({k: v for k, v in entry.items() if v})
     return out
@@ -899,7 +904,8 @@ def dump_json(value: Any) -> str:
 def media_summary(placeholders: Any, media_files: Any) -> dict[str, int]:
     """给接口回信用的一句话统计（多少占位符、多少已生成、多少待补）"""
     ph = [p for p in _as_list(placeholders) if isinstance(p, dict)]
-    files = [f for f in _as_list(media_files) if isinstance(f, dict) and f.get("url")]
+    files = [f for f in _as_list(media_files)
+             if isinstance(f, dict) and f.get("url") and f.get("role") != "inline"]
     done = sum(1 for p in ph if str(p.get("status") or "") in ("generated", "uploaded"))
     return {
         "placeholders": len(ph),

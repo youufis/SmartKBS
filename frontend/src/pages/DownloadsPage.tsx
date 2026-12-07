@@ -8,12 +8,13 @@ import { Button, Card, Dropdown, Drawer, Empty, Input, Layout, Space, Tooltip, T
 import { message, modalApi as Modal } from '../utils/feedback'
 import {
   DeleteOutlined, DownloadOutlined, CloudDownloadOutlined, FolderOpenOutlined, FolderOutlined, ReloadOutlined,
-  SearchOutlined, ShareAltOutlined, UploadOutlined,
+  SearchOutlined, ShareAltOutlined, UploadOutlined, EyeOutlined,
 } from '@ant-design/icons'
 import { useTranslation } from 'react-i18next'
 import PageHeader from '../components/PageHeader'
 import * as sharingApi from '../api/sharing'
-import apiClient from '../api/client'
+import apiClient, { authedFileUrl } from '../api/client'
+import FilePreviewModal, { type PreviewFile } from '../components/FilePreviewModal'
 import ShareDialog from '../components/ShareDialog'
 import ResourceBrowser, { type BrowserItem } from '../components/ResourceBrowser'
 import { getFileIcon } from '../utils/fileIcon'
@@ -85,6 +86,8 @@ const DownloadsPage: React.FC = () => {
 
   // ── 浏览共享目录 ──
   const [browseDirOpen, setBrowseDirOpen] = useState(false)
+  /** 统一预览弹窗：PDF / 图片 / 音视频 / 文本都在应用内看，不再 window.open */
+  const [previewFile, setPreviewFile] = useState<PreviewFile | null>(null)
   const [browseDirInfo, setBrowseDirInfo] = useState<{ owner: string; dirPath: string; dirName: string } | null>(null)
   const [browseDirFiles, setBrowseDirFiles] = useState<DownloadFile[]>([])
   const [browseDirLoading, setBrowseDirLoading] = useState(false)
@@ -397,7 +400,9 @@ const DownloadsPage: React.FC = () => {
       return
     }
     // 学生点开文件时后端 serve_static_file 会记浏览日志（含目录型共享的归属），无需前端再埋点
-    window.open(`/api/files/${it.urlPath}`, '_blank', 'noopener')
+    // 桌面版里 window.open 会被 setWindowOpenHandler 甩给系统浏览器（没有登录态 → 401），
+    // 所以统一走应用内预览弹窗
+    setPreviewFile({ url: authedFileUrl(`/api/files/${it.urlPath}`), name: it.name })
   }
 
   const columns = [
@@ -413,9 +418,12 @@ const DownloadsPage: React.FC = () => {
           {record.is_dir ? (
             <Typography.Text strong>{record.name}/</Typography.Text>
           ) : (
-            <a href={buildDownloadUrl(record)} target="_blank" rel="noreferrer">
+            <Typography.Text
+              style={{ cursor: 'pointer' }}
+              onClick={() => setPreviewFile({ url: authedFileUrl(buildDownloadUrl(record)), name: record.name || path })}
+            >
               {path}
-            </a>
+            </Typography.Text>
           )}
         </Space>
       ),
@@ -445,7 +453,7 @@ const DownloadsPage: React.FC = () => {
           {!record.is_dir && (
             <Tooltip title={t('download')}>
               <Button type="link" icon={<DownloadOutlined />}
-                href={buildDownloadUrl(record)}
+                href={authedFileUrl(buildDownloadUrl(record))}
                 target="_blank" />
             </Tooltip>
           )}
@@ -639,14 +647,23 @@ const DownloadsPage: React.FC = () => {
                     >
                       <span style={{ flexShrink: 0, color: KIND_COLOR[kind] }}>{getFileIcon(item.path || item.name, { fontSize: 16 })}</span>
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        <Typography.Text style={{ fontSize: 13 }} ellipsis>{item.name}</Typography.Text>
+                        <Typography.Text
+                          style={{ fontSize: 13, cursor: 'pointer' }}
+                          ellipsis
+                          onClick={() => setPreviewFile({ url: authedFileUrl(fileUrl), name: item.name })}
+                        >
+                          {item.name}
+                        </Typography.Text>
                         <div>
                           <Typography.Text type="secondary" style={{ fontSize: 11.5 }}>
                             {formatBytes(item.size)}{item.mtime ? ` · ${item.mtime}` : ''}
                           </Typography.Text>
                         </div>
                       </div>
-                      <Button size="small" type="primary" ghost icon={<DownloadOutlined />} href={fileUrl} target="_blank" rel="noreferrer">
+                      <Button size="small" icon={<EyeOutlined />} onClick={() => setPreviewFile({ url: authedFileUrl(fileUrl), name: item.name })}>
+                        {t('preview')}
+                      </Button>
+                      <Button size="small" type="primary" ghost icon={<DownloadOutlined />} href={authedFileUrl(fileUrl)} download>
                         {t('download')}
                       </Button>
                     </div>
@@ -656,6 +673,9 @@ const DownloadsPage: React.FC = () => {
             )}
           </Drawer>
         )}
+
+        {/* 统一文件预览弹窗（PDF 走 pdf.js，office 明确提示下载） */}
+        <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} storageKey="smartkb_preview_download_v1" />
 
         {/* 共享弹窗 */}
         <ShareDialog

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { Layout, Typography, Spin, Button, Dropdown, Modal, Space, Tag } from 'antd'
 import { message } from '../utils/feedback'
+import { downloadAuthedFile } from '../utils/downloadBlob'
 import { ArrowLeftOutlined, RobotOutlined, DownloadOutlined } from '@ant-design/icons'
 import ComposeWizard from '../components/ComposeWizard'
 import AiRuntimeChips from '../components/AiRuntimeChips'
@@ -84,7 +85,7 @@ const ExamComposePage: React.FC = () => {
         url = examsApi.getExportAnswerSheetUrl(id)
         break
     }
-    if (url) window.open(url, '_blank')
+    if (url) void downloadAuthedFile(url, 'exam-export')
   }
 
   if (loading) {

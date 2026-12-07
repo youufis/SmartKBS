@@ -1,4 +1,13 @@
 {
+  "downloadFailed": "下载失败，请重试",
+  "pdfLoading": "正在加载 PDF…",
+  "pdfLoadFail": "PDF 加载失败",
+  "pdfPrevPage": "上一页",
+  "pdfNextPage": "下一页",
+  "pdfZoomIn": "放大",
+  "pdfZoomOut": "缩小",
+  "pdfOpenNewTab": "在新标签打开",
+  "previewNotSupported": "该格式无法在浏览器内预览，请下载后打开",
   "knowledgePointHint": "下拉选择课程知识点，也可直接输入（多个用逗号或顿号分隔）",
   "knowledgePointMaxHint": "知识点最多选 {{n}} 个，先取消一个再选",
   "knowledgePointHintSingle": "选择或输入知识点",

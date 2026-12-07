@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import AnswerLine from '../components/AnswerLine'
 import { Card, Button, Input, InputNumber, Select, Tag, Spin, Radio, Space, Typography, Divider, Progress, Table, Modal, Result, Pagination, Checkbox, Switch, Tooltip, Tabs, Statistic, Row, Col, Skeleton, Alert, Segmented, Dropdown, Popconfirm, theme } from 'antd'
 import { message, modalApi } from '../utils/feedback'
+import { downloadAuthedFile } from '../utils/downloadBlob'
 import {
   RobotOutlined, ReloadOutlined, CheckCircleOutlined,
   FormOutlined, FileTextOutlined, DeleteOutlined,
@@ -1110,7 +1111,7 @@ const TeacherView: React.FC = () => {
                   items: [
                     {
                       key: 'export', icon: <DownloadOutlined />, label: t('exportResult'),
-                      onClick: () => window.open(`/api/export/practice/${r.id}`, '_blank'),
+                      onClick: () => void downloadAuthedFile(`/api/export/practice/${r.id}`, 'practice-result.csv'),
                     },
                     {
                       key: 'delete', icon: <DeleteOutlined />, danger: true, label: t('delete'),
@@ -1381,7 +1382,7 @@ const TeacherView: React.FC = () => {
               <Tooltip title={detailAiAnalysis ? t('exportWordTip') : t('exportWordNeed')}>
                 <span style={{ display: 'inline-block', cursor: detailAiAnalysis ? 'default' : 'not-allowed' }}>
                   <Button icon={<FileTextOutlined />} disabled={!detailAiAnalysis}
-                    onClick={() => window.open(`/api/practice/sessions/${detailSid}/ai-analysis/export`, '_blank')}>
+                    onClick={() => void downloadAuthedFile(`/api/practice/sessions/${detailSid}/ai-analysis/export`, 'ai-analysis.docx')}>
                     {t('exportWord')}
                   </Button>
                 </span>
@@ -1390,7 +1391,7 @@ const TeacherView: React.FC = () => {
             {!detailReadonly && (
               <Tooltip title={t('exportResultTip')}>
                 <Button icon={<DownloadOutlined />}
-                  onClick={() => window.open(`/api/export/practice/${detailSid}`, '_blank')}>
+                  onClick={() => void downloadAuthedFile(`/api/export/practice/${detailSid}`, 'practice-result.csv')}>
                   {t('exportResult')}
                 </Button>
               </Tooltip>

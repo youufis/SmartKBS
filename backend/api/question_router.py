@@ -8,6 +8,7 @@ import os
 import io
 import time
 import re
+import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -383,7 +384,8 @@ def _hydrate_media_state(row: dict[str, Any]) -> None:
             url = item.get("url")
             if not url:
                 continue
-            exists = resolve_media_path(url, row.get("id"))
+            # 本题目录找不到时再按 URL 自带的 id 找一次：跨题引用/共享素材不该被标成「图片已丢失」
+            exists = resolve_media_path(url, row.get("id")) or resolve_media_path(url, None)
             item["exists"] = bool(exists)
             if exists:
                 alive_keys.add(item.get("key"))
@@ -1408,6 +1410,28 @@ async def get_question(question_id: int, request: Request):
     return row
 
 
+def _prune_dead_image_refs(value: str, question_id: int) -> tuple[str, int]:
+    """去掉正文里指向「已经不存在的本题配图」的 Markdown 图片语法，返回 (清洗后的文本, 去掉的条数)。
+
+    典型场景：在配图面板删掉一张历史内嵌图后，编辑弹窗里的题干文案还是旧的，
+    老师直接点保存就会把已经删掉的引用写回去 —— 卷面上留下永远点不亮的破图。
+    只动 /api/files/question_media/ 前缀（我们自己发的图），其它外链一律原样保留。
+    """
+    if not value or "![" not in value:
+        return value, 0
+    urls = {m.group(1) for m in _INLINE_IMG_RE.finditer(value)}
+    dead: set[str] = set()
+    for url in urls:
+        # 先按本题目录找，再按 URL 自带的 id 找：教师把别的题/共享素材的图写进正文时，
+        # 文件其实存在，不能当死引用删掉
+        found = resolve_media_path(url, question_id) or resolve_media_path(url, None)
+        if not found or not found.exists():
+            dead.add(url)
+    if not dead:
+        return value, 0
+    return _drop_inline_refs(value, dead), len(dead)
+
+
 @router.put("/{question_id}")
 async def update_question(question_id: int, req: QuestionUpdate, request: Request):
     """更新试题（仅创建者和管理员可操作）"""
@@ -1450,6 +1474,36 @@ async def update_question(question_id: int, req: QuestionUpdate, request: Reques
         return text
 
     opts_str = _options_to_str(req.options) if "options" in provided else (row.get("options") or "")
+
+    # 保存前清掉指向已删除配图的死引用（见 _prune_dead_image_refs）
+    pruned_fields: list[str] = []
+    for field in ("question_text", "correct_answer", "explanation"):
+        if field not in provided:
+            continue
+        val = getattr(req, field, None)
+        if isinstance(val, str) and val:
+            cleaned, dropped = _prune_dead_image_refs(val, question_id)
+            if dropped:
+                setattr(req, field, cleaned)
+                pruned_fields.append(field)
+    if "options" in provided and opts_str:
+        try:
+            opts_obj = json.loads(opts_str)
+        except (TypeError, ValueError):
+            opts_obj = None
+        if isinstance(opts_obj, dict):
+            dropped_total = 0
+            new_opts: dict[str, Any] = {}
+            for k, v in opts_obj.items():
+                if isinstance(v, str) and v:
+                    cleaned_opt, dropped_opt = _prune_dead_image_refs(v, question_id)
+                    dropped_total += dropped_opt
+                    new_opts[k] = cleaned_opt
+                else:
+                    new_opts[k] = v
+            if dropped_total:
+                opts_str = json.dumps(new_opts, ensure_ascii=False)
+                pruned_fields.append("options")
 
     # 校验合并后的最终状态, 避免保存出"永远判错"的题（M1: 与 import 共用同一校验）
     final_type = req.type if "type" in provided else (row.get("type") or "single")
@@ -1501,6 +1555,11 @@ async def update_question(question_id: int, req: QuestionUpdate, request: Reques
         logger.warning(f"查询试题引用失败 (id={question_id}): {ref_err}")
         exam_refs, practice_refs = [], []
     warnings = []
+    if pruned_fields:
+        warnings.append(
+            "已自动移除指向被删除配图的图片引用（%s）；如需重新配图，请在「配图」页签里上传"
+            % "、".join(pruned_fields)
+        )
     if exam_refs or practice_refs:
         warnings.append("该题正被以下活动使用（%s），修改会立即生效于尚未作答的考试/练习" % _format_refs(exam_refs, practice_refs))
     if row.get("status") != "active":
@@ -3498,22 +3557,9 @@ async def generate_image_for_question_async(question_id: int, request: Request):
             "poll_url": f"/api/interaction/ai-task/{task_id}"}
 
 
-@router.post("/{question_id}/upload-media/{placeholder_key}", summary="上传图片替换占位符")
-async def upload_media_for_placeholder(
-    question_id: int,
-    placeholder_key: str,
-    request: Request,
-    file: UploadFile = File(...),
-):
-    """上传图片替换指定占位符"""
-    user = get_current_user(request)
-    username = user["username"]
-
-    row = await _verify_question_owner(question_id, username, user.get("role", 2))
-
+async def _read_uploaded_image(file: UploadFile) -> tuple[bytes, str]:
+    """校验上传图片：扩展名白名单 → 大小限制 → 字节魔数，返回 (content, ext)。"""
     # 只看扩展名不够：改名成 .png 的任意文件也能进来。这里按字节魔数判定真实格式
-    import uuid
-
     from backend.api.image_gen_service import _sniff_image_format
 
     _, declared_ext = os.path.splitext((file.filename or "").lower())
@@ -3534,6 +3580,23 @@ async def upload_media_for_placeholder(
     if not fmt:
         raise HTTPException(status_code=400, detail="上传内容不是可识别的图片文件")
     ext = ".jpg" if fmt == "jpg" else f".{fmt}"
+    return content, ext
+
+
+@router.post("/{question_id}/upload-media/{placeholder_key}", summary="上传图片替换占位符")
+async def upload_media_for_placeholder(
+    question_id: int,
+    placeholder_key: str,
+    request: Request,
+    file: UploadFile = File(...),
+):
+    """上传图片替换指定占位符"""
+    user = get_current_user(request)
+    username = user["username"]
+
+    row = await _verify_question_owner(question_id, username, user.get("role", 2))
+
+    content, ext = await _read_uploaded_image(file)
 
     # 先落盘，成功后才清理旧文件（反序时写盘失败会把原图一起弄丢）
     media_dir = ensure_media_dir(SOURCE_BANK, question_id)
@@ -3583,6 +3646,62 @@ async def upload_media_for_placeholder(
             "placeholder_key": placeholder_key, "status": "uploaded"}
 
 
+@router.post("/{question_id}/media/upload", summary="手动上传试题配图（配图管理的唯一上传入口）")
+async def upload_question_media(
+    question_id: int,
+    request: Request,
+    file: UploadFile = File(...),
+):
+    """手动上传配图：写 media_files + placeholder，图片统一显示在题干下方。
+
+    只此一个手动上传入口 —— 早期还接受 `mode=inline`（往正文里插 Markdown 图片），
+    两条入口并存让老师分不清图该在哪管，已取消；正文里的历史内嵌图仍能被
+    配图面板列出并删除（见 DELETE /media/{key}）。
+    """
+    user = get_current_user(request)
+    username = user["username"]
+    row = await _verify_question_owner(question_id, username, user.get("role", 2))
+
+    content, ext = await _read_uploaded_image(file)
+
+    media_dir = ensure_media_dir(SOURCE_BANK, question_id)
+    file_id = uuid.uuid4().hex
+    save_path = media_dir / f"{file_id}{ext}"
+    try:
+        save_path.write_bytes(content)
+    except OSError as e:
+        logger.warning(f"配图上传写盘失败 (id={question_id}): {e}")
+        raise HTTPException(status_code=500, detail="配图保存失败，请稍后重试")
+
+    relative_url = url_for(SOURCE_BANK, question_id, save_path.name)
+    alt = (file.filename or "上传图片").strip()[:300]
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    placeholders, media_files = _question_media_rows(row)
+    key = f"upload-{uuid.uuid4().hex[:10]}"
+    media_files.append({
+        "key": key,
+        "type": "image",
+        "url": relative_url,
+        "alt": alt,
+        "created_at": now,
+    })
+    placeholders.append({
+        "key": key,
+        "description": alt or "手动上传",
+        "purpose": "手动上传",
+        "status": "uploaded",
+    })
+
+    placeholders = attach_media(placeholders, media_files)
+    execute_update(
+        "UPDATE question_bank SET media_placeholders=?, media_files=?, updated_at=? WHERE id=?",
+        (dump_json(placeholders), dump_json(media_files), now, question_id),
+    )
+
+    return {"url": relative_url, "key": key, "alt": alt, "mode": "block"}
+
+
 @router.delete("/{question_id}/svg", summary="删除 SVG 配图")
 async def delete_svg_for_question(question_id: int, request: Request):
     """删除指定试题的 SVG 配图"""
@@ -3598,6 +3717,49 @@ async def delete_svg_for_question(question_id: int, request: Request):
     )
 
     return {"message": "SVG 配图已删除", "question_id": question_id}
+
+
+_INLINE_IMG_RE = re.compile(r'!\[[^\]]*\]\(\s*(/api/files/question_media/[^)\s]+)(?:\s+"[^""]*")?\s*\)')
+
+
+def _drop_inline_refs(text: str, urls: set[str]) -> str:
+    """把正文里引用了这些图片的 Markdown 语法删掉（只删我们自己的 question_media 链接）"""
+    if not text:
+        return text
+    cleaned = _INLINE_IMG_RE.sub(
+        lambda m: "" if m.group(1) in urls else m.group(0), text
+    )
+    if cleaned != text:
+        cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+    return cleaned
+
+
+def _fields_referencing(row: dict[str, Any], urls: set[str]) -> dict[str, Any]:
+    """返回需要跟着改的文本列（题干 / 解析 / 参考答案 / 选项）"""
+    updates: dict[str, Any] = {}
+    for col in ("question_text", "explanation", "correct_answer"):
+        raw = str(row.get(col) or "")
+        cleaned = _drop_inline_refs(raw, urls)
+        if cleaned != raw:
+            updates[col] = cleaned
+    raw_opts = row.get("options")
+    if raw_opts:
+        try:
+            opts = json.loads(raw_opts) if isinstance(raw_opts, str) else raw_opts
+        except (TypeError, ValueError):
+            opts = None
+        if isinstance(opts, dict):
+            changed = False
+            new_opts: dict[str, Any] = {}
+            for k, v in opts.items():
+                s = str(v or "")
+                c = _drop_inline_refs(s, urls)
+                if c != s:
+                    changed = True
+                new_opts[k] = c
+            if changed:
+                updates["options"] = json.dumps(new_opts, ensure_ascii=False)
+    return updates
 
 
 @router.delete("/{question_id}/media/{placeholder_key}", summary="删除配图/重置占位符")
@@ -3619,16 +3781,31 @@ async def delete_media_for_placeholder(
     placeholders, old_files = _question_media_rows(row)
     target = next((ph for ph in placeholders if ph.get("key") == placeholder_key), None)
     if target:
-        target["status"] = "pending"
+        # 手动上传的条目没有 AI 描述，留在列表里只会是一个点不动的「待配图」，直接删掉整条
+        if str(target.get("purpose") or "") == "手动上传" or placeholder_key.startswith("upload-"):
+            placeholders = [ph for ph in placeholders if ph.get("key") != placeholder_key]
+        else:
+            target["status"] = "pending"
 
     remaining_files = [f for f in old_files if f.get("key") != placeholder_key]
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    deleted_file = next((f for f in old_files if f.get("key") == placeholder_key), None)
+
+    set_parts = ["media_placeholders=?", "media_files=?", "updated_at=?"]
+    params: list[Any] = [dump_json(placeholders), dump_json(remaining_files), now]
+    # 只要正文里还有指向这张图的 Markdown 引用（![说明](url)），删图就必须同时删引用，
+    # 否则卷面上会留下一个永远点不亮的破图语法。不区分 role：
+    # 教师手写的、早期 inline 入口留下的、清单检测题同源的 URL 都要一起清掉。
+    if deleted_file and str(deleted_file.get("url") or ""):
+        for col, val in _fields_referencing(row, {str(deleted_file.get("url") or "")}).items():
+            set_parts.append(f"{col}=?")
+            params.append(val)
+    params.append(question_id)
     execute_update(
-        "UPDATE question_bank SET media_placeholders=?, media_files=?, updated_at=? WHERE id=?",
-        (dump_json(placeholders), dump_json(remaining_files), now, question_id)
+        f"UPDATE question_bank SET {', '.join(set_parts)} WHERE id=?",
+        tuple(params),
     )
 
-    deleted_file = next((f for f in old_files if f.get("key") == placeholder_key), None)
     _delete_physical_media(question_id, deleted_file.get("url", "") if deleted_file else "")
 
     return {"message": "配图已删除", "placeholder_key": placeholder_key,

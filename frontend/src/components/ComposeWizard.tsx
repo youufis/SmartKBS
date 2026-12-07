@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next'
 import React, { useState } from 'react'
 import { Steps, Button, Space, Form, Spin, Typography, Card, Tag } from 'antd'
 import { message, modalApi as Modal } from '../utils/feedback'
+import { downloadAuthedFile } from '../utils/downloadBlob'
 import {
   SettingOutlined,
   RobotOutlined,
@@ -353,8 +354,8 @@ const ComposeWizard: React.FC<ComposeWizardProps> = ({
     }
 
     if (url) {
-      window.open(url, '_blank')
-      message.success(t('cwDownloading'))
+      // 失败时 util 自己会弹错误提示，这里只在成功时补一句「下载中」
+      void downloadAuthedFile(url, 'exam-export').then((ok) => { if (ok) message.success(t('cwDownloading')) })
     }
   }
 

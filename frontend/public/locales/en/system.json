@@ -1,4 +1,5 @@
 {
+  "preview": "Preview",
   "group_docx": "Document export",
   "field_DOCX_FONT_BODY": "Word/Excel body font",
   "field_DOCX_FONT_BODY_desc": "East Asian body & table font for exported Word/Excel (Word Latin paired with Times New Roman); CSV is plain text with no font info (viewer default); applies on re-export",

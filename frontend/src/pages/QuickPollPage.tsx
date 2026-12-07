@@ -7,6 +7,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { Button, Card, Checkbox, Divider, Empty, Form, Input, Modal, Pagination, Segmented, Select, Slider, Space, Spin, Switch, Tag, Tooltip, Typography } from 'antd'
 import { message, modalApi } from '../utils/feedback'
+import { downloadAuthedFile } from '../utils/downloadBlob'
 import {
   BarChartOutlined, CheckCircleOutlined, DeleteOutlined, DownloadOutlined, EditOutlined,
   FullscreenOutlined, PlayCircleOutlined, PlusOutlined, ReloadOutlined, RobotOutlined,
@@ -469,7 +470,7 @@ const QuickPollPage: React.FC = () => {
                                 </Tooltip>
                                 <Tooltip title={t('export')}>
                                   <Button size="small" icon={<DownloadOutlined />}
-                                    onClick={() => window.open(`/api/export/poll/${poll.id}`, '_blank')} />
+                                    onClick={() => void downloadAuthedFile(`/api/export/poll/${poll.id}`, 'poll-result.csv')} />
                                 </Tooltip>
                                 <Tooltip title={t('edit')}>
                                   <Button size="small" type="text" icon={<EditOutlined />} onClick={() => openEdit(poll)} />

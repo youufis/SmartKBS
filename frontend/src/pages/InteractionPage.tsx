@@ -3,6 +3,7 @@ import FormulaRenderer from '../components/FormulaRenderer'
 import MediaDisplay from '../components/MediaDisplay'
 import { Card, Tabs, Button, Space, Typography, Tag, Modal, Form, Input, InputNumber, Select, Empty, Spin, Radio, Result, Statistic, Row, Col, Table, Progress, Popconfirm, Checkbox, Pagination, Tooltip, Alert, Segmented, Dropdown, Divider, theme } from 'antd'
 import { message, modalApi } from '../utils/feedback'
+import { downloadAuthedFile } from '../utils/downloadBlob'
 import {
   ThunderboltOutlined, BarChartOutlined,
   PlusOutlined, PlayCircleOutlined, PauseCircleOutlined, RedoOutlined,
@@ -807,7 +808,7 @@ const InteractionPage: React.FC = () => {
                                     key: 'export',
                                     icon: <DownloadOutlined />,
                                     label: t('ipExportCsv'),
-                                    onClick: ({ domEvent }) => { domEvent.stopPropagation(); window.open(`/api/export/quiz/${quiz.id}`, '_blank') },
+                                    onClick: ({ domEvent }) => { domEvent.stopPropagation(); void downloadAuthedFile(`/api/export/quiz/${quiz.id}`, 'quiz-result.csv') },
                                   },
                                   {
                                     key: 'delete',
@@ -1139,7 +1140,7 @@ const InteractionPage: React.FC = () => {
               <Tooltip title={quizAiAnalysis ? t('ipExportWordTip') : t('ipExportWordNeed')}>
                 <span style={{ display: 'inline-block', cursor: quizAiAnalysis ? 'default' : 'not-allowed' }}>
                   <Button size="small" icon={<FileTextOutlined />} disabled={!quizAiAnalysis}
-                    onClick={() => window.open(`/api/interaction/quizzes/${quizResultsView?.quiz?.id}/ai-analysis/export`, '_blank')}>
+                    onClick={() => void downloadAuthedFile(`/api/interaction/quizzes/${quizResultsView?.quiz?.id}/ai-analysis/export`, 'ai-analysis.docx')}>
                     {t('ipExportWord')}
                   </Button>
                 </span>

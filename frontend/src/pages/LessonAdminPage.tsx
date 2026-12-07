@@ -26,7 +26,7 @@ import { useSearchParams } from 'react-router-dom'
 import { useAuthStore } from '../stores/authStore'
 import { useTranslation } from 'react-i18next'
 import { message, modalApi } from '../utils/feedback'
-import { authedFileUrl } from '../api/client'
+import { downloadAuthedFile } from '../utils/downloadBlob'
 import { itemIcon } from '../utils/resourceType'
 
 interface EditorState {
@@ -1855,7 +1855,7 @@ const LessonAdminPage: React.FC = () => {
                     try { const r = await api.remindList(progress.list_id); message.success(`已提醒 ${r.notified} 人`) } catch { message.error('提醒失败') }
                   }}>{t('一键提醒未完成')}</Button>
                   <Button size="small" type="link" style={{ padding: 0 }}
-                    onClick={() => window.open(authedFileUrl(`/api/lesson-lists/${progress.list_id}/progress/export`), '_blank', 'noopener')}>
+                    onClick={() => void downloadAuthedFile(`/api/lesson-lists/${progress.list_id}/progress/export`, 'progress.csv')}>
                     {t('导出 CSV')}
                   </Button>
                   <Button size="small" type="link" style={{ padding: 0 }} onClick={() => refreshProgress(progress.list_id)}>

@@ -1,4 +1,9 @@
 {
+  "inlineImageCount": "正文内嵌 {{count}} 张",
+  "manualUploadOrDrop": "也可以直接把图片拖进这个面板",
+  "dropImageOnly": "请拖入图片文件（jpg/png/gif/webp/bmp）",
+  "manualUploadImage": "上传图片",
+  "manualUploadHint": "手动上传配图（不经过 AI 生成），支持 jpg/png/gif/webp/bmp，单张不超过 5MB",
   "qualityFilter": "质量",
   "qualityNoExplanation": "缺解析",
   "qualityNoMedia": "缺配图",

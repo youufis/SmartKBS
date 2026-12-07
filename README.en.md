@@ -41,8 +41,11 @@
 > - 📈 **Teacher progress**: full-roster matrix, item completion rate, filter by unfinished item, checkpoint status/rating, reminders and CSV export
 > - 🚦 **Teaching & realtime**: start / end visibility, WebSocket sync, merged start and reminder notifications
 > - 🗂 **Templates, i18n & stability**: personal/global stage templates; zh/en switching; checkpoint lifecycle, deletion audit, dialog layering and answer-preservation fixes
+> - 🖥 **In-app file preview**: one preview modal across resource centre, file centre, resource management and course resources; PDFs read in-app, images / audio / video / text render natively, Office prompts download
+> - 🖼 **Unified question figures**: the figure panel is the single manual upload entry (click / drag); legacy inline images are visible and deletable, and deleting one cleans its text references
+> - ⬇️ **Steadier exports**: Word papers and answer keys carry figures; report exports download with auth, no 401 on desktop
 >
-> 🔄 **Upgrade notes**: desktop installs over the previous version with data preserved; the lesson checklist needs no configuration. Behaviour changes — HTML/files no longer complete on open, external links need confirmation, closed lessons keep a 30-day make-up window; AI checkpoints default to "submit = complete", with correctness used only for rating; strict mode is optional. The platform guide needs no configuration and is available immediately. Scoring — retaken exams keep the best score, subjective answers only count once graded.
+> 🔄 **Upgrade notes**: desktop installs over the previous version with data preserved; the lesson checklist needs no configuration. Behaviour changes — HTML/files no longer complete on open, external links need confirmation, closed lessons keep a 30-day make-up window; AI checkpoints default to "submit = complete", with correctness used only for rating; strict mode is optional. The platform guide needs no configuration and is available immediately; resources open in an in-app preview and report exports download in place. Scoring — retaken exams keep the best score, subjective answers only count once graded.
 
 ---
 
@@ -50,7 +53,7 @@
 
 ## Project Introduction
 
-**SmartKBS** puts lesson preparation, question authoring, classroom activities, practice, exams, learning analytics, honours and operations inside one account system and one data pipeline. A whole school, a single teaching group or one teacher can use it directly instead of stitching several tools together. The global Kai platform guide is available on every page — open it from the floating button, Ctrl+K or the avatar menu to find a feature, read how-to steps and jump straight in.
+**SmartKBS** puts lesson preparation, question authoring, classroom activities, practice, exams, learning analytics, honours and operations inside one account system and one data pipeline. A whole school, a single teaching group or one teacher can use it directly instead of stitching several tools together. The global Kai platform guide is available on every page — open it from the floating button, Ctrl+K or the avatar menu to find a feature, read how-to steps and jump straight in. Resources and questions preview in-app (PDF, images, audio/video), and Word papers now carry their figures.
 
 The platform is **subject-agnostic**. The subject list, grades, classes, question types, titles, AI models and prompt templates all come from configuration (`backend/system_config.json` and the master-data tables), so switching the course system means changing configuration, not code; the **display order of subjects** can be dragged in the Curriculum sidebar (admins only, applies school-wide). The platform itself started from a single "Artificial Intelligence" subject and was generalised into a multi-subject layout, so "zero subject hard-coding" is a delivered fact rather than a slogan.
 
@@ -126,7 +129,7 @@ The six chapters map one-to-one onto the tracks listed in the preface (🏠 Entr
 | Track | Chapter | Covers | Areas |
 | --- | --- | --- | :---: |
 | 🏠 Entry | [Home and To-Dos](#ch-home) | Role-aware dashboard, aggregated student to-dos | 2 |
-| 🧑‍🏫 Teach | [Teaching and Resources](#ch-teach) | Course syllabus (drag-to-order subjects and courses), AI lesson cast, AI interactive classroom (OpenMAIC cloud engine · materials · cloud import · archive export), AI podcast, AI teaching assistant (teaching snapshot · structured output), question bank management (generate / extract / manual entry / id link · cross-subject formulas · deterministic figures) and tag maintenance (with recycle bin), exam publishing (per-student shuffling · pre-publish checklist), smart paper generation and Word export, AI teaching resource recommendations, AI-generated HTML resources (2D / 3D scenes), resource centre, resource management (tree table · filters · bulk delete), file centre (bulk delete), local library | 14 |
+| 🧑‍🏫 Teach | [Teaching and Resources](#ch-teach) | Course syllabus (drag-to-order subjects and courses), AI lesson cast, AI interactive classroom (OpenMAIC cloud engine · materials · cloud import · archive export), AI podcast, AI teaching assistant (teaching snapshot · structured output), question bank management (generate / extract / manual entry / id link · cross-subject formulas · figure management) and tag maintenance (with recycle bin), exam publishing (per-student shuffling · pre-publish checklist), smart paper generation and Word export (with figures), AI teaching resource recommendations, AI-generated HTML resources (2D / 3D scenes), resource centre, resource management (tree table · filters · bulk delete · in-app preview), file centre (bulk delete · in-app preview), local library | 14 |
 | 🎓 Learn | [Learning and Practice](#ch-learn) | AI chat, AI companion (profile · long-term memory · care), explore canvas, course exercises, targeted practice, wrong-answer review, daily picks and news, code practice | 8 |
 | 🎪 Practise | [Classroom Activities](#ch-practice) | Class quiz, voting, questions, class drill, class ladder, buzzer rounds, discussions, whiteboard, attendance and roll call, assignments (chat / files), knowledge quests, lesson checklist (modal editor · completion rules · AI checkpoints · scores · progress) | 10 |
 | 📊 Assess | [Analytics and Motivation](#ch-assess) | Learning analytics, class summary, teaching briefing, progress, activity monitoring, view tracking, exports, points, classroom points, hall of glory, growth portfolio, My portrait | 12 |
@@ -271,6 +274,7 @@ AI-powered smart question management system supporting manual entry, AI generati
   - Formulas inside figures are typeset (sub/superscripts, fractions), matched in paper and practice exports
   - Off-canvas, degenerate, answer-leaking or raw-LaTeX figures are blocked before saving
   - Tongyi Wanxiang for realistic images, placeholder management and concurrent generation
+  - Manual upload is the single entry (click / drag); legacy inline images are visible and deletable, and deleting one removes its text references
 - **📂 Question Bank Management**: filtering, search, edit, delete; sort by ID / difficulty / created; the list shows **subject** and **reference count** (how many exams or practices use it, visible before deleting); filters are written to the URL so refresh and sharing keep them; quality items in analytics (no explanation / no media / pending media) drill straight into the matching list; **multi-select bulk deletion** with the same rules as single delete (others' questions and ones in use are skipped with per-row reasons, 500 per call)
 - **🏷️ Tag maintenance**: filter by tag status to see only untagged questions (one definition across list, analytics and the header badge); dedupe and AI tagging live in the **Maintenance** menu
 - **🧹 Duplicate cleanup**: preview before executing; each group keeps the **most complete** copy (media / explanation / knowledge points first) and lists which IDs are kept or removed
@@ -423,7 +427,7 @@ Displays HTML teaching resource files in a card grid:
 - **🔗 Direct positioning**: opening a task-list or share notification lands straight on the right tab instead of the default one
 - **🤖 AI Generation**: 5 resource types (Animation Explanation, Interactive Quiz, Chapter Exercise, Lab Interaction, Custom HTML)
 - **👁️ Resource View Tracking**: Automatically records student viewing behavior
-- **🖥️ Preview window**: edge-to-edge / drag / resize / fullscreen with remembered size & position; content-origin isolation, offline instant load (interactive courseware class/rollcall usable)
+- **🖥️ Preview window**: edge-to-edge / drag / resize / fullscreen with remembered size & position; content-origin isolation, offline instant load (interactive courseware class/rollcall usable); PDFs read in-app, images / audio / video / text render natively
 
 > **Available to all logged-in users; Students can only view shared resources**
 
@@ -453,6 +457,8 @@ Download directory file management:
 - 🔗 Directory sharing (the whole directory inherits permissions; recipients see it as a folder entry showing how many files it holds and its total size)
 - 🗂️ Unified resource browser: shares the category sidebar / stats strip / grid & list views / search, sort, pagination and remembered preferences with Shared Resources
 - 👁️ Students can view shared files, with unseen/seen state and view counts tracked (first view awards 1 point)
+
+- 👁️ In-app preview: open PDFs, images, audio, video and text in place; Office and archives prompt to download
 
 > **Available to Admin and Teacher; Students can view shared files**
 
@@ -1298,6 +1304,14 @@ Current version **9.4.0**. Only changes a reader can notice are listed; per-comm
 - 🔎 **Search & jump**: catalogue + guide index, multi-level features, role filtering, colloquial aliases and "take me there" deep links
 - 💬 **Q&A & operations**: local-first with zero tokens; permission and subject questions handed off; unanswered questions collected for content ops
 
+**🖥 File Preview & Figure Export**
+
+- 🖥 **In-app preview**: resource centre, file centre, resource management and course resources share one preview modal; PDFs read in-app (pdf.js), images / audio / video / text render natively, Office prompts download; no more system-browser handoff on desktop
+- 🖼 **Unified figures**: the figure panel is the only manual upload entry (click / drag); legacy inline images are visible and deletable, deleting also removes their text references, and stale references are pruned on save
+- 📄 **Word with figures**: papers and answer keys embed figures, option images and inline images with de-duplication; answer sheets stay text-only
+- ⬇️ **Report downloads**: exports now download with auth, no 401 on desktop; expired sessions redirect to login
+- 🧹 **Polish**: classroom-question tooltip strips Markdown; export failure prompts; frontend sources normalised to LF
+
 ### v7.x – v9.3.0
 
 > This section merges updates from v7.x through v9.3.0 (grouped outline).
@@ -1641,6 +1655,7 @@ SmartKBS/
 | Speech synthesis | DashScope TTS (roll-call voice, optional) |
 | Streaming and realtime | Server-Sent Events (AI streams) · WebSocket (whiteboard / discussions / buzzer) |
 | Export | python-docx (Word) · openpyxl (Excel) |
+| File preview | pdf.js 5 (PDF rendering) · native image / audio / video / text |
 | Formula export | latex2mathml + mathml2omml → native Word OMML; degrades to matplotlib images / Unicode text |
 | Code sandbox | AST static analysis + subprocess isolation |
 | Desktop edition | Electron + PyInstaller + Vite bundle (Windows x64 installer only) |

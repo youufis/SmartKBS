@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { Layout, Card, Table, Button, Modal, Form, Input, Select, InputNumber, Tag, Space, Typography, Tooltip, Popconfirm, Row, Col, Divider, Empty, Tabs, Spin, Statistic, Checkbox, Alert, Progress, Radio, Segmented, Pagination } from 'antd'
 import { message, modalApi } from '../utils/feedback'
+import { downloadAuthedFile } from '../utils/downloadBlob'
 import {
   PlusOutlined, ReloadOutlined, DeleteOutlined, EditOutlined, SafetyCertificateOutlined,
   HolderOutlined,
@@ -15,7 +16,7 @@ import * as examsApi from '../api/exams'
 import PageHeader from '../components/PageHeader'
 import AiRuntimeChips from '../components/AiRuntimeChips'
 import * as questionsApi from '../api/questions'
-import apiClient from '../api/client'
+import apiClient, { authedFileUrl } from '../api/client'
 import { pollAiTask } from '../api/aiTask'
 import type { AiTaskProgress } from '../api/aiTask'
 import { useAuthStore } from '../stores/authStore'
@@ -977,7 +978,7 @@ const ExamPage: React.FC = () => {
   // ── 导出 Word 试卷 ──
   const handleExportPaper = (examId: number) => {
     const url = examsApi.getExportPaperUrl(examId)
-    window.open(url, '_blank')
+    void downloadAuthedFile(url, 'exam-paper.docx')
   }
 
   // ── 卡片列表（与随堂测验/抢答/同步练习/活动监控/白板同款） ──
@@ -1619,7 +1620,7 @@ const ExamPage: React.FC = () => {
         open={!!pubCheckExam} onCancel={closePubCheck} width={720}
         footer={[
           <Button key="preview" icon={<FileTextOutlined />} disabled={!pubCheck?.structure?.length}
-            onClick={() => pubCheckExam && window.open(examsApi.getExportPaperUrl(pubCheckExam.id), '_blank')}>
+            onClick={() => pubCheckExam && window.open(authedFileUrl(examsApi.getExportPaperUrl(pubCheckExam.id)), '_blank')}>
             {t('previewPaper')}
           </Button>,
           <Button key="manage" icon={<OrderedListOutlined />}
@@ -2221,7 +2222,7 @@ const ExamPage: React.FC = () => {
                           <Tooltip title={examAiReport || examAiCached ? t('exAiReportWordTip') : t('exAiReportNeedFirst')}>
                             <span style={{ display: 'inline-block', cursor: examAiReport || examAiCached ? 'default' : 'not-allowed' }}>
                               <Button size="small" icon={<DownloadOutlined />} disabled={!examAiReport && !examAiCached}
-                                onClick={() => window.open(`/api/analytics/exam/${resultExam?.id}/report/export`, '_blank')}>
+                                onClick={() => void downloadAuthedFile(`/api/analytics/exam/${resultExam?.id}/report/export`, 'exam-ai-report.docx')}>
                                 {t('exAiReportWord')}
                               </Button>
                             </span>
@@ -2332,7 +2333,7 @@ const ExamPage: React.FC = () => {
                           {/* 名册就是这张成绩表：导出明细放这儿，就地下载 */}
                           <Tooltip title={t('exportReportTip')}>
                             <Button size="small" icon={<DownloadOutlined />} disabled={!resultExam?.id}
-                              onClick={() => window.open(`/api/export/exam/${resultExam?.id}`, '_blank')}>{t('exportReport')}</Button>
+                              onClick={() => void downloadAuthedFile(`/api/export/exam/${resultExam?.id}`, 'exam-report.xlsx')}>{t('exportReport')}</Button>
                           </Tooltip>
                         </Space>
                         <Table
@@ -2434,7 +2435,7 @@ const ExamPage: React.FC = () => {
             <Tooltip title={explainData ? t('explainExportTip') : t('explainExportNeed')}>
               <span style={{ display: 'inline-block', cursor: explainData ? 'default' : 'not-allowed' }}>
                 <Button icon={<DownloadOutlined />} disabled={!explainData}
-                  onClick={() => window.open(`/api/exams/${explainExamId || resultExam?.id}/explain-wrong/export`, '_blank')}>
+                  onClick={() => void downloadAuthedFile(`/api/exams/${explainExamId || resultExam?.id}/explain-wrong/export`, 'explain-wrong.docx')}>
                   {t('explainExport')}
                 </Button>
               </span>
@@ -2485,7 +2486,7 @@ const ExamPage: React.FC = () => {
             <Tooltip title={waText ? t('wrongAnaExportTip') : t('wrongAnaExportNeed')}>
               <span style={{ display: 'inline-block', cursor: waText ? 'default' : 'not-allowed' }}>
                 <Button icon={<DownloadOutlined />} disabled={!waText}
-                  onClick={() => window.open(`/api/exams/${resultExam?.id}/wrong-analysis/export`, '_blank')}>
+                  onClick={() => void downloadAuthedFile(`/api/exams/${resultExam?.id}/wrong-analysis/export`, 'wrong-analysis.docx')}>
                   {t('wrongAnaExport')}
                 </Button>
               </span>
