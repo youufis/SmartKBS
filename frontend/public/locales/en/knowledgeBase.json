@@ -175,5 +175,6 @@
   "vecChanLocal": "local",
   "vecChanDocs": "{{n}} doc(s)",
   "statChunksSub": "Up to {{n}} chars injected per query",
-  "pagesUnit": "pages"
+  "pagesUnit": "pages",
+  "pageSub": "Keep textbooks, handouts and quizzes in one library for retrieval, Q&A and AI Classroom"
 }
