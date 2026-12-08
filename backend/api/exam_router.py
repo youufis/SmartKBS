@@ -64,6 +64,7 @@ from backend.paper_compose import (
     select_questions_by_rules,
     split_count_by_types,
     stats_of,
+    TypeConfigItem,
 )
 
 router = APIRouter()
@@ -129,6 +130,8 @@ class AutoSelectRequest(BaseModel):
     question_types: list[str] | None = None
     difficulty: str | None = None
     knowledge_keyword: str | None = None
+    # 知识点数组（优先于 knowledge_keyword；名称含顿号时不会被拆碎）
+    knowledge_points: list[str] | None = None
     # 旧写法是 `class Config: validate_schema`（Pydantic v1 风格），v2 下永不执行 —— 假校验
     count: int = Field(default=10, ge=1, le=200)
     exclude_existing: bool = True
@@ -1480,8 +1483,11 @@ async def auto_select_questions(exam_id: int, req: AutoSelectRequest, request: R
     q_types = tuple(x for x in asked_types if exam_scoring.is_gradable(x)) or exam_scoring.GRADABLE_TYPES
     want = max(1, min(req.count, 200))
     easy_r, medium_r, hard_r = difficulty_split(req.difficulty or "")
-    # 合并卡知识点改多选串：与 ai-compose 的 knowledge_focus 同一套切词，列表在候选池做并集召回
-    kp_terms = [x for x in re.split(r"[,，、;；/|\s]+", req.knowledge_keyword or "") if x]
+    # 合并卡知识点改多选串：优先用列表，名称含顿号时不会被拆碎
+    if req.knowledge_points:
+        kp_terms = list(dict.fromkeys(str(x).strip() for x in req.knowledge_points if str(x).strip()))
+    else:
+        kp_terms = [x for x in re.split(r"[,，、;；/|\s]+", req.knowledge_keyword or "") if x]
     pool, audit = get_question_pool(
         subject=req.subject or "",
         exclude_ids=set(existing_ids),
@@ -3559,12 +3565,22 @@ class AIComposeRequest(BaseModel):
     """AI 智能组卷请求（与「自动选题」同一套筛选条件，只是最后一步多让模型挑一遍）"""
     target_count: int = Field(default=10, ge=1, le=100)
     knowledge_focus: str = ""
+    # 优先用列表：知识点名称本身可能含顿号/逗号，按分隔符拆会把名称切碎
+    knowledge_points: list[str] | None = None
     question_types: list[str] | None = None
     difficulty: str | None = None
     # 合并卡带入的学科；留空=跟随考试学科（与规则选题口径对齐，旧实现只能用考试学科）
     subject: str = ""
+    # AI 创建考试带入的年级；留空=沿用考试记录里的 target_grade
+    grade: str = ""
     # 题库凑不够配额时是否让 AI 补差（默认关，同 AutoSelectRequest.fill_by_ai）
     fill_by_ai: bool = False
+    # AI 创建考试生成的精确题型配额；传了它就不再按 target_count 平均分题型
+    type_configs: list[TypeConfigItem] | None = None
+    # AI 创建考试的难度配比；不传则回落到 difficulty 单档偏好
+    difficulty_easy_ratio: int | None = None
+    difficulty_medium_ratio: int | None = None
+    difficulty_hard_ratio: int | None = None
     # 旧字段 difficulty_distribution: str = "easy:medium:hard = 2:5:3" 声明了却从没被读过
     # （死参数）。现在由 difficulty 单档偏好 + 引擎默认 20:50:30 取代。
 
@@ -3618,6 +3634,41 @@ async def ai_compose_exam(exam_id: int, req: AIComposeRequest, request: Request)
             "message": "AI 组卷已开始，正在从题库选题…", **impact}
 
 
+def _compose_difficulty_ratios(req: AIComposeRequest) -> tuple[int, int, int]:
+    """AI 组卷的难度配比：模板给了三档就用模板，否则回落到 difficulty 单档偏好。"""
+    if all(x is not None for x in (req.difficulty_easy_ratio,
+                                   req.difficulty_medium_ratio,
+                                   req.difficulty_hard_ratio)):
+        easy = max(0, min(100, int(req.difficulty_easy_ratio or 0)))
+        medium = max(0, min(100, int(req.difficulty_medium_ratio or 0)))
+        hard = max(0, min(100, int(req.difficulty_hard_ratio or 0)))
+        total = easy + medium + hard
+        if total > 0:
+            if total != 100:
+                easy = round(easy * 100 / total)
+                medium = round(medium * 100 / total)
+                hard = 100 - easy - medium
+            return easy, medium, hard
+    return difficulty_split(req.difficulty or "")
+
+
+def _compose_insert_scores(selected_questions: list[dict[str, Any]],
+                           type_configs: list[TypeConfigItem],
+                           provided_configs: bool) -> list[tuple[int, float]]:
+    """入卷分值：模板路径按题型权重插入；旧路径仍插 0 分占位。
+
+    旧路径（管理题目里的「AI 智能组卷」）没有模板分值，过去一直插 0.0，
+    再由 rebalance_paper 按题型默认权重配平。AI 创建考试带了 type_configs，
+    才按模板里的每题分值当权重；不能把旧路径也改成 0 以外的值，否则
+    「单选/多选/判断/简答」的默认贵贱关系会被平均化。
+    """
+    if not provided_configs:
+        return [(int(q["id"]), 0.0) for q in selected_questions]
+    type_score_map = {tc.type: float(tc.score_per_question or 5.0) for tc in type_configs}
+    return [(int(q["id"]), type_score_map.get(str(q.get("type") or ""), 5.0))
+            for q in selected_questions]
+
+
 async def _run_ai_compose(exam_id: int, req: AIComposeRequest, exam: dict[str, Any],
                           username: str, impact: dict[str, Any]) -> dict[str, Any]:
     """真正干活的部分：让模型在候选池里挑题，但结果不原样入库（配额校验 + 缺额补齐）。
@@ -3627,12 +3678,30 @@ async def _run_ai_compose(exam_id: int, req: AIComposeRequest, exam: dict[str, A
     互相看不见）、ORDER BY difficulty LIMIT 50 —— 老师填的"知识点重点"对候选池零影响，
     模型只能在"最容易的 50 道题"里挑，想挑相关题也没素材。
     """
-    asked_types = tuple(req.question_types) if req.question_types else exam_scoring.GRADABLE_TYPES
+    provided_configs: list[TypeConfigItem] = []
+    _seen_types: set[str] = set()
+    for tc in (req.type_configs or []):
+        if tc.count > 0 and exam_scoring.is_gradable(tc.type) and tc.type not in _seen_types:
+            _seen_types.add(tc.type)
+            provided_configs.append(tc)
+    if provided_configs:
+        asked_types = tuple(tc.type for tc in provided_configs)
+    else:
+        asked_types = tuple(req.question_types) if req.question_types else exam_scoring.GRADABLE_TYPES
     skipped_types = exam_scoring.ungradable_types(asked_types)
     q_types = tuple(x for x in asked_types if exam_scoring.is_gradable(x)) or exam_scoring.GRADABLE_TYPES
-    want = max(1, min(int(req.target_count or 10), 100))
-    focus = [x for x in re.split(r"[,，、;；/|\s]+", req.knowledge_focus or "") if x]
-    easy_r, medium_r, hard_r = difficulty_split(req.difficulty or "")
+    if provided_configs:
+        wanted_total = sum(int(tc.count) for tc in provided_configs)
+        if wanted_total > 100:
+            raise HTTPException(status_code=400, detail="单次 AI 组卷题量不能超过 100 道")
+        want = max(1, wanted_total)
+    else:
+        want = max(1, min(int(req.target_count or 10), 100))
+    if req.knowledge_points:
+        focus = list(dict.fromkeys(str(x).strip() for x in req.knowledge_points if str(x).strip()))
+    else:
+        focus = [x for x in re.split(r"[,，、;；/|\s]+", req.knowledge_focus or "") if x]
+    easy_r, medium_r, hard_r = _compose_difficulty_ratios(req)
 
     # 任务真正开跑时再确认一次 Key：没配就明确失败，而不是悄悄退化成规则选题 ——
     # 按钮写的是「AI 生成」，静默降级会让老师以为这套卷是模型挑的
@@ -3658,12 +3727,16 @@ async def _run_ai_compose(exam_id: int, req: AIComposeRequest, exam: dict[str, A
                    "（题目标签与考试学科写法不一致时，题会互相看不见）；"
                    "或勾选「题库不足时用 AI 补差」由 AI 按主题出题")
 
-    type_configs = split_count_by_types(want, q_types, _avg_score(exam["total_score"], want),
-                                        pool=pool if pool else None)
+    if provided_configs:
+        type_configs = provided_configs
+    else:
+        type_configs = split_count_by_types(want, q_types, _avg_score(exam["total_score"], want),
+                                            pool=pool if pool else None)
+    exam_info = {**exam, "target_grade": req.grade} if req.grade else exam
     selected_questions, reason = await select_questions_by_ai(
         pool=pool, type_configs=type_configs,
         easy_ratio=easy_r, medium_ratio=medium_r, hard_ratio=hard_r,
-        knowledge_points=focus, exam_info=exam, username=username,
+        knowledge_points=focus, exam_info=exam_info, username=username,
     )
     # ── 可选：AI 选题也只是"在候选池里挑"，池子不够时按缺口让 AI 出新题（默认关）──
     filled_by_ai = 0
@@ -3686,11 +3759,12 @@ async def _run_ai_compose(exam_id: int, req: AIComposeRequest, exam: dict[str, A
     if not selected_questions:
         raise HTTPException(status_code=400, detail=reason or "AI 未能选出合适的题目，请调整条件后重试")
 
+    # 模板路径按模板分值当权重；旧路径仍插 0 分占位，保持原有题型权重配平口径
     inserted = exam_scoring.insert_paper_questions(
-        exam_id, [(int(q["id"]), 0.0) for q in selected_questions])
+        exam_id, _compose_insert_scores(selected_questions, type_configs, bool(provided_configs)))
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     execute_update("UPDATE exams SET updated_at = ? WHERE id = ?", (now, exam_id))
-    # 与其它选题入口同一口径：插 0 分占位后按原比例配平回目标总分，不改 exams.total_score
+    # 与其它选题入口同一口径：按模板分值权重插入后配平回目标总分，不改 exams.total_score
     gap = exam_scoring.rebalance_paper(exam_id, exam["total_score"])
 
     type_stats, diff_stats = stats_of(selected_questions)

@@ -3,14 +3,17 @@
 支持：智能组卷配置、AI 选题、Word 试卷导出、答案卷导出
 """
 import json
+import re
 from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Query
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 
 from backend.api.dependencies import get_current_user
 from backend.auth import is_admin
+from backend.ai_task_manager import task_manager
 from backend.logger import logger
 from backend.question_db import (
     execute_query,
@@ -22,6 +25,7 @@ from backend import exam_scoring
 # 三个入口（智能组卷 / 管理题目-自动选题 / 管理题目-AI 生成）共用这一份实现。
 from backend.question_select import family_members, split_tags, subject_family
 from backend.paper_compose import (
+    TYPE_LABELS,
     ai_fill_gap,
     gap_by_type,
     ComposeRequest,
@@ -29,8 +33,11 @@ from backend.paper_compose import (
     get_question_pool,
     select_questions_by_ai,
     select_questions_by_rules,
+    split_count_by_types,
+    TypeConfigItem,
     validate_compose_config,
 )
+from backend.subject_config import require_subject
 
 router = APIRouter()
 
@@ -524,3 +531,605 @@ async def get_default_compose_config(
             "difficulty_hard_ratio": 30,
         },
     }
+
+
+# ═══════════════════════════════════════════════════════════════
+# AI 创建考试：生成可编辑的考试模板（不直接出题）
+# ═══════════════════════════════════════════════════════════════
+
+class ExamPlanRequest(BaseModel):
+    """AI 创建考试的输入：学科 + 知识点为主，其余条件均可选。"""
+    subject: str = ""
+    knowledge_points: list[str] = []
+    grade: str = ""
+    exam_type: str = ""
+    duration: int | None = None
+    total_score: float | None = None
+    question_count: int | None = None
+    difficulty: str = ""
+    extra_requirements: str = ""
+
+
+_DEFAULT_TYPE_WEIGHT = {
+    "single": 1.0,
+    "multiple": 1.5,
+    "true_false": 0.7,
+    "short": 5.0,
+    "fill": 1.5,
+    "essay": 8.0,
+    "subjective": 6.0,
+}
+
+
+def _plan_clamp_int(value: Any, low: int, high: int, default: int) -> int:
+    try:
+        n = int(float(value))
+    except (TypeError, ValueError):
+        n = default
+    return max(low, min(high, n))
+
+
+def _plan_clamp_float(value: Any, low: float, high: float, default: float) -> float:
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        n = default
+    return max(low, min(high, n))
+
+
+_PLAN_EXAM_TYPE_LABELS = {
+    "unit": "单元测验",
+    "mid": "期中考试",
+    "final": "期末考试",
+    "quiz": "随堂小测",
+    "custom": "自定义考试",
+}
+
+
+def _plan_exam_type_label(raw: Any) -> str:
+    value = str(raw or "").strip()
+    return _PLAN_EXAM_TYPE_LABELS.get(value, value) or "考试"
+
+
+def _plan_exam_defaults(exam_type: str) -> tuple[int, float, int]:
+    """按考试类型给一组保守默认值（AI 不可用时也能生成可用模板）。"""
+    et = _plan_exam_type_label(exam_type).lower()
+    if any(k in et for k in ("随堂", "小测", "quiz")):
+        return 15, 50.0, 10
+    if any(k in et for k in ("期中", "mid")):
+        return 90, 100.0, 25
+    if any(k in et for k in ("期末", "final")):
+        return 120, 100.0, 30
+    return 45, 100.0, 20
+
+
+def _plan_difficulty_defaults(pref: str) -> tuple[int, int, int]:
+    p = (pref or "").strip().lower()
+    if p in ("easy", "基础", "简单"):
+        return 40, 50, 10
+    if p in ("hard", "进阶", "困难"):
+        return 10, 40, 50
+    if p in ("medium", "中等"):
+        return 20, 60, 20
+    return 20, 50, 30
+
+
+def _plan_clean_kps(raw: Any) -> list[str]:
+    """整理知识点名称。
+
+    只拆分“整串手输”的字符串；列表里的每一项都原样保留 —— 知识点名本身可能含顿号
+    （如「算法的描述方式（自然语言、流程图、伪代码）」），再拆一次会切碎。
+    与前端 KnowledgePointSelect 的口径保持一致。
+    """
+    if isinstance(raw, str):
+        parts = re.split(r"[,，、;；/|\s]+", raw)
+    elif isinstance(raw, (list, tuple, set)):
+        parts = [str(x) for x in raw]
+    else:
+        parts = []
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in parts:
+        name = str(item).strip()
+        if name and name not in seen:
+            seen.add(name)
+            out.append(name)
+    return out[:20]
+
+
+def _plan_supply(pool: list[dict[str, Any]], audit: dict[str, Any] | None = None) -> dict[str, Any]:
+    by_type: dict[str, int] = {}
+    by_diff = {"easy": 0, "medium": 0, "hard": 0}
+    kp_counts: dict[str, int] = {}
+    for q in pool:
+        q_type = str(q.get("type") or "").strip()
+        if q_type:
+            by_type[q_type] = by_type.get(q_type, 0) + 1
+        diff = str(q.get("difficulty") or "medium").strip().lower()
+        if diff in by_diff:
+            by_diff[diff] += 1
+        for tag in split_tags(q.get("knowledge_points")):
+            tag = tag.strip()
+            if tag and len(tag) <= 50:
+                kp_counts[tag] = kp_counts.get(tag, 0) + 1
+    ranked_kps = [k for k, _n in sorted(kp_counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+    tiers = (audit or {}).get("tiers") or {}
+    relevant = sum(int(tiers.get(f"T{i}", 0) or 0) for i in range(0, 5))
+    fallback = int(tiers.get("T5", 0) or 0)
+    return {
+        "pool_size": len(pool),
+        "available_by_type": by_type,
+        "available_by_difficulty": by_diff,
+        "available_knowledge_points": ranked_kps[:50],
+        "tiers": tiers,
+        "relevant_count": relevant,
+        "fallback_count": fallback,
+    }
+
+
+def _plan_supply_text(supply: dict[str, Any]) -> str:
+    by_type = supply.get("available_by_type") or {}
+    type_bits = [f"{TYPE_LABELS.get(t, t)} {n} 道"
+                 for t, n in sorted(by_type.items(), key=lambda kv: (-kv[1], kv[0])) if n]
+    by_diff = supply.get("available_by_difficulty") or {}
+    diff_label = {"easy": "简单", "medium": "中等", "hard": "困难"}
+    diff_bits = [f"{diff_label.get(k, k)} {v} 道" for k, v in by_diff.items()]
+    if not type_bits:
+        return "题库暂无可选题目，模板必须依赖 AI 补题；请尽量把题量控制在 20 道以内。"
+    parts = ["题型供给：" + "、".join(type_bits)]
+    relevant = int(supply.get("relevant_count") or 0)
+    fallback = int(supply.get("fallback_count") or 0)
+    if fallback > 0:
+        parts.append(f"知识点直接相关约 {relevant} 道，另有 {fallback} 道为同学科兜底")
+    if diff_bits:
+        parts.append("难度供给：" + "、".join(diff_bits))
+    return "；".join(parts)
+
+
+def _plan_parse_json(text: Any) -> dict[str, Any] | None:
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    m = re.search(r"```(?:json)?\s*([\s\S]*?)```", raw)
+    if m:
+        raw = m.group(1).strip()
+    from backend import ai_json
+    obj = ai_json.try_parse(raw)
+    if isinstance(obj, dict):
+        return obj
+    start, end = raw.find("{"), raw.rfind("}")
+    if start >= 0 and end > start:
+        obj = ai_json.try_parse(raw[start:end + 1])
+        if isinstance(obj, dict):
+            return obj
+    return None
+
+
+def _plan_rescale_counts(configs: list[TypeConfigItem], target: int) -> list[TypeConfigItem]:
+    """把题型题量调整到 target 道；保留 AI 的相对配比，最小每型 1 道。"""
+    target = max(1, min(int(target), 100))
+    if not configs:
+        return configs
+    if target < len(configs):
+        configs = sorted(configs, key=lambda c: c.count, reverse=True)[:target]
+    total = sum(max(1, int(c.count)) for c in configs)
+    if total <= 0:
+        for c in configs:
+            c.count = 1
+        return configs
+    raw = [max(1, int(c.count)) * target / total for c in configs]
+    counts = [max(1, int(x)) for x in raw]
+    while sum(counts) > target:
+        idx = max(range(len(counts)), key=lambda i: counts[i])
+        if counts[idx] <= 1:
+            break
+        counts[idx] -= 1
+    order = sorted(range(len(configs)), key=lambda i: (raw[i] - int(raw[i])), reverse=True)
+    need = target - sum(counts)
+    for i in order:
+        if need <= 0:
+            break
+        counts[i] += 1
+        need -= 1
+    for c, n in zip(configs, counts):
+        c.count = max(1, int(n))
+    return configs
+
+
+def _plan_normalize_scores(configs: list[TypeConfigItem], total_score: float) -> None:
+    """按目标总分归一每题分值；保留题型之间的相对贵贱。"""
+    if not configs:
+        return
+    total_score = max(1.0, float(total_score or 0))
+    config_total = sum(float(c.count) * float(c.score_per_question or 0) for c in configs)
+    if config_total <= 0:
+        for c in configs:
+            c.score_per_question = round(total_score / max(1, sum(x.count for x in configs)), 1)
+        return
+    scale = total_score / config_total
+    for c in configs:
+        c.score_per_question = max(0.5, round(float(c.score_per_question) * scale * 10) / 10)
+    gap = total_score - sum(float(c.count) * float(c.score_per_question) for c in configs)
+    if abs(gap) > 0.05:
+        last = configs[-1]
+        last.score_per_question = max(
+            0.5, round((float(last.score_per_question) + gap / max(1, last.count)) * 10) / 10)
+
+
+def _plan_normalize_type_configs(raw: Any) -> list[TypeConfigItem]:
+    items: list[TypeConfigItem] = []
+    seen: set[str] = set()
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict):
+            continue
+        q_type = str(item.get("type") or "").strip()
+        if q_type not in exam_scoring.GRADABLE_TYPES or q_type in seen:
+            continue
+        count = _plan_clamp_int(item.get("count"), 0, 100, 0)
+        if count <= 0:
+            continue
+        score = _plan_clamp_float(item.get("score_per_question"), 0.5, 100.0, 5.0)
+        seen.add(q_type)
+        items.append(TypeConfigItem(type=q_type, count=count, score_per_question=score))
+    return items
+
+
+def _plan_default_type_configs(question_count: int, total_score: float,
+                              pool: list[dict[str, Any]]) -> list[TypeConfigItem]:
+    """AI 不可用时的规则模板：从题库真实有题的题型里均匀分题，再按题型权重配分。"""
+    present = []
+    for q_type in ("single", "multiple", "true_false", "short", "fill", "essay", "subjective"):
+        if any(str(q.get("type") or "") == q_type for q in pool):
+            present.append(q_type)
+    if not present:
+        present = ["single", "true_false", "short"]
+    configs = split_count_by_types(question_count, present, 1.0,
+                                   pool=pool if pool else None)
+    if not configs:
+        configs = [TypeConfigItem(type=present[0], count=question_count, score_per_question=1.0)]
+    total_weight = sum(c.count * _DEFAULT_TYPE_WEIGHT.get(c.type, 1.0) for c in configs) or 1.0
+    for c in configs:
+        c.score_per_question = round(
+            total_score * (_DEFAULT_TYPE_WEIGHT.get(c.type, 1.0) * c.count) / total_weight / c.count,
+            1,
+        )
+    _plan_normalize_scores(configs, total_score)
+    return configs
+
+
+def _plan_normalize_ratios(raw: Any, fallback: tuple[int, int, int]) -> tuple[int, int, int]:
+    values: list[int] = []
+    if isinstance(raw, dict):
+        values = [_plan_clamp_int(raw.get(k), 0, 100, 0) for k in ("easy", "medium", "hard")]
+    elif isinstance(raw, (list, tuple)) and len(raw) == 3:
+        values = [_plan_clamp_int(x, 0, 100, 0) for x in raw]
+    if not values or sum(values) <= 0:
+        values = list(fallback)
+    total = sum(values)
+    if total != 100:
+        values = [round(v * 100 / total) for v in values]
+        diff = 100 - sum(values)
+        if diff:
+            idx = 1 if len(values) > 1 else 0
+            values[idx] = max(0, values[idx] + diff)
+    return int(values[0]), int(values[1]), int(values[2])
+
+
+def _plan_normalize(raw: dict[str, Any], req: ExamPlanRequest, subject: str,
+                    supply: dict[str, Any], defaults: tuple[int, float, int],
+                    engine: str, warnings: list[str],
+                    pool: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    d_duration, d_total, d_count = defaults
+    duration = _plan_clamp_int(raw.get("duration") or req.duration, 5, 180, d_duration)
+    total_score = _plan_clamp_float(raw.get("total_score") or req.total_score, 1.0, 1000.0, d_total)
+    question_count = _plan_clamp_int(
+        req.question_count or raw.get("question_count") or raw.get("target_count"),
+        1, 100, d_count,
+    )
+    pass_score = _plan_clamp_float(raw.get("pass_score") or round(total_score * 0.6, 1),
+                                   0.0, total_score, round(total_score * 0.6, 1))
+
+    configs = _plan_normalize_type_configs(raw.get("type_configs"))
+    if not configs:
+        configs = _plan_default_type_configs(question_count, total_score, pool or [])
+        warnings.append("AI 未给出有效的题型配置，已按默认题型生成")
+    configs = _plan_rescale_counts(configs, question_count)
+    _plan_normalize_scores(configs, total_score)
+    actual_count = sum(c.count for c in configs)
+
+    # 教师明确选的知识点必须保留；AI 补充的关联知识点追加在后面
+    user_kps = _plan_clean_kps(req.knowledge_points)
+    ai_kps = _plan_clean_kps(raw.get("knowledge_points"))
+    kps = list(dict.fromkeys([*user_kps, *ai_kps]))[:20]
+
+    fallback_ratios = _plan_difficulty_defaults(req.difficulty)
+    easy_r, medium_r, hard_r = _plan_normalize_ratios(raw.get("difficulty"), fallback_ratios)
+
+    grade = str(req.grade or "").strip()
+    exam_type = _plan_exam_type_label(req.exam_type)
+    title = str(raw.get("title") or "").strip()[:60]
+    if not title:
+        title = f"{grade + ' ' if grade else ''}{subject} · {exam_type}"
+        if kps:
+            title += f"（{'、'.join(kps[:2])}）"
+        title = title[:60]
+    description = str(raw.get("description") or "").strip()[:300]
+    if not description:
+        description = (f"覆盖{'、'.join(kps) if kps else '本学科核心内容'}，"
+                       f"共 {actual_count} 题，满分 {total_score:g} 分。")
+
+    # 题库供给提示：让老师在预览页就知道哪些题型要减少或交给 AI 补题
+    fallback = int(supply.get("fallback_count") or 0)
+    relevant = int(supply.get("relevant_count") or 0)
+    if fallback > 0:
+        tip = "需要更贴题可勾选 AI 补题" if engine == "ai" else "建议补充题库或减少题量"
+        warnings.append(
+            f"题库中与所选知识点直接相关的题约 {relevant} 道，另有 {fallback} 道为同学科兜底；"
+            f"组卷会优先使用相关题，{tip}"
+        )
+    by_type = supply.get("available_by_type") or {}
+    for c in configs:
+        avail = int(by_type.get(c.type, 0) or 0)
+        label = TYPE_LABELS.get(c.type, c.type)
+        if avail <= 0:
+            warnings.append(f"{label}题库暂无题目，模板需要 {c.count} 道，组卷时需勾选 AI 补题或减少题量")
+        elif c.count > avail:
+            warnings.append(f"{label}题库仅 {avail} 道，模板需要 {c.count} 道，组卷时会缺 {c.count - avail} 道")
+
+    raw_warnings = raw.get("warnings")
+    if isinstance(raw_warnings, list):
+        warnings.extend(str(x).strip() for x in raw_warnings if str(x).strip())
+    warnings = list(dict.fromkeys([w for w in warnings if w]))
+
+    return {
+        "title": title,
+        "description": description,
+        "subject": subject,
+        "grade": grade,
+        "exam_type": exam_type,
+        "duration": duration,
+        "total_score": round(total_score, 1),
+        "pass_score": round(pass_score, 1),
+        "type_configs": [
+            {"type": c.type, "count": c.count, "score_per_question": c.score_per_question}
+            for c in configs
+        ],
+        "difficulty_easy_ratio": easy_r,
+        "difficulty_medium_ratio": medium_r,
+        "difficulty_hard_ratio": hard_r,
+        "knowledge_points": kps,
+        "question_count": actual_count,
+        "supply": supply,
+        "engine": engine,
+        "warnings": warnings,
+        "reason": str(raw.get("reason") or "").strip()[:200],
+    }
+
+
+async def _build_exam_plan(req: ExamPlanRequest, subject: str, username: str) -> dict[str, Any]:
+    defaults = _plan_exam_defaults(req.exam_type)
+    kps = _plan_clean_kps(req.knowledge_points)
+    pool, _audit = get_question_pool(
+        subject=subject,
+        exclude_ids=set(),
+        knowledge_points=kps or None,
+        types=exam_scoring.GRADABLE_TYPES,
+        seed=f"exam-plan:{subject}",
+        with_audit=True,
+    )
+    supply = _plan_supply(pool, _audit)
+    warnings: list[str] = []
+    raw: dict[str, Any] | None = None
+    engine = "rules"
+
+    api_key = ""
+    try:
+        from backend.api.chat_router import get_api_keys
+        keys = get_api_keys(username)
+        api_key = keys[0] if keys and keys[0] else ""
+    except Exception:
+        api_key = ""
+
+    if api_key:
+        try:
+            from backend.api.ai_service import call_ai_async
+            from backend.prompts import build_ai_role
+            from backend.prompts.exam import EXAM_TEMPLATE_PROMPT
+
+            def _safe(v: Any) -> str:
+                return str(v or "").replace("{", "{{").replace("}", "}}")
+
+            prompt = f"{build_ai_role(subject=subject, grade=req.grade)}\n" + EXAM_TEMPLATE_PROMPT.format(
+                subject=_safe(req.subject or subject),
+                grade=_safe((req.grade or "不限")[:30]),
+                exam_type=_safe(_plan_exam_type_label(req.exam_type)[:30]),
+                duration=_plan_clamp_int(req.duration, 5, 180, defaults[0]),
+                total_score=_plan_clamp_float(req.total_score, 1.0, 1000.0, defaults[1]),
+                question_count=_plan_clamp_int(req.question_count, 1, 100, defaults[2]),
+                difficulty=_safe(req.difficulty or "均衡"),
+                knowledge_points=_safe("、".join(kps) or "不限"),
+                extra_requirements=_safe((req.extra_requirements or "无")[:500]),
+                supply_text=_safe(_plan_supply_text(supply)),
+            )
+            text = await call_ai_async(
+                prompt, api_key, json_mode=True,
+                kb_query=f"{subject} {'、'.join(kps)}".strip() or subject,
+                max_tokens=1800,
+            )
+            raw = _plan_parse_json(text)
+            if raw:
+                engine = "ai"
+            else:
+                warnings.append("AI 未返回可解析的模板，已按默认规则生成")
+        except Exception as e:  # noqa: BLE001 - 模板生成失败要能兜底
+            logger.warning(f"[AI 创建考试] 生成模板失败: {e}")
+            warnings.append("AI 生成模板失败，已按默认规则生成")
+    else:
+        warnings.append("未配置 API Key，已按默认规则生成模板")
+
+    if raw is None:
+        # 兜底也要用题库真实供给：没有题的题型不安排，避免生成一张注定组不出来的卷
+        raw = {"type_configs": [
+            {"type": c.type, "count": c.count, "score_per_question": c.score_per_question}
+            for c in _plan_default_type_configs(
+                _plan_clamp_int(req.question_count, 1, 100, defaults[2]),
+                _plan_clamp_float(req.total_score, 1.0, 1000.0, defaults[1]),
+                pool,
+            )
+        ]}
+    return _plan_normalize(raw, req, subject, supply, defaults, engine, warnings, pool=pool)
+
+
+@router.post("/ai-plan", summary="AI 生成考试模板（创建考试前预览）")
+async def ai_plan_exam(req: ExamPlanRequest, request: Request):
+    """根据学科 + 知识点生成可编辑的考试模板，供「AI 创建考试」预览。
+
+    这一步只生成配置（标题/时长/分值与题型配比），不写任何考试或题目；
+    老师确认后再走 POST /api/exams 创建，并由前端调用 ai-compose 组卷。
+    """
+    user = get_current_user(request)
+    username = user["username"]
+    role = user.get("role", 2)
+    if role not in (0, 1):
+        raise HTTPException(status_code=403, detail="权限不足：需要教师或管理员权限")
+
+    try:
+        subject = require_subject(req.subject)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    kps = _plan_clean_kps(req.knowledge_points)
+    dedupe = ":".join([
+        "exam-plan", username, subject, ",".join(kps)[:80],
+        str(req.grade), str(req.exam_type), str(req.duration), str(req.total_score),
+        str(req.question_count), str(req.difficulty), str(req.extra_requirements)[:80],
+    ])
+    task_id = await task_manager.create_task(
+        description=f"AI 生成考试模板：{subject}",
+        coro_factory=lambda: _build_exam_plan(req, subject, username),
+        owner_username=username,
+        dedupe_key=dedupe,
+        max_concurrent=4,
+        reuse_completed=False,
+    )
+    return {"task_id": task_id, "accepted": True, "message": "AI 正在设计考试模板…"}
+
+# ═══════════════════════════════════════════════════════════════
+# AI 创建考试：生成「附加要求」文案
+# ═══════════════════════════════════════════════════════════════
+
+class ExamRequirementRequest(BaseModel):
+    subject: str = ""
+    knowledge_points: list[str] = []
+    grade: str = ""
+    exam_type: str = ""
+    duration: int | None = None
+    total_score: float | None = None
+    question_count: int | None = None
+    difficulty: str = ""
+
+
+def _requirements_clean(text: Any) -> str:
+    """把模型返回的附加要求压成一段可直接填进输入框的中文。"""
+    s = str(text or "").strip()
+    if not s:
+        return ""
+    s = re.sub(r"^```(?:json|text)?\s*|\s*```$", "", s, flags=re.IGNORECASE).strip()
+    if s.startswith("{") and s.endswith("}"):
+        from backend import ai_json
+        obj = ai_json.try_parse(s)
+        if isinstance(obj, dict):
+            s = str(obj.get("requirements") or obj.get("text") or "").strip()
+    s = s.strip("“”\"'` \n\t")
+    s = re.sub(r"^(附加要求|出题要求|要求)[:：]\s*", "", s)
+    s = re.sub(r"[ \t]+", " ", s)
+    s = re.sub(r"\n{2,}", "\n", s).strip()
+    return s[:300]
+
+
+def _requirements_fallback(req: ExamRequirementRequest, kps: list[str]) -> str:
+    kp_text = "、".join(kps[:3]) if kps else "本学科核心内容"
+    easy, medium, hard = _plan_difficulty_defaults(req.difficulty)
+    return (f"侧重{kp_text}的理解与应用，减少纯记忆题；"
+            f"难度按简单{easy}%、中等{medium}%、困难{hard}%搭配，注意覆盖所选知识点。")
+
+
+async def _build_exam_requirements(req: ExamRequirementRequest, subject: str,
+                                   username: str) -> dict[str, Any]:
+    kps = _plan_clean_kps(req.knowledge_points)
+    fallback = _requirements_fallback(req, kps)
+    api_key = ""
+    try:
+        from backend.api.chat_router import get_api_keys
+        keys = get_api_keys(username)
+        api_key = keys[0] if keys and keys[0] else ""
+    except Exception:
+        api_key = ""
+    if not api_key:
+        return {"requirements": fallback, "engine": "rules",
+                "message": "未配置 API Key，已按学科与知识点生成默认要求"}
+
+    try:
+        from backend.api.ai_service import call_ai_async
+        from backend.prompts import build_ai_role
+        from backend.prompts.exam import EXAM_REQUIREMENTS_PROMPT
+
+        def _safe(v: Any) -> str:
+            return str(v or "").replace("{", "{{").replace("}", "}}")
+
+        prompt = f"{build_ai_role(subject=subject, grade=req.grade)}\n" + EXAM_REQUIREMENTS_PROMPT.format(
+            subject=_safe(req.subject or subject),
+            grade=_safe((req.grade or "不限")[:30]),
+            exam_type=_safe(_plan_exam_type_label(req.exam_type)[:30]),
+            duration=_plan_clamp_int(req.duration, 5, 180, 45),
+            knowledge_points=_safe("、".join(kps) or "不限"),
+            question_count=_plan_clamp_int(req.question_count, 1, 100, 20),
+            total_score=_plan_clamp_float(req.total_score, 1.0, 1000.0, 100.0),
+            difficulty=_safe(req.difficulty or "均衡"),
+        )
+        text = await call_ai_async(
+            prompt, api_key, json_mode=False,
+            kb_query=f"{subject} {'、'.join(kps)}".strip() or subject,
+            max_tokens=320,
+        )
+        cleaned = _requirements_clean(text)
+        if cleaned:
+            return {"requirements": cleaned, "engine": "ai"}
+    except Exception as e:  # noqa: BLE001 - 附加要求失败不能卡住创建流程
+        logger.warning(f"[AI 创建考试] 生成附加要求失败: {e}")
+    return {"requirements": fallback, "engine": "rules",
+            "message": "AI 生成附加要求失败，已按学科与知识点生成默认要求"}
+
+
+@router.post("/ai-requirements", summary="AI 生成考试附加要求")
+async def ai_generate_requirements(req: ExamRequirementRequest, request: Request):
+    """根据学科、知识点与考试条件，生成一段可编辑的「附加要求」。"""
+    user = get_current_user(request)
+    username = user["username"]
+    role = user.get("role", 2)
+    if role not in (0, 1):
+        raise HTTPException(status_code=403, detail="权限不足：需要教师或管理员权限")
+
+    try:
+        subject = require_subject(req.subject)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    kps = _plan_clean_kps(req.knowledge_points)
+    if not kps:
+        raise HTTPException(status_code=400, detail="请先选择至少一个知识点")
+
+    dedupe = ":".join([
+        "exam-req", username, subject, ",".join(kps)[:80],
+        str(req.grade), str(req.exam_type), str(req.duration),
+        str(req.total_score), str(req.question_count), str(req.difficulty),
+    ])
+    task_id = await task_manager.create_task(
+        description=f"AI 生成考试附加要求：{subject}",
+        coro_factory=lambda: _build_exam_requirements(req, subject, username),
+        owner_username=username,
+        dedupe_key=dedupe,
+        max_concurrent=4,
+        reuse_completed=False,
+    )
+    return {"task_id": task_id, "accepted": True, "message": "AI 正在生成附加要求…"}

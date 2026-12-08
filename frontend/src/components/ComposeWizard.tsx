@@ -62,6 +62,36 @@ const ComposeWizard: React.FC<ComposeWizardProps> = ({
     }).catch((err) => { reportLoadError(err, { key: 'compose.defaults' }) })
   }, [examId])
 
+  // AI 创建考试保存的模板：即使老师取消自动组卷/自动组卷失败后关闭弹窗，
+  // 再打开组卷向导也能拿到同一套题型、分值、难度与知识点，而不是从默认值重来。
+  React.useEffect(() => {
+    const key = `smartkb_ai_exam_template_${examId}`
+    if (existingCount > 0) {
+      try { sessionStorage.removeItem(key) } catch { /* ignore */ }
+      return
+    }
+    let raw: string | null
+    try { raw = sessionStorage.getItem(key) } catch { return }
+    if (!raw) return
+    try {
+      const plan = JSON.parse(raw) as Record<string, any>
+      const patch: Record<string, any> = {
+        subject: plan.subject,
+        duration: plan.duration,
+        target_grade: plan.grade ? [plan.grade] : [],
+        difficulty_easy_ratio: plan.difficulty_easy_ratio,
+        difficulty_medium_ratio: plan.difficulty_medium_ratio,
+        difficulty_hard_ratio: plan.difficulty_hard_ratio,
+        total_score: plan.total_score,
+        fill_by_ai: plan.fill_by_ai === true,
+      }
+      if (Array.isArray(plan.type_configs)) patch.type_configs = plan.type_configs
+      if (Array.isArray(plan.knowledge_points)) patch.knowledge_points = plan.knowledge_points
+      form.setFieldsValue(patch)
+      sessionStorage.removeItem(key)
+    } catch { /* 旧数据/损坏数据不影响正常组卷 */ }
+  }, [examId, existingCount, form])
+
   // 表单初始值
   const formInitialValues = {
     school_name: initialSchool,

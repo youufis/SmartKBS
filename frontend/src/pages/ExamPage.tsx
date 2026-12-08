@@ -32,6 +32,7 @@ import { TYPE_OPTIONS, TYPE_LABELS } from '../constants/questionTypes'
 import ActivityScopeSelector from '../components/ActivityScopeSelector'
 import type { ActivityScopeValue } from '../components/ActivityScopeSelector'
 import KnowledgePointSelect from '../components/KnowledgePointSelect'
+import AiExamCreateModal from '../components/AiExamCreateModal'
 import ResetActivityButton from '../components/ResetActivityButton'
 import { closeWithDirtyGuard } from '../utils/dirtyClose'
 import { reportLoadError } from '../utils/loadError'
@@ -130,6 +131,7 @@ const ExamPage: React.FC = () => {
 
   // ── 创建/编辑弹窗 ──
   const [createModal, setCreateModal] = useState(false)
+  const [aiCreateOpen, setAiCreateOpen] = useState(false)
   const [editModal, setEditModal] = useState(false)
   const [editingExam, setEditingExam] = useState<ExamInfo | null>(null)
   const [createForm] = Form.useForm()
@@ -793,6 +795,7 @@ const ExamPage: React.FC = () => {
         question_types: values.question_types?.length ? values.question_types : undefined,
         difficulty: values.difficulty || undefined,
         knowledge_keyword: (values.knowledge_keyword || []).join('、') || undefined,
+        knowledge_points: values.knowledge_keyword || undefined,
         count: values.count || 10,
         exclude_existing: true,
         fill_by_ai: values.fill_by_ai === true,
@@ -827,6 +830,7 @@ const ExamPage: React.FC = () => {
       const data = await examsApi.aiComposeExam(questionExam.id, {
         target_count: values.count || 10,
         knowledge_focus: (values.knowledge_keyword || []).join('、'),
+        knowledge_points: values.knowledge_keyword || undefined,
         question_types: values.question_types?.length ? values.question_types : undefined,
         difficulty: values.difficulty || undefined,
         fill_by_ai: values.fill_by_ai === true,
@@ -1267,6 +1271,11 @@ const ExamPage: React.FC = () => {
                 </Tooltip>
               )}
               {isTeacherOrAdmin && (
+                <Button icon={<RobotOutlined />} onClick={() => setAiCreateOpen(true)}>
+                  {t('aiCreate')}
+                </Button>
+              )}
+              {isTeacherOrAdmin && (
                 <Button type="primary" icon={<PlusOutlined />}
                   onClick={() => { setCreateModal(true); createForm.resetFields() }}>
                   {t('createExam')}
@@ -1453,6 +1462,19 @@ const ExamPage: React.FC = () => {
           )
         )}
       </Space>
+
+      {/* ── AI 创建考试：学科 + 知识点 → 生成模板 → 创建并组卷 ── */}
+      <AiExamCreateModal
+        open={aiCreateOpen}
+        subjects={subjects}
+        defaultSubject={subjectDefault}
+        onClose={() => { setAiCreateOpen(false); loadExams() }}
+        onCreated={(examId) => {
+          setAiCreateOpen(false)
+          loadExams()
+          navigate(`/exam-compose/${examId}`)
+        }}
+      />
 
       {/* ── 创建考试弹窗 ── */}
       <Modal mask={{ closable: false }} title={t('createExam')} open={createModal}
