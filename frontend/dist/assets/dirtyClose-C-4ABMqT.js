@@ -1,1 +1,0 @@
-import{cr as e}from"./index-pBB-CJ1s.js";function t(t,n,r){if(!t){r();return}e.confirm({title:n(`dirtyCloseTitle`),content:n(`dirtyCloseContent`),okText:n(`dirtyCloseOk`),cancelText:n(`dirtyCloseStay`),okButtonProps:{danger:!0},onOk:r})}export{t};
