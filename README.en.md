@@ -13,9 +13,9 @@
 > - 📊 **Assess · Analytics and Motivation** — AI learning analytics, AI class summary, teaching briefing, progress and activity monitoring, data export, growth portfolio and the AI portrait, plus 12-level titles, achievement badges and the automatic points engine
 > - ⚙️ **Manage · System Management** — users and permissions (CSV import in seconds · grade promotion & graduation archive by class of), announcements, notification centre, AI skill management, system configuration (cloud/local dual engine + briefing policy + log rotation), online incremental upgrade, multi-theme appearance
 >
-> Built with **FastAPI + React**, integrated with Alibaba Cloud DashScope (Qwen / Wanxiang), DeepSeek and a local Ollama engine (cloud / hybrid / local tiers). SSE streaming and WebSocket channels carry classroom concurrency; every byte of data stays in local SQLite files and local directories, so the platform can run fully offline.
+> SSE streaming and WebSocket channels carry classroom concurrency. AI runs on Alibaba Cloud DashScope (Qwen / Wanxiang), DeepSeek or a local Ollama engine, switchable across cloud / hybrid / local tiers; every byte of data stays in local SQLite files and local directories, so the platform can run fully offline.
 
-**Version 9.4.0** ｜ **Backend FastAPI** ｜ **Frontend React 19 + TypeScript** ｜ **AI: DashScope / DeepSeek / Ollama** ｜ **License AGPL-3.0**
+**Version 9.4.0** ｜ **Backend FastAPI** ｜ **Frontend React 19 + TypeScript** ｜ **License AGPL-3.0**
 
 ---
 
@@ -55,27 +55,36 @@
 
 ## Project Introduction
 
-**SmartKBS** puts lesson preparation, question authoring, classroom activities, practice, exams, learning analytics, honours and operations inside one account system and one data pipeline. A whole school, a single teaching group or one teacher can use it directly instead of stitching several tools together. The global Kai platform guide is available on every page — open it from the floating button, Ctrl+K or the avatar menu to find a feature, read how-to steps and jump straight in. Resources and questions preview in-app (PDF, images, audio/video), and Word papers now carry their figures. Lesson checklists run through four states (draft / prepared / teaching / ended), completion is judged on learning evidence, and progress drills down by student and item. Exams can also start from an AI-generated, editable template built from subject and knowledge points; preview it, then create and compose in one go, or carry it into the composing wizard for further tuning.
+**SmartKBS** is an AI-powered teaching platform for primary, junior secondary and senior secondary schools. Deploy it once and lesson preparation, classroom teaching, practice, exams, analytics and motivation all run on one data pipeline — no stitching five or six tools together, and no separate account for every role.
 
-The platform is **subject-agnostic**. The subject list, grades, classes, question types, titles, AI models and prompt templates all come from configuration (`backend/system_config.json` and the master-data tables), so switching the course system means changing configuration, not code; the **display order of subjects** can be dragged in the Curriculum sidebar (admins only, applies school-wide). The platform itself started from a single "Artificial Intelligence" subject and was generalised into a multi-subject layout, so "zero subject hard-coding" is a delivered fact rather than a slogan.
+**One account, one pipeline.** Teachers build a course in the syllabus, then use the lesson checklist to orchestrate resources and activities into every stage of a lesson; in class, roll-call, cold-call, quiz and whiteboard data land in the database in real time; after class, practice and exam results flow back, and learning analytics and student profiles update with them; by the next round of preparation, the system already knows which concept this class has not fully grasped. Teaching, learning, practice, assessment and administration are not five modules bolted together — they are five segments of the same pipeline. The global "Kai" guide (floating button / Ctrl+K / avatar menu) lets anyone search features, ask how to use them and jump straight there, so a new teacher does not need the manual first.
 
-Built-in grade master data covers **primary, junior secondary and senior secondary** stages: twelve preset grades from Grade 1 (一年级) to Senior 3 (高三). A teacher account can hold a multi-grade teaching scope such as `高一|高二` (Senior 1 | Senior 2), and every read and write is filtered by that scope. A course itself can also target several grades at once (`高一|高二`); exercise submission and resource sharing match on the grade intersection. Preschool and higher-education stages have no built-in stage rules; they require extending the grade master data.
+**Subject-agnostic by configuration, stages built in.** Subject lists, grades, classes, question types, titles, AI models and prompt templates all come from configuration; switching the course system means changing configuration, not code. Subject display order can also be dragged directly in the Curriculum sidebar (admins only, applies school-wide). The platform itself started from a single "Artificial Intelligence" course and was later generalised into a multi-subject layout — "zero subject hard-coding" is a delivered fact, not a slogan. Three stages are preset — primary, junior secondary and senior secondary — with 12 grades from Grade 1 to Senior 3. A teacher can hold a multi-grade teaching scope such as `高一|高二` (Senior 1 | Senior 2), and all reads and writes are confined to that scope; courses, exercise submission and resource sharing open on the grade intersection.
 
-AI capabilities go through a single invocation service, taken over by priority and degrading step by step:
+**Three-tier retrieval, dual engines.** AI goes through a single invocation service: it first queries the cloud Bailian knowledge base, falls back to the local library on a miss, and only then calls the model directly — three tiers, degrading step by step, with citations attached to answers. Generation can run on the cloud (DashScope / DeepSeek) or on local Ollama, switchable across cloud / hybrid / local tiers; whether retrieval runs — and whether traffic leaves the network — is controlled by independent switches, so the two dimensions do not affect each other. Every teacher-facing AI page shows the current model, whether it is cloud or local, and why it degraded — who is answering and whether sources were consulted is visible at a glance; students do not see it.
 
-1. **Cloud Bailian knowledge base (RAG, priority 1)** — retrieves before generating when the knowledge service is ready, with citations in the UI; falls back to the next level when unavailable
-2. **Local library (priority 2)** — standalone knowledge-base module: Chroma vectors + FTS keywords, cloud or local embedding models; supplements when the cloud is unavailable or misses
-3. **Direct model invocation** — the fallback path, compatible with DashScope and DeepSeek
+| Operating combination | Generation | Retrieval | Typical scenario |
+| --- | --- | --- | --- |
+| Cloud + cloud (default) | DashScope / DeepSeek | Bailian knowledge base, local library as backup | Stable network; best answer quality and authoritative citations |
+| Local + cloud (hybrid) | Local Ollama | Bailian knowledge base | Sensitive student data, but authoritative sources still needed |
+| Local + local (fully offline) | Local Ollama | Local library (local embeddings) | Intranet or air-gapped environment; data never leaves the school |
 
-**Dual engine**: the generation step can run on the cloud (DashScope / DeepSeek) or a local Ollama engine, switched across cloud / hybrid / local tiers; cloud KB retrieval stays on Bailian, while the local library can use cloud or local embeddings (capability matrix in System Settings).
+| Dimension | Fact |
+| --- | --- |
+| Feature scale | 54 feature areas across six chapters under five main lines (including the entry aggregation layer), 60+ features |
+| Stages and grades | Primary / junior secondary / senior secondary; 12 preset grades (Grade 1 to Senior 3) |
+| Subject constraint | Zero subject hard-coding: subjects, question types, titles and prompts are all configuration |
+| AI capability | 3-tier retrieval fallback; cloud / hybrid / local engine tiers |
+| Motivation | 12-level titles + achievement badges + automatic points engine |
+| Data storage | 3 SQLite databases + local directories; fully offline capable |
+| Roles | Student / teacher / admin, each with its own AI |
+| Deployment | Desktop one-click installer / source package / Git clone (online incremental upgrade) |
 
-**External engine plugins (optional)**: System Settings carries a Plugins zone — currently AI Classroom (OpenMAIC cloud engine: one line of requirements becomes a multi-agent interactive lesson, with material attachments and import of lessons already built in the cloud). It runs over its own cloud channel outside the chain above; plugins are off by default and leave zero footprint when off (nav hidden, no external requests).
-
-**Two independent dimensions**: the AI tier (cloud / hybrid / local) only decides which engine does the *generation*; whether knowledge-base retrieval runs — and whether it leaves the network — is set by the knowledge-base switch and the embedding channel. So "local model + cloud knowledge base" is a normal combination (generate locally, retrieve in the cloud). For a truly offline box: turn off cloud KB retrieval and set the embedding channel to local.
-
-Every teacher-facing AI page shows which engine and which knowledge-base path is actually serving the answer (model name, cloud / local, why it degraded); students do not see it.
-
-Conversations and their attachments share one lifetime: images and documents uploaded with a question are archived together with it, so reopening a history entry still shows the original image and the file stays downloadable. Attachments are visible to their owner only, and both capacity and idle recycling are managed from System Configuration.
+| ✅ Directly applicable | ⚠️ Needs extension |
+| --- | --- |
+| Whole-school private deployment for primary and secondary schools, fully offline | Preschool and higher education: no built-in stage rules; extend the grade master data |
+| One teaching group sharing a question bank, progress and analytics | Public-cloud multi-tenant SaaS: this release is designed for single-school private deployment |
+| A single teacher's lightweight use, one-click desktop install | Non-standard school systems: grades and classes must be reconfigured to school practice |
 
 > 📦 **Three ways to deploy**: one-click Windows desktop installer (no environment, no Python / Node.js) · source package · Git clone (with online incremental upgrades). See the [Deployment Guide](#deployment).
 
@@ -83,27 +92,26 @@ Conversations and their attachments share one lifetime: images and documents upl
 
 ## Core Design Philosophy
 
-- **🧠 AI native, but bank first**
-  AI lives inside authoring, grading, Q&A, analysis and the whiteboard rather than as a bolted-on chat box. Anything already answerable from stored data never calls the model: generation and composing always go "question bank first → AI covers the gap → the AI question must be stored before it is returned", so every unit of compute turns into a reusable asset.
-- **🎯 Teach according to aptitude**
-  The student-side companion adapts its tone and recommendations to the persona the student chose (encouraging / rigorous / humorous), the knowledge points they keep missing, and their learning profile. The teacher-side assistant scopes its help to that teacher's classes and subject.
-- **🔄 A closed loop, driven by a data flywheel**
-  Behaviour collection → AI analysis → personalised feedback → behaviour change. Exams, practice, conversations, roll call and class drills enrich the learner profile, and the profile feeds the next round of AI decisions and recommendations.
-- **⚡ On-demand calls, zero idle spend**
-  Every AI call is triggered by actual use: the daily pick pool refills only once it is exhausted, news summaries load lazily, a portrait is generated only when someone asks for one (or when the opt-in per-period job is enabled), and speech synthesis bills nothing while switched off. No compute is burned on an empty classroom.
+- **🧠 AI native, but bank first** — AI is not a bolted-on chat box; it sits inside authoring, grading, Q&A, analysis and the whiteboard. And one hard rule holds: generation and composing check the question bank first, hand only the gap to AI, and store every AI-generated question for reuse. Each question costs compute once; every later reuse is pure gain.
+- **🎯 Teach according to aptitude** — The student-side companion adapts its wording and recommendations to the persona the student chose (encouraging / rigorous / humorous) and to the knowledge points they keep missing and their learning profile; the teacher-side assistant scopes its help to that teacher's classes and subject. One system, a different voice for every learner.
+- **🔄 A closed loop, driven by a data flywheel** — Exams, practice, conversations, roll call and class drills all feed the student profile, and the profile in turn drives the next round of AI decisions and resource recommendations. The longer it runs, the better it knows the class — data is not a by-product of reports; it is the input to the next lesson.
+- **⚡ On-demand calls, zero idle spend** — Every AI call is triggered by actual use: the daily pick pool refills only when exhausted, news summaries load lazily, summaries are not generated unless opened, and speech synthesis bills nothing while switched off. Schools do not pay for idle compute; the bill follows real usage.
+- **🔍 Traceable and transparent, with clear boundaries** — Every AI answer cites its sources, and teachers can see which model answered and why it degraded; students see only the learning content. Capability boundaries are documented too — 12 grades ship built in, while preschool and higher education need their own extensions.
 
-**Product strengths**
+### Product strengths
 
-| Strength | How it is delivered |
-| --- | --- |
-| 👥 Three roles, each with its own AI | Students get a companion, teachers get an assistant, admins get global control — without interfering with each other |
-| 🏆 Gamified motivation | 12-level titles + achievement badges + an automatic points engine replace external pressure with steady positive feedback |
-| 🌐 Configuration-driven, subject-agnostic | Changing subject means editing configuration and prompt templates, never code |
-| 🔒 Local-first | Three SQLite databases plus local directories; runs fully offline, AI goes through endpoints reachable from China, pip mirrors available, student data never leaves the school |
-| 📱 Zero-install multi-device | Works in a phone browser with no app and no extra deployment |
-| 🖥️ One-click desktop edition | Electron shell with bundled backend and frontend, so the target machine needs no Python / Node.js |
-| ⬆️ Online incremental upgrade | Git deployments upgrade in place: fetch, migrate, install dependencies, restart — with automatic rollback on failure |
-| 📌 Lesson checklist loop | Draft → prepared → teaching → ended; reopen keeps or resets records, completion is evidence-based, progress drills down by item |
+Eight strengths, each answering a concrete problem.
+
+| Strength | Problem it solves | How it is delivered |
+| --- | --- | --- |
+| 🧩 One integrated loop | Tool sprawl, fragmented data, an account per tool | Five main lines share one account and pipeline; 54 areas in six chapters |
+| 🌐 Configuration-driven, subject-agnostic | Changing subject means changing code | Subjects / grades / question types / titles / prompts are all configuration |
+| 🔍 Trustworthy, controllable AI | No idea where an answer came from or which model ran | 3-tier retrieval fallback + citations + live chain visibility |
+| 🔒 Local-first | Student data leaves the school; nothing works offline | Three SQLite databases + local directories, fully offline; models and dependencies reachable from China |
+| 📌 Lesson checklist loop | "When is a lesson actually done?" has no answer | Four-state lifecycle, evidence-based completion, drill-down by student and item |
+| 🏆 Gamified motivation | Motivation rests on external pressure alone | 12-level titles + achievement badges + automatic points engine |
+| 📱 Zero-install, multi-device | Installing apps and runtime environments | Works in a phone browser; the desktop build bundles frontend and backend, so no Python / Node.js is needed |
+| ⬆️ One-click delivery and upgrade | Deployment is hard; upgrades are feared | In-place Git upgrade: fetch, migrate, install dependencies, restart, with automatic rollback on failure |
 
 <a id="demo"></a>
 
@@ -1358,6 +1366,8 @@ Current version **9.4.0**. Only changes a reader can notice are listed; per-comm
 - 🏫 **Interactive classroom plugin**: OpenMAIC cloud engine, off by default
 - 📚 **Local library & AI chain**: standalone local library; cloud KB → local library → LLM unified chain
 - 🛡 **Stability & privacy**: local data storage, offline support, log rotation, security and upgrade rollback
+
+<a id="deployment"></a>
 
 ## Deployment Guide
 
