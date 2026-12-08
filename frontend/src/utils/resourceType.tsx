@@ -46,6 +46,7 @@ export function itemIcon(type: string): React.ReactNode {
   if (type === 'link') return <LinkOutlined />
   if (type === 'note') return <FileTextOutlined />
   if (type === 'activity') return <ThunderboltOutlined />
+  if (type === 'pending') return <QuestionCircleOutlined />
   return resourceIcon(type)
 }
 
@@ -67,7 +68,7 @@ const FALLBACK_TYPE_LABELS: Record<string, string> = {
   html: '网页资源', download: '文件', task: '作业', practice: '同步练习',
   interaction_quiz: '随堂测验', exam: '考试', discussion: '分组讨论',
   lesson_cast: 'AI 讲演', quick_quiz: '抢答', poll: '投票', whiteboard: '白板',
-  code: '代码练习', news: '热点文章', canvas: '画布分享', question: '试题',
+  code: '代码练习', news: '热点文章', canvas: '画布分享', question: '试题', pending: '待选资源',
 }
 
 /** 类型标签：优先 resourceType.<key>，兼容后端给了别的键，最后退回内置中文名/key */

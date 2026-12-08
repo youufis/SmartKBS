@@ -1,4 +1,4 @@
-/** SmartKB 全局类型定义 */
+/** SmartKBS 全局类型定义 */
 
 // 用户信息
 export interface User {

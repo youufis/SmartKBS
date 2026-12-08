@@ -1,0 +1,39 @@
+/* 学生端本节课卡片：概览条与环节折叠 */
+.lesson-overview {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--primary-color) 5%, transparent);
+  margin: 8px 0 10px;
+}
+.lesson-overview-main { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.lesson-overview-num {
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--primary-color);
+  font-variant-numeric: tabular-nums;
+}
+.lesson-next-btn { margin-left: auto; }
+.lesson-stage-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 2px;
+  border-radius: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+.lesson-stage-head:hover { background: rgba(0, 0, 0, 0.025); }
+
+@media (max-width: 600px) {
+  .lesson-overview {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    background: var(--bg-container, #fff);
+    border: 1px solid var(--border-color, #f0f0f0);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.06);
+  }
+  .lesson-overview-num { font-size: 22px; }
+  .lesson-next-btn { margin-left: 0; width: 100%; min-height: 40px; }
+}

@@ -5,7 +5,7 @@ import { Button, Card, Tag } from 'antd'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { PlayCircleFilled, RightOutlined } from '@ant-design/icons'
-import { getCurrent, getHistory, type LessonList } from '../api/lessonList'
+import { getCurrent, getCurrentVersions, getHistory, type LessonList } from '../api/lessonList'
 import { useAutoRefresh } from '../pages/dashboard/useAutoRefresh'
 import { useLessonLive } from '../hooks/useLessonLive'
 
@@ -21,10 +21,20 @@ const LessonEntryCard: React.FC = () => {
   // 无课学生占大多数，不能每次 20s 轮询都打一遍 /history。
   const liveRef = useRef(false)
   const recentFetchedRef = useRef(false)
+  const verRef = useRef('')
+  const lastFullRef = useRef(0)
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (force = false) => {
     try {
+      // 大多数时间先打轻量版本号；只有版本变化 / 每 60 秒兜底 / WS 事件才拉全量
+      if (!force) {
+        const { versions } = await getCurrentVersions()
+        const sig = JSON.stringify(versions)
+        if (sig === verRef.current && Date.now() - lastFullRef.current < 60_000) return
+        verRef.current = sig
+      }
       const { lists: rows } = await getCurrent()
+      lastFullRef.current = Date.now()
       const current = rows || []
       setLists(current)
       if (current.length) {
@@ -42,9 +52,9 @@ const LessonEntryCard: React.FC = () => {
     }
   }, [])
 
-  useEffect(() => { load() }, [load])
-  useAutoRefresh(load, 20_000)
-  useLessonLive(load)
+  useEffect(() => { void load(true) }, [load])
+  useAutoRefresh(() => { void load(false) }, 20_000)
+  useLessonLive(() => { void load(true) })
 
   const shown = lists.slice(0, MAX_ROWS)
   const more = lists.length - shown.length

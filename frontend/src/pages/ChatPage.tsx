@@ -270,7 +270,7 @@ const toMB = (bytes: number) => (bytes / 1048576).toFixed(1)
 const ChatPage: React.FC = () => {
   const { t, i18n } = useTranslation('chat')
   const { token } = theme.useToken()
-  // 智能教育助手 - SmartKB
+  // 智能教育助手 - SmartKBS
   const {
     messages, isStreaming, currentText, filePaths,
     contextEnhance, sendMessage, stopStreaming, newTopic,

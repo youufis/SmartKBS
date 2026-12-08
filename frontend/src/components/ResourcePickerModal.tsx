@@ -207,7 +207,7 @@ const ResourcePickerModal: React.FC<Props> = ({ open, onClose, onAdd, onCreateLo
                 style={{
                   display: 'flex', alignItems: 'center', gap: 10, padding: '8px 6px',
                   borderBottom: '1px solid var(--border-color, #f0f0f0)', cursor: 'pointer',
-                  background: checked ? 'var(--primary-color)0a' : undefined,
+                  background: checked ? 'color-mix(in srgb, var(--primary-color) 5%, transparent)' : undefined,
                 }}
               >
                 <input type="checkbox" checked={checked} readOnly />

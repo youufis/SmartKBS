@@ -1,4 +1,4 @@
-/** 学生 · 本节课清单页（进行中 / 已结课） */
+/** 学生 · 本节课清单页（进行中 / 已结束） */
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, Card, Empty, Input, Progress, Select, Skeleton, Tabs, Tag } from 'antd'
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
@@ -13,6 +13,7 @@ import { useLessonLive } from '../hooks/useLessonLive'
 import { authedFileUrl } from '../api/client'
 import { useAuthStore } from '../stores/authStore'
 import { message } from '../utils/feedback'
+import './LessonListPage.css'
 
 /** 已打开的课件窗口：再次点「继续学习」时优先切回原标签页，避免重复开新后台页 */
 const lessonWindows = new Map<number, Window | null>()
@@ -37,8 +38,38 @@ const ListCard: React.FC<{
   const { t } = useTranslation('lessonList')
   const navigate = useNavigate()
   const liveStageId = list.live?.status === 'running' ? list.live.stage_id : 0
+  const allItems = list.stages.flatMap((s) => s.items)
+  const required = allItems.filter((it) => it.required && it.type !== 'activity')
+  const remaining = required.filter((it) => !it.done)
+  const doneCount = required.length - remaining.length
+  const totalCount = required.length
+  const pct = totalCount ? Math.round(doneCount * 100 / totalCount) : 0
+  const remainMinutes = remaining.reduce((n, it) => n + Number(it.minutes || 0), 0) ||
+    Math.ceil(remaining.length * 2.5)
+  const next = remaining.find((it) => it.type === 'note' || !!it.url)
+  const [collapsed, setCollapsed] = useState<Set<number>>(() => new Set())
+  const collapsedInit = useRef(false)
+  const openAtRef = useRef<Map<number, number>>(new Map())
+  useEffect(() => {
+    if (collapsedInit.current) return
+    collapsedInit.current = true
+    setCollapsed(new Set(list.stages.filter((s) => s.state === 'done').map((s) => s.id)))
+  }, [list.id])
+  useEffect(() => {
+    setCollapsed((prev) => {
+      const n = new Set(prev)
+      list.stages.forEach((s) => { if (s.state === 'done') n.add(s.id) })
+      return n
+    })
+  }, [list.progress.done])
+  const toggleStage = (id: number) => setCollapsed((prev) => {
+    const n = new Set(prev)
+    if (n.has(id)) n.delete(id); else n.add(id)
+    return n
+  })
   const handleOpen = async (item: LessonItem) => {
     if (item.type === 'note') { onOpenNote(item, readonly); return }
+    if (item.done_mode === 'confirm') openAtRef.current.set(item.item_id, Date.now())
     // window.open 必须在用户手势同步栈内调用，不能先 await 再打开（会被弹窗拦截）
     const markOpened = () => {
       if (!['link', 'html', 'download'].includes(item.type)) return
@@ -83,81 +114,88 @@ const ListCard: React.FC<{
           {list.subject && <Tag>{list.subject}</Tag>}
           {list.live?.status === 'running' && <Tag color="error"><PlayCircleFilled /> {t('liveNow')}</Tag>}
           {!!list.closed_at && <Tag color="default">{t('closed')}</Tag>}
+          {list.live?.status === 'ended' && !list.closed_at && <Tag color="default">{t('liveEnded')}</Tag>}
           {list.progress.total > 0 && list.progress.done >= list.progress.total && (
             <Tag color="gold" style={{ marginInlineEnd: 0, cursor: 'pointer' }}
               onClick={() => navigate('/score')}>{t('rewardEarned', { n: list.reward_points || 0 })}</Tag>
           )}
           <span style={{ marginLeft: 'auto', fontSize: 13, fontWeight: 400, opacity: 0.6 }}>
-            {list.teacher?.name} · {list.progress.done}/{list.progress.total}
+            {list.teacher?.name} · {doneCount}/{totalCount} · {pct}%
             {list.progress.extra_total > 0 ? ` ＋${list.progress.extra_done}/${list.progress.extra_total}` : ''}
           </span>
         </div>
       }
     >
-      {list.progress.total > 0 && (
-        <Progress
-          percent={Math.round(list.progress.done * 100 / list.progress.total)}
-          size="small" showInfo={false}
-          strokeColor={list.progress.done >= list.progress.total ? 'var(--color-success, #52c41a)' : undefined}
-          style={{ margin: '2px 0 8px' }}
-        />
-      )}
-      {(() => {
-        const next = list.stages.flatMap((s) => s.items)
-          .find((it) => it.required && !it.done && it.type !== 'activity' && (it.type === 'note' || !!it.url))
-        if (!next || list.progress.done >= list.progress.total) return null
-        return (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 12, opacity: 0.6 }}>下一项：</span>
-            <Button size="small" type="primary" onClick={() => void handleOpen(next)}>
-              {t('continueLearning')} · {next.title}
-            </Button>
+      <div className="lesson-overview">
+        <div className="lesson-overview-main">
+          <div className="lesson-overview-num">{pct}%</div>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontWeight: 600 }}>
+              {doneCount}/{totalCount} 项已完成
+              {list.progress.extra_total > 0 ? ` · 选做 ${list.progress.extra_done}/${list.progress.extra_total}` : ''}
+            </div>
+            <div style={{ fontSize: 12, opacity: 0.68, marginTop: 2 }}>
+              {remaining.length
+                ? `还需 ${remaining.length} 项 · 预计 ${remainMinutes} 分钟`
+                : '本节课必做已完成 🎉'}
+            </div>
           </div>
-        )
-      })()}
-      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
-        {list.stages.map((s) => (
-          <Tag
-            key={s.id}
-            color={s.id === liveStageId ? 'processing' : s.state === 'done' ? 'success' : 'default'}
-            style={{ marginInlineEnd: 0 }}
-          >
-            {STAGE_TYPE_META[s.type]?.emoji || '🧩'} {s.name}
-          </Tag>
-        ))}
+          {next && (
+            <Button size="small" type="primary" className="lesson-next-btn" onClick={() => void handleOpen(next)}>
+              {t('continueLearning')}：{next.title}
+            </Button>
+          )}
+        </div>
+        <Progress percent={pct} size="small" showInfo={false}
+          strokeColor={pct >= 100 ? 'var(--color-success, #52c41a)' : undefined}
+          style={{ margin: '8px 0 0' }} />
       </div>
-      <div style={{ fontSize: 12, opacity: 0.5, margin: '2px 0 8px' }}>
+      <div style={{ fontSize: 12, opacity: 0.62, margin: '2px 0 8px' }}>
         {t('advice')}
       </div>
       {list.note && (
-        <div style={{ background: 'var(--primary-color)0d', borderRadius: 6, padding: '6px 10px', fontSize: 13, marginBottom: 10 }}>
+        <div style={{ background: 'color-mix(in srgb, var(--primary-color) 5%, transparent)', borderRadius: 6, padding: '6px 10px', fontSize: 13, marginBottom: 10 }}>
           💬 {list.note}
         </div>
       )}
-      {!!list.closed_at && (
+      {(!!list.closed_at || list.live?.status === 'ended') && (
         <div style={{ fontSize: 12, marginBottom: 8, color: list.can_makeup ? 'var(--color-warning-text, #ad6800)' : 'var(--text-secondary)' }}>
           {list.can_makeup
-            ? `已结课 · 可在 ${String(list.makeup_until || '').slice(0, 16)} 前补学`
-            : '已结课 · 仅可查看'}
+            ? `已结束 · 可在 ${String(list.makeup_until || '').slice(0, 16)} 前补学`
+            : '已结束 · 仅可查看'}
         </div>
       )}
       <div style={{ borderLeft: '2px solid var(--border-color, #f0f0f0)', paddingLeft: 14 }}>
-        {list.stages.map((s) => (
-          <div key={s.id} style={{ marginBottom: 12 }}>
-            <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 2 }}>
-              {STAGE_TYPE_META[s.type]?.emoji || '🧩'} {s.name}
-
-              
-              {s.state === 'done' && <Tag color="success" style={{ marginLeft: 8 }}>✓</Tag>}
+        {list.stages.map((s) => {
+          const isCollapsed = collapsed.has(s.id)
+          const stageDone = s.items.filter((it) => it.done).length
+          return (
+            <div key={s.id} style={{ marginBottom: 12 }}>
+              <div className="lesson-stage-head" onClick={() => toggleStage(s.id)}>
+                <span style={{ width: 12, opacity: 0.55, flex: 'none' }}>{isCollapsed ? '▸' : '▾'}</span>
+                <span style={{ fontWeight: 600, fontSize: 13 }}>
+                  {STAGE_TYPE_META[s.type]?.emoji || '🧩'} {s.name}
+                </span>
+                <span style={{ fontSize: 12, opacity: 0.55, marginLeft: 4 }}>
+                  {stageDone}/{s.items.length}
+                </span>
+                {s.id === liveStageId && <Tag color="processing" style={{ marginInlineEnd: 0 }}>{t('liveNow')}</Tag>}
+                {s.state === 'done' && <Tag color="success" style={{ marginInlineEnd: 0 }}>✓</Tag>}
+                <span style={{ marginLeft: 'auto', fontSize: 12, opacity: 0.5 }}>
+                  {isCollapsed ? '展开' : '收起'}
+                </span>
+              </div>
+              {!isCollapsed && s.items.length === 0 && (
+                <div style={{ fontSize: 12, opacity: 0.45 }}>{t('noItems')}</div>
+              )}
+              {!isCollapsed && s.items.map((it) => (
+                <LessonItemRow key={it.item_id} item={it} onOpen={handleOpen} onConfirm={onConfirm} readonly={readonly} confirmAfter={openAtRef.current.get(it.item_id)} />
+              ))}
             </div>
-            {s.items.length === 0 && <div style={{ fontSize: 12, opacity: 0.45 }}>{t('noItems')}</div>}
-            {s.items.map((it) => (
-              <LessonItemRow key={it.item_id} item={it} onOpen={handleOpen} onConfirm={onConfirm} readonly={readonly} />
-            ))}
-          </div>
-        ))}
+          )
+        })}
       </div>
-      <div style={{ fontSize: 12, opacity: 0.5 }}>
+      <div style={{ fontSize: 12, opacity: 0.62 }}>
         {list.published_at ? `${t('publishedAt')} ${list.published_at}` : ''}
         {list.closed_at ? ` · ${t('closedAt')} ${list.closed_at}` : ''}
       </div>
@@ -373,7 +411,7 @@ const LessonListPage: React.FC = () => {
                   <ListCard key={l.id} list={l} highlight={l.id === openId} onChanged={() => load(true)}
                     onOpenNote={(it, ro) => { setNoteItem(it); setNoteReadonly(ro) }}
                     onConfirm={handleConfirm}
-                    readonly={!!previewId || (!!l.closed_at && !l.can_makeup)} />
+                    readonly={!!previewId || ((!!l.closed_at || l.live?.status === 'ended') && !l.can_makeup)} />
                 ))}
               </div>
             ))

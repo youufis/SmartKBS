@@ -229,7 +229,7 @@ const LoginPage: React.FC = () => {
               <div className="login-brand" style={{ textAlign: 'center', marginBottom: 28 }}>
                 <div style={{ fontSize: 40, lineHeight: 1, marginBottom: 4 }}>🤖</div>
                 <Title level={3} style={{ margin: 0, color: 'var(--primary-color)', fontWeight: 700 }}>
-                  SmartKB
+                  SmartKBS
                 </Title>
                 <Text style={{ color: 'var(--text-secondary)', fontSize: 13, display: 'block', marginTop: 2 }}>
                   {agentName}

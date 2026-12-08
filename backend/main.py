@@ -1,6 +1,6 @@
 """
 
-SmartKB 后端入口
+SmartKBS 后端入口
 
 纯 FastAPI 应用，替代 Gradio 启动
 
@@ -83,6 +83,13 @@ async def lifespan(app: FastAPI):
         print(f"[main] 历史数据迁移检查失败（已忽略，不影响启动）: {e}")
 
     init_db()
+
+    # 旧课堂清单状态归一：active+ended → closed（幂等，失败不阻断）
+    try:
+        from backend.data_migration import normalize_lesson_list_states
+        normalize_lesson_list_states()
+    except Exception as e:
+        print(f"[main] 课堂清单状态归一失败（已忽略，不影响启动）: {e}")
 
     init_question_db()
 

@@ -6,7 +6,7 @@
  * 并可把活动状态回滚到"可重新参与"。操作不可撤销，因此强制走
  * "后端干跑预览 -> 勾选选项 -> 输入活动名称确认"三段式。
  */
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert, Button, Checkbox, Descriptions, Divider, Input, Modal, Space, Spin, Table, Tag, Tooltip, Typography } from 'antd'
 import { message } from '../utils/feedback';
@@ -33,16 +33,26 @@ interface Props {
   iconOnly?: boolean;
   /** 所在表格行可点击展开时，阻止事件冒泡 */
   stopPropagation?: boolean;
+  /** 受控打开：用于把「重置」收进更多菜单，菜单只负责 open=true */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /** 不渲染内置按钮，只保留弹窗（配合受控 open） */
+  hideTrigger?: boolean;
 }
 
 const ResetActivityButton: React.FC<Props> = ({
   activityType, activityId, activityTitle = '', size = 'small', onSuccess,
-  iconOnly = false, stopPropagation = false,
+  iconOnly = false, stopPropagation = false, open: controlledOpen, onOpenChange, hideTrigger = false,
 }) => {
   const role = useAuthStore((s) => s.user?.role);
   const { t } = useTranslation('dashboard');
 
-  const [open, setOpen] = useState(false);
+  const [innerOpen, setInnerOpen] = useState(false);
+  const isOpen = controlledOpen ?? innerOpen;
+  const close = useCallback(() => {
+    if (controlledOpen === undefined) setInnerOpen(false);
+    onOpenChange?.(false);
+  }, [controlledOpen, onOpenChange]);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [preview, setPreview] = useState<ResetPreview | null>(null);
@@ -79,7 +89,9 @@ const ResetActivityButton: React.FC<Props> = ({
   }, [activityType, activityId]);
 
   const handleOpen = useCallback(async () => {
-    setOpen(true);
+    if (!activityId) return;
+    if (controlledOpen === undefined) setInnerOpen(true);
+    onOpenChange?.(true);
     setResult(null);
     setConfirm('');
     setForce(false);
@@ -100,7 +112,13 @@ const ResetActivityButton: React.FC<Props> = ({
     } finally {
       setLoading(false);
     }
-  }, [activityType, activityId]);
+  }, [activityType, activityId, controlledOpen, onOpenChange]);
+
+  useEffect(() => {
+    if (controlledOpen) void handleOpen();
+    // 只在受控 open 变为 true / 目标活动变化时加载
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [controlledOpen, activityId]);
 
   const toggleOption = useCallback((key: string, val: boolean) => {
     const next = { ...opts, [key]: val };
@@ -136,7 +154,7 @@ const ResetActivityButton: React.FC<Props> = ({
 
   const btnLabel = t('activityMonitor.reset.button');
   const resetBtn = (
-    <Button size={size} danger icon={<UndoOutlined />}
+    <Button size={size} danger icon={<UndoOutlined />} aria-label={btnLabel}
             onClick={(e) => { if (stopPropagation) e.stopPropagation(); void handleOpen(); }}>
       {iconOnly ? null : btnLabel}
     </Button>
@@ -149,7 +167,7 @@ const ResetActivityButton: React.FC<Props> = ({
     || preview?.activity?.title || activityTitle || '';
   const inProgress = !!pol?.requires_force;
   const nothingToDo = !!pol?.nothing_to_do;
-  const needConfirm = pol?.requires_confirmation !== false;   // 后端没说不要，就要
+  const needConfirm = pol?.requires_confirmation !== false && !nothingToDo;   // 没有可清数据时直接关闭
   const canSubmit = !!preview && !loading && !result && !nothingToDo
     && (!inProgress || force)
     && (!needConfirm || confirm.trim() === (pol?.confirmation_expected ?? ''));
@@ -202,31 +220,33 @@ const ResetActivityButton: React.FC<Props> = ({
 
   return (
     <>
-      {iconOnly ? (
+      {!hideTrigger && (iconOnly ? (
         <Tooltip title={t('activityMonitor.reset.button')}>
           {resetBtn}
         </Tooltip>
-      ) : resetBtn}
+      ) : resetBtn)}
       <Modal
-        open={open}
-        onCancel={() => setOpen(false)}
+        open={isOpen}
+        onCancel={close}
         width={760}
         mask={{ closable: false }}
         destroyOnHidden
         title={<Space><UndoOutlined style={{ color: '#ff4d4f' }} />{t('activityMonitor.reset.title')}</Space>}
-        okText={result ? t('activityMonitor.reset.closeBack') : t('activityMonitor.reset.confirmBtn')}
-        cancelButtonProps={result ? { style: { display: 'none' } } : undefined}
-        okButtonProps={{ danger: true, disabled: result ? false : !canSubmit, loading: submitting }}
-        onOk={() => { if (result) { setOpen(false); return; } void doReset(); }}
+        okText={result || nothingToDo ? t('activityMonitor.reset.closeBack') : t('activityMonitor.reset.confirmBtn')}
+        cancelButtonProps={result || nothingToDo ? { style: { display: 'none' } } : undefined}
+        okButtonProps={{ danger: !nothingToDo, disabled: result ? false : !nothingToDo && !canSubmit, loading: submitting }}
+        onOk={() => { if (result || nothingToDo) { close(); return; } void doReset(); }}
       >
         <Spin spinning={loading}>
           {error && <Alert type="error" showIcon style={{ marginBottom: 12 }} title={errText(error)} />}
 
           {!result && preview && (
             <>
-              <Alert type="warning" showIcon style={{ marginBottom: 12 }}
-                     title={t('activityMonitor.reset.warning')}
-                     description={t('activityMonitor.reset.warningDesc')} />
+              {!nothingToDo && (
+                <Alert type="warning" showIcon style={{ marginBottom: 12 }}
+                       title={t('activityMonitor.reset.warning')}
+                       description={t('activityMonitor.reset.warningDesc')} />
+              )}
 
               <Descriptions size="small" column={1} bordered style={{ marginBottom: 12 }}
                 items={[
@@ -280,18 +300,20 @@ const ResetActivityButton: React.FC<Props> = ({
                 )}
               </Space>
 
-              {(scope?.options || []).length > 0 && (
+              {!nothingToDo && (scope?.options || []).length > 0 && (
                 <>
                   <Divider orientation="left" plain style={{ margin: '12px 0 8px' }}>
                     {t('activityMonitor.reset.options')}
                   </Divider>
                   <Space direction="vertical">
-                    {(scope?.options || []).map((o) => (
-                      <Checkbox key={o.key} checked={!!opts[o.key]}
-                                onChange={(e) => toggleOption(o.key, e.target.checked)}>
-                        {tr(`activityMonitor.reset.option.${o.key}`, o.label)}
-                      </Checkbox>
-                    ))}
+                    {(scope?.options || [])
+                      .filter((o) => o.key !== 'reset_status' || preview?.status_reset?.will_change)
+                      .map((o) => (
+                        <Checkbox key={o.key} checked={!!opts[o.key]}
+                                  onChange={(e) => toggleOption(o.key, e.target.checked)}>
+                          {tr(`activityMonitor.reset.option.${o.key}`, o.label)}
+                        </Checkbox>
+                      ))}
                     <Checkbox checked={notify} onChange={(e) => setNotify(e.target.checked)}>
                       {t('activityMonitor.reset.option.notify_students')}
                     </Checkbox>

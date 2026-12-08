@@ -401,7 +401,7 @@ const AppLayout: React.FC = () => {
       >
         <Space>
           <Typography.Title level={4} style={{ margin: 0, color: 'var(--primary-color)', fontSize: isMobile ? 16 : undefined }}>
-            🤖 SmartKB
+            🤖 SmartKBS
           </Typography.Title>
           {!isMobile && orgName && (
             <Typography.Text style={{ fontSize: 13, color: 'var(--text-tertiary)' }}>

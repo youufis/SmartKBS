@@ -678,7 +678,8 @@ async def get_nav_html(request: Request):
             # 机器生成的历史落盘页 → 删除文件并迁移为动态生成。
             # 需同时命中自动标记，或（旧版页脚 + 旧版主标题）双重特征，避免误删用户自定义文件
             is_auto = (_NAV_AUTO_MARK in content) or (
-                ("SmartKB 资源中心" in content) and ("<h1>\U0001F4DA 资源中心</h1>" in content)
+                (("SmartKB 资源中心" in content) or ("SmartKBS 资源中心" in content))
+                and ("<h1>\U0001F4DA 资源中心</h1>" in content)
             )
             if is_auto:
                 try:
@@ -784,7 +785,7 @@ h2{{font-size:1.05em;color:#555;margin:18px 0 10px}}
 <h1>\U0001F4DA 资源中心</h1>
 <div class="tip"><strong>\U0001F4A1 提示：</strong>点击下方资源文件可在新标签页中打开查看；图标按文件类型自动匹配。</div>
 {body_section if body_section else '<p style="color:#999;text-align:center;padding:40px">暂无资源文件，请在「资源管理」中上传或使用 AI 生成。</p>'}
-<div class="footer"><p>此页面由系统自动生成并随文件变化更新 · SmartKB</p></div>
+<div class="footer"><p>此页面由系统自动生成并随文件变化更新 · SmartKBS</p></div>
 </body>
 </html>"""
 

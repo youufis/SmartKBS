@@ -33,6 +33,7 @@ RELATED_LINKS = {
     "exam": "/exam", "practice": "/practice", "quick_quiz": "/quick-quiz",
     "task": "/tasks", "quiz": "/interaction", "code": "/code-practice",
     "discussion": "/discussion", "poll": "/quick-poll", "course": "/curriculum",
+    "lesson": "/lesson-list",
 }
 
 

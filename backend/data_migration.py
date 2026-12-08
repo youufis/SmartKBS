@@ -566,6 +566,36 @@ def migrate_legacy_data() -> dict:
     return summary
 
 
+def normalize_lesson_list_states() -> int:
+    """把旧版 active+ended 归一为 closed（幂等）。
+
+    新逻辑「结束授课」= 直接归档；旧数据停在 active+ended 会让后端状态判断与
+    前端「已结束」不一致（尤其重置时的状态回滚）。启动时做一次收敛。
+    """
+    db = Path(DB_DIR) / "smartkb.db"
+    if not db.exists():
+        return 0
+    try:
+        con = sqlite3.connect(str(db), timeout=10)
+        try:
+            cur = con.execute(
+                """UPDATE lesson_lists
+                   SET status='closed', live_status='',
+                       closed_at=COALESCE(NULLIF(closed_at,''), updated_at)
+                   WHERE status='active' AND live_status='ended'"""
+            )
+            changed = int(cur.rowcount or 0)
+            con.commit()
+        finally:
+            con.close()
+        if changed:
+            logger.info("[迁移] 课堂清单旧状态归一：active+ended → closed，共 %d 张", changed)
+        return changed
+    except Exception as exc:
+        logger.warning("[迁移] 课堂清单状态归一失败（不影响启动）：%s", exc)
+        return 0
+
+
 def staff_content_dirs() -> list[str]:
     """教师/管理员的个人内容目录：以用户名命名的顶层目录（shared_assets 的"所有者目录树"口径）。
 
