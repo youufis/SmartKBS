@@ -149,7 +149,8 @@
       "discussion": "Discussion",
       "poll": "Poll",
       "course": "Course",
-      "classLadder": "Class Ladder"
+      "classLadder": "Class Ladder",
+      "lesson": "Lesson Checklist"
     },
     "assignedAt": "Assigned",
     "scopeLabel": "Scope",
@@ -316,7 +317,9 @@
         "ai_practice_keys": "Practice paper keys (re-draw on clear)",
         "activity_rewards": "Point ledger",
         "notifications": "Activity notifications",
-        "wrong_book": "Wrong-question entries"
+        "wrong_book": "Wrong-question entries",
+        "lesson_item_progress": "Item learning progress (active time / depth / check score)",
+        "lesson_list_done": "Item completion records"
       },
       "keep": {
         "exam_paper": "Exam paper",
@@ -334,7 +337,10 @@
         "poll_body": "Poll question and options",
         "course_binding": "Knowledge-point / resource binding",
         "practice_page": "Practice page content",
-        "course_structure": "Course and knowledge framework"
+        "course_structure": "Course and knowledge framework",
+        "lesson_structure": "Stages, items, resources and completion rules",
+        "lesson_checks": "AI checkpoint questions",
+        "lesson_scope": "Publishing scope and opening note"
       },
       "warn": {
         "task_ai_queue": "AI grading for this task may still be queued in the background. In rare cases a grading record is written back after the reset - just reset again if that happens.",
