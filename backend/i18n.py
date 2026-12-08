@@ -1,5 +1,5 @@
 """
-SmartKB 国际化支持模块
+SmartKBS 国际化支持模块
 - 从 JSON 文件加载翻译
 - 提供 T() 函数用于后端消息翻译
 - 支持按 Accept-Language 请求头选择语言

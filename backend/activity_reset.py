@@ -320,6 +320,34 @@ RESET_SCOPES: dict[str, dict[str, Any]] = {
         options=(OPT_CLEAR_REWARDS, OPT_CLEAR_PROGRESS, OPT_CLEAR_KEYS, OPT_CLEAR_VIEW_LOGS),
         notes=[("course_reward_legacy", "历史遗留的旧积分流水已单独归位，不在课程练习的回收范围内")],
     ),
+    # 11. 课堂清单（id 是 TEXT：ll_<teacher>_<ts>_<rand>，绝不能转 int 或改动主表 id）
+    "lesson": Scope(
+        "lesson", "课堂清单", master="lesson_lists", id_kind="str", i18n_key="lesson",
+        targets=[
+            Target("lesson_item_progress", "list_id = :aid",
+                   "条目学习进度（有效时长 / 阅读深度 / 检测得分）",
+                   student_col="student_username"),
+            Target("lesson_list_done",
+                   "item_id IN (SELECT id FROM lesson_list_items WHERE list_id = :aid)",
+                   "条目完成打勾记录", student_col="student_username"),
+        ],
+        keep=[
+            ("lesson_structure", "环节、条目、资源与完成标准"),
+            ("lesson_checks", "AI 检测题"),
+            ("lesson_scope", "发布范围与开场语"),
+        ],
+        # 课堂清单的通知是"开课/催办"公告，不属于参与数据：重置不清，避免把 859 条公告一起删掉
+        reward_types=("lesson",),
+        status=("status", ("closed",), "active"),
+        clear_cols=("closed_at", "live_status", "live_started_at"),
+        in_progress=("lesson_lists",
+                     "id = :aid AND status = 'active' AND COALESCE(live_status,'') = 'running'",
+                     "lesson_running", "正在授课的课堂清单"),
+        options=(OPT_CLEAR_REWARDS, OPT_RESET_STATUS),
+        notes=[("lesson_reset_status",
+                "已结课的清单重置时默认回滚到「进行中」，可重新开课；"
+                "如只想清空学生记录，请取消「同时回滚活动状态」")],
+    ),
 }
 # fmt: on
 
@@ -417,6 +445,8 @@ def _master_cols(sc: dict[str, Any]) -> str:
         cols.append(sc["status"][0])
     if sc["key"] == "discussion":
         cols.append("group_mode")
+    if sc["key"] == "lesson":
+        cols.append("live_status")
     return ", ".join(cols)
 
 
@@ -603,6 +633,10 @@ def preview_reset(activity_type: str, activity_id: Any,
     students = _affected_students(targets, rewards, wrong)
 
     raw_status = (master.get(sc["status"][0]) if sc["status"] else "") or ""
+    # 历史遗留 active+ended 在界面上就是「已结束」，不要让重置弹窗显示成「进行中」
+    if sc["key"] == "lesson" and raw_status == "active" and str(master.get("live_status") or "") == "ended":
+        raw_status = "ended"
+        master["status"] = "ended"   # 让下方的状态保持/回滚判断也用有效状态
     warnings = _texts(sc["warnings"])
     in_progress = {"count": 0, "label": "", "code": ""}
     if sc["in_progress"]:

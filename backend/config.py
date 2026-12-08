@@ -1,5 +1,5 @@
 """
-SmartKB 全局配置
+SmartKBS 全局配置
 """
 import json
 import os

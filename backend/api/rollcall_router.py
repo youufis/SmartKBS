@@ -762,7 +762,7 @@ async def api_save_record(request: Request):
                 lines.append(f"知识点：{a['principle']}")
             lines.append("")
     lines.append("\n---\n")
-    lines.append("*由 SmartKB 自动记录*")
+    lines.append("*由 SmartKBS 自动记录*")
     content = "\n".join(lines)
     if len(content) > 60_000:
         raise HTTPException(status_code=400, detail="课堂记录内容过长")

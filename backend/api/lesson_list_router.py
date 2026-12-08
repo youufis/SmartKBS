@@ -3,7 +3,7 @@
 
 教师按班级编排一节「教学流程」：环节(lesson_stages) + 条目(lesson_list_items)。
 - 条目只引用资源（resource_type + resource_id）；外链/便签/现场活动存 payload(JSON)。
-- 发布即生效；授课中(current_stage_id)可推进环节；结课归档。
+- 发布后需「开始上课」学生才可见；下课后自动归档并开放补学窗口。
 - 完成度读取时按各业务表现算（task_submissions / exam_attempts / practice_attempts /
   resource_view_logs / learning_progress / discussion_messages / lesson_list_done）。
 
@@ -25,6 +25,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
 from backend import resource_registry as rr
+from backend.config import STORAGE_DIR
 from backend.api.dependencies import get_current_user
 from backend.database import (
     execute_insert_update,
@@ -44,13 +45,13 @@ ITEM_MAX = 100
 ITEM_TITLE_MAX = 120
 ITEM_INSTR_MAX = 500
 TARGET_SCOPES = {"all", "teacher_classes", "grade", "class", "individual"}
-LOCAL_TYPES = {"link", "note", "activity"}
+LOCAL_TYPES = {"link", "note", "activity", "pending"}
 ALLOWED_TYPES = set(rr.BINDABLE_KEYS) | LOCAL_TYPES
 STAGE_TYPES = {"intro", "teach", "practice", "interact", "discuss", "summary", "homework", "custom"}
 DONE_KINDS = {"auto", "manual", "none"}
 #: 暂无系统完成信号、默认按“学生自查”计的类型（热点/画布/白板等）
 MANUAL_FALLBACK = {"news", "canvas", "whiteboard", "quest"}
-#: 结课后允许补学的天数（0=关闭补学，统一按只读处理）
+#: 结束后允许补学的天数（0=关闭补学，统一按只读处理）
 MAKEUP_DAYS = 30
 
 
@@ -268,18 +269,18 @@ def _engagement_percent(pr: dict[str, Any] | None, item: dict[str, Any],
 
 
 def _check_rating(score: Any) -> str:
-    """检测评价：全错=合格，部分对=良好，全对=优秀。"""
+    """检测评价：低于 80 分=待巩固，80-99=良好，100=优秀。"""
     if score is None:
         return ""
     try:
         v = float(score)
     except (TypeError, ValueError):
         return ""
-    if v <= 0:
-        return "合格"
     if v >= 100:
         return "优秀"
-    return "良好"
+    if v >= 80:
+        return "良好"
+    return "待巩固"
 
 
 def _reading_done(pr: dict[str, Any] | None, item: dict[str, Any],
@@ -313,7 +314,10 @@ def _engagement_done(pr: dict[str, Any] | None, item: dict[str, Any],
         return True
     if not _reading_done(pr, item, rule):
         return False
-    if rule.get("require_checkpoint") and int(item.get("checkpoint_count") or 0) > 0:
+    if rule.get("require_checkpoint"):
+        # 选了检测题但尚未生成：不能按普通阅读直接完成，避免“深度学习”名不副实
+        if int(item.get("checkpoint_count") or 0) <= 0:
+            return False
         if str(rule.get("checkpoint_gate") or "attempt") == "pass":
             if not int(pr.get("check_passed") or 0):
                 return False
@@ -322,35 +326,49 @@ def _engagement_done(pr: dict[str, Any] | None, item: dict[str, Any],
     return True
 
 
-def _closed_dt(row: dict[str, Any]) -> datetime | None:
-    raw = str(row.get("closed_at") or "").strip()
-    if not raw:
+def _parse_dt(raw: Any) -> datetime | None:
+    val = str(raw or "").strip()
+    if not val:
         return None
     for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
         try:
-            return datetime.strptime(raw[:19], fmt)
+            return datetime.strptime(val[:19], fmt)
         except ValueError:
             continue
+    return None
+
+
+def _closed_dt(row: dict[str, Any]) -> datetime | None:
+    return _parse_dt(row.get("closed_at"))
+
+
+def _row_end_dt(row: dict[str, Any]) -> datetime | None:
+    """清单“结束时刻”：已归档用 closed_at；历史遗留的 active+ended 用 updated_at。"""
+    status = str(row.get("status") or "")
+    if status == "closed":
+        return _closed_dt(row)
+    if status == "active" and str(row.get("live_status") or "") == "ended":
+        return _parse_dt(row.get("updated_at"))
     return None
 
 
 def _makeup_until(row: dict[str, Any]) -> str:
     if MAKEUP_DAYS <= 0:
         return ""
-    dt = _closed_dt(row)
+    dt = _row_end_dt(row)
     if not dt:
         return ""
     return (dt + timedelta(days=MAKEUP_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _student_can_act(row: dict[str, Any]) -> bool:
-    """学生能否写入完成/学习证据：授课中，或结课后 MAKEUP_DAYS 天内。"""
+    """学生能否写入完成/学习证据：授课中，或下课后 MAKEUP_DAYS 天内。"""
     if str(row.get("status") or "") == "active" and str(row.get("live_status") or "") == "running":
         return True
-    if str(row.get("status") or "") == "closed" and MAKEUP_DAYS > 0:
-        dt = _closed_dt(row)
-        return bool(dt and datetime.now() - dt <= timedelta(days=MAKEUP_DAYS))
-    return False
+    if MAKEUP_DAYS <= 0:
+        return False
+    dt = _row_end_dt(row)
+    return bool(dt and datetime.now() - dt <= timedelta(days=MAKEUP_DAYS))
 
 
 def _stage_rows(list_id: str) -> list[dict[str, Any]]:
@@ -782,6 +800,9 @@ def _done_map(list_row: dict[str, Any], items: list[dict[str, Any]], username: s
     # 活动：由活动模块自己记录参与，清单只展示（不计入必做进度）
     for it in (by_type.get("activity") or []):
         result[int(it["id"])] = {"done": False, "text": "待开始", "score": None}
+    # 待选资源：AI 草稿没匹配到资源时的占位，草稿可见、发布前必须替换
+    for it in (by_type.get("pending") or []):
+        result[int(it["id"])] = {"done": False, "text": "待选资源", "score": None}
 
     return result
 
@@ -1042,7 +1063,10 @@ def _done_map_batch(list_row: dict[str, Any], items: list[dict[str, Any]],
                                      check_rating=_check_rating(ck))
                             elif _reading_done(pr, it, rule) and rule.get("require_checkpoint"):
                                 ck = pr.get("check_score") if pr else None
-                                txt = "检测未通过 · 可重试" if ck is not None else "阅读完成 · 待检测"
+                                if int(it.get("checkpoint_count") or 0) <= 0:
+                                    txt = "阅读完成 · 待教师生成检测题"
+                                else:
+                                    txt = "检测未通过 · 可重试" if ck is not None else "阅读完成 · 待检测"
                                 _set(u, iid, False, txt, state="check", percent=100)
                             elif pr and int(pr.get("active_seconds") or 0) <= 0 and float(pr.get("max_scroll_pct") or 0) <= 0:
                                 _set(u, iid, False, "已打开 · 未开始计时", state="opened", percent=0)
@@ -1212,7 +1236,7 @@ def _item_url(list_id: str, item: dict[str, Any]) -> str:
             row = execute_query("SELECT kp_id FROM lesson_casts WHERE id=?", (int(rid),))
             if row:
                 url = f"/learn/{int(row[0][0])}"
-        elif rt in ("note", "activity"):
+        elif rt in ("note", "activity", "pending"):
             url = ""
         else:
             spec = rr.spec_of(rt)
@@ -1224,6 +1248,99 @@ def _item_url(list_id: str, item: dict[str, Any]) -> str:
         sep = "&" if "?" in url else "?"
         url = f"{url}{sep}from=lesson&lesson={list_id}&item={item.get('id')}"
     return url
+
+
+def _item_field(it: Any, key: str, default: Any = None) -> Any:
+    if isinstance(it, dict):
+        return it.get(key, default)
+    return getattr(it, key, default)
+
+
+def _missing_resource_items(items: list[Any]) -> list[Any]:
+    """发布/开课前预检：HTML/下载资源是否还在，外链是否为空。
+
+    只做“能确定失效”的检查，避免把跨模块资源误判为坏数据：
+    - html/download：shared_resources 行是否存在 + 物理文件是否存在
+    - link：payload.url 是否为空
+    其它类型（作业/考试/练习/讲演等）由各自模块保证，不在此处扩展。
+    """
+    missing: list[Any] = []
+    for it in items:
+        rt = str(_item_field(it, "resource_type") or "")
+        rid = str(_item_field(it, "resource_id") or "")
+        if rt in ("html", "download"):
+            if not rid.isdigit():
+                missing.append(it)
+                continue
+            try:
+                from backend.api.curriculum_router import _get_resource_info
+                info = _get_resource_info(rt, int(rid)) or {}
+                url = str(info.get("url") or "")
+            except Exception:
+                url = ""
+            if not url:
+                missing.append(it)
+                continue
+            rel = url[len("/api/files/"):] if url.startswith("/api/files/") else ""
+            try:
+                ok = bool(rel) and (STORAGE_DIR / rel).exists()
+            except Exception:
+                ok = False
+            if not ok:
+                missing.append(it)
+        elif rt == "link":
+            payload = _parse_payload(_item_field(it, "payload"))
+            if not str(payload.get("url") or "").strip():
+                missing.append(it)
+    return missing
+
+
+def _missing_names(items: list[Any]) -> str:
+    names = []
+    for it in items[:6]:
+        title = str(_item_field(it, "title") or "").strip()
+        rt = str(_item_field(it, "resource_type") or "")
+        names.append(title or rt or "未命名条目")
+    tail = " 等" if len(items) > 6 else ""
+    return "、".join(names) + tail
+
+
+def _pending_items(list_id: str) -> list[dict[str, Any]]:
+    return [it for it in _item_rows(list_id) if str(it.get("resource_type") or "") == "pending"]
+
+
+def _assert_no_pending(list_id: str) -> None:
+    pending = _pending_items(list_id)
+    if pending:
+        raise HTTPException(
+            status_code=400,
+            detail=f"有 {len(pending)} 个待选资源未替换：{_missing_names(pending)}。请先选择资源或删除条目。",
+        )
+
+
+def _assert_resources_ready(list_id: str) -> None:
+    missing = _missing_resource_items(_item_rows(list_id))
+    if missing:
+        raise HTTPException(
+            status_code=400,
+            detail=f"有 {len(missing)} 个资源已失效或不可用：{_missing_names(missing)}。请替换或删除后再继续。",
+        )
+
+
+def _list_participants(list_id: str) -> list[str]:
+    """本节课真正产生过学习/完成记录的学生（用于下课通知，避免给全年级 859 人刷公告）。"""
+    try:
+        rows = execute_query(
+            """SELECT DISTINCT student_username FROM lesson_item_progress WHERE list_id=?
+               UNION
+               SELECT DISTINCT student_username FROM lesson_list_done
+               WHERE item_id IN (SELECT id FROM lesson_list_items WHERE list_id=?)""",
+            (list_id, list_id),
+        )
+        return [str(r[0]) for r in rows if r and r[0]]
+    except Exception as e:
+        logger.warning(f"[lesson-list] 读取参与学生失败: {e}")
+        return []
 
 
 def _teacher_names(usernames: set[str]) -> dict[str, str]:
@@ -1257,6 +1374,20 @@ def _build_student_list(row: dict[str, Any], stages: list[dict[str, Any]],
                 break
         if cur_stage is None and stages:
             cur_stage = stages[0]
+    # 学生端只按“解析不出 URL”判断不可用，不额外做文件系统检查（发布/开课前才做完整预检）
+    item_urls: dict[int, str] = {}
+    missing_ids: set[int] = set()
+    for _it in items:
+        _iid = int(_it["id"])
+        _rt = str(_it.get("resource_type") or "")
+        _url = (
+            f"/exam-take/{_it['resource_id']}?from=lesson&lesson={row['id']}&item={_it['id']}"
+            if _rt == "exam" and str(_it.get("resource_id") or "").isdigit()
+            else _item_url(str(row["id"]), _it)
+        )
+        item_urls[_iid] = _url
+        if _rt in ("html", "download", "link") and not _url:
+            missing_ids.add(_iid)
     out_stages = []
     passed_now = False
     for s in stages:
@@ -1282,15 +1413,12 @@ def _build_student_list(row: dict[str, Any], stages: list[dict[str, Any]],
                 "percent": done.get(int(it["id"]), {}).get("percent"),
                 "check_rating": str(done.get(int(it["id"]), {}).get("check_rating") or ""),
                 "done_mode": str(_done_rule_of(it).get("mode") or "auto"),
+                "done_rule": _done_rule_of(it),
                 "score": done.get(int(it["id"]), {}).get("score"),
                 "score_pct": done.get(int(it["id"]), {}).get("pct"),
+                "unavailable": int(it["id"]) in missing_ids,
                 "payload": _parse_payload(it.get("payload")),
-                "url": (
-                    # 学生侧考试直达作答页（/exam?open= 是只读预览弹窗）
-                    f"/exam-take/{it['resource_id']}?from=lesson&lesson={row['id']}&item={it['id']}"
-                    if str(it.get("resource_type")) == "exam" and str(it.get("resource_id") or "").isdigit()
-                    else _item_url(str(row["id"]), it)
-                ),
+                "url": item_urls[int(it["id"])],
             } for it in st_items],
         })
     try:
@@ -1311,7 +1439,7 @@ def _build_student_list(row: dict[str, Any], stages: list[dict[str, Any]],
         "closed_at": row.get("closed_at") or "",
         "version": int(row.get("version") or 1),
         "live": live,
-        "can_makeup": bool(str(row.get("status") or "") == "closed" and _student_can_act(row)),
+        "can_makeup": bool(_row_end_dt(row) and _student_can_act(row)),
         "makeup_until": _makeup_until(row),
         "progress": _progress_of(items, done),
         "stages": out_stages,
@@ -1354,6 +1482,7 @@ class SaveListRequest(BaseModel):
     target_grade: str = ""
     target_class: str = ""
     target_users: str = ""
+    target_minutes: int = 40
     stages: list[StageIn] = []
     items: list[ItemIn] = []
     publish: bool = False
@@ -1373,6 +1502,11 @@ class CloneBody(BaseModel):
 
 class DoneBody(BaseModel):
     done: bool = True
+
+
+class RemindBody(BaseModel):
+    """可选：只提醒当前筛选出的学生；不传则提醒全部未完成。"""
+    usernames: list[str] = []
 
 
 class HeartbeatBody(BaseModel):
@@ -1451,6 +1585,7 @@ async def manage_lists(request: Request, progress: int = 0):
                 tuple(ids)):
             item_counts[str(r[0])] = (int(r[1]), int(r[2] or 0))
     out = []
+    _roster_cache: dict[tuple[str, str, str, str, str], list[dict[str, Any]]] = {}
     for r in rows:
         d = dict(r)
         d["stage_count"] = stage_counts.get(r["id"], 0)
@@ -1458,13 +1593,18 @@ async def manage_lists(request: Request, progress: int = 0):
         d["required_count"] = item_counts.get(r["id"], (0, 0))[1]
         roster: list[dict[str, Any]] = []
         if r["status"] == "active":
-            try:
-                roster = get_students_by_scope(
-                    r["creator_username"], target_scope=r["target_scope"],
-                    target_grade=r["target_grade"], target_class=r["target_class"],
-                    target_users=r["target_users"]) or []
-            except Exception:
-                roster = []
+            _rkey = (str(r["creator_username"]), str(r["target_scope"] or ""),
+                     str(r["target_grade"] or ""), str(r["target_class"] or ""),
+                     str(r["target_users"] or ""))
+            if _rkey not in _roster_cache:
+                try:
+                    _roster_cache[_rkey] = get_students_by_scope(
+                        r["creator_username"], target_scope=r["target_scope"],
+                        target_grade=r["target_grade"], target_class=r["target_class"],
+                        target_users=r["target_users"]) or []
+                except Exception:
+                    _roster_cache[_rkey] = []
+            roster = _roster_cache[_rkey]
             d["student_count"] = len(roster)
         else:
             d["student_count"] = 0
@@ -1590,7 +1730,7 @@ async def update_list(list_id: str, req: SaveListRequest, request: Request):
         raise HTTPException(status_code=404, detail="清单不存在")
     _assert_owner(row, user)
     if row["status"] == "closed":
-        raise HTTPException(status_code=400, detail="已结课的清单不可编辑，请克隆后再改")
+        raise HTTPException(status_code=400, detail="已结束的清单不可编辑，请克隆后再改")
     if req.version is not None and int(req.version) != int(row["version"]):
         raise HTTPException(status_code=409, detail="清单已被更新，请刷新后重试")
     _save(list_id, req, user)
@@ -1670,21 +1810,23 @@ def _save(list_id: str | None, req: SaveListRequest, user: dict[str, Any]) -> st
             c.execute(
                 """INSERT INTO lesson_lists
                    (id, creator_username, subject, title, note, course_id, kp_ids,
-                    target_scope, target_grade, target_class, target_users,
+                    target_scope, target_grade, target_class, target_users, auto_minutes,
                     status, version, sort_order, created_at, updated_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,'draft',1,?,?,?)""",
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'draft',1,?,?,?)""",
                 (list_id, user["username"], str(req.subject or "").strip(), title,
                  str(req.note or ""), int(req.course_id or 0), str(req.kp_ids or ""),
                  req.target_scope, req.target_grade, req.target_class, req.target_users,
+                 max(1, min(180, int(req.target_minutes or 40))),
                  next_order, now, now))
         else:
             c.execute(
                 """UPDATE lesson_lists SET subject=?, title=?, note=?, course_id=?, kp_ids=?,
-                   target_scope=?, target_grade=?, target_class=?, target_users=?,
+                   target_scope=?, target_grade=?, target_class=?, target_users=?, auto_minutes=?,
                    version=version+1, updated_at=? WHERE id=?""",
                 (str(req.subject or "").strip(), title, str(req.note or ""),
                  int(req.course_id or 0), str(req.kp_ids or ""),
                  req.target_scope, req.target_grade, req.target_class, req.target_users,
+                 max(1, min(180, int(req.target_minutes or 40))),
                  now, list_id))
 
         # 环节：保留已有 id（自查记录挂在条目 id 上，不能整组重建）
@@ -1777,10 +1919,12 @@ def _do_publish(list_id: str, user: dict[str, Any], notify: bool = True) -> dict
         raise HTTPException(status_code=404, detail="清单不存在")
     _assert_owner(row, user)
     if row["status"] == "closed":
-        raise HTTPException(status_code=400, detail="已结课的清单不能重新发布，请克隆后再用")
+        raise HTTPException(status_code=400, detail="已结束的清单不能重新发布，请克隆后再用")
     item_count = execute_query("SELECT COUNT(*) FROM lesson_list_items WHERE list_id=?", (list_id,))[0][0]
     if not item_count:
         raise HTTPException(status_code=400, detail="清单还没有条目，不能发布")
+    _assert_no_pending(list_id)
+    _assert_resources_ready(list_id)
     now = _now()
     # 周计划多单并存（拍板 2026-12-03）：发布不再自动结课同学科旧单；
     # 学生端按 live > published_at 排序展示，教师仍可手动「结课」。
@@ -1798,7 +1942,7 @@ def _do_publish(list_id: str, user: dict[str, Any], notify: bool = True) -> dict
     return {"ok": True, "other_active": int(others)}
 
 
-@router.post("/{list_id}/publish", summary="发布（同学科旧 active 自动结课）")
+@router.post("/{list_id}/publish", summary="发布（进入待开课）")
 async def publish_list(list_id: str, body: PublishBody, request: Request):
     user = get_current_user(request)
     res = _do_publish(list_id, user, notify=True)
@@ -1815,16 +1959,20 @@ async def start_live(list_id: str, request: Request):
     if not row:
         raise HTTPException(status_code=404, detail="清单不存在")
     _assert_owner(row, user)
-    if row["status"] != "active":
+    if row["status"] not in ("active", "closed"):
         raise HTTPException(status_code=400, detail="请先发布再开始上课")
+    _assert_no_pending(list_id)
+    _assert_resources_ready(list_id)
     stages = _stage_rows(list_id)
     if not stages:
         raise HTTPException(status_code=400, detail="清单没有环节")
+    was_closed = row["status"] == "closed"
     now = _now()
+    new_version = int(row.get("version") or 0) + 1
     execute_insert_update(
-        """UPDATE lesson_lists SET live_status='running', current_stage_id=?,
-           live_started_at=?, updated_at=? WHERE id=?""",
-        (int(stages[0]["id"]), now, now, list_id))
+        """UPDATE lesson_lists SET status='active', closed_at=NULL, live_status='running',
+           current_stage_id=?, live_started_at=?, version=?, updated_at=? WHERE id=?""",
+        (int(stages[0]["id"]), now, new_version, now, list_id))
     try:
         from backend.api.notification_router import notify_users_by_scope
         notify_users_by_scope(
@@ -1837,8 +1985,9 @@ async def start_live(list_id: str, request: Request):
             source_type="lesson", source_id=list_id, merge_unread=True)
     except Exception as e:
         logger.warning(f"[lesson-list] 开课通知失败: {e}")
-    _audit(list_id, row["title"], user, "start", "开始授课")
-    await _broadcast_live(list_id, int(stages[0]["id"]), row["version"] + 1, "start")
+    _audit(list_id, row["title"], user, "start",
+           "重新开始授课（原已结束）" if was_closed else "开始授课")
+    await _broadcast_live(list_id, int(stages[0]["id"]), new_version, "start")
     return {"ok": True, "current_stage_id": int(stages[0]["id"])}
 
 
@@ -1849,26 +1998,64 @@ async def end_live(list_id: str, request: Request):
     if not row:
         raise HTTPException(status_code=404, detail="清单不存在")
     _assert_owner(row, user)
+    if row["status"] == "closed":
+        return {"ok": True, "already": True}
+    now = _now()
+    new_version = int(row.get("version") or 0) + 1
+    until = ((datetime.now() + timedelta(days=MAKEUP_DAYS)).strftime("%Y-%m-%d %H:%M")
+             if MAKEUP_DAYS > 0 else "")
+    # 下课时直接归档：学生端立刻进入「已结束/补学」，不再需要老师第二次点「归档」
     execute_insert_update(
-        "UPDATE lesson_lists SET live_status='ended', updated_at=? WHERE id=?", (_now(), list_id))
-    _audit(list_id, row["title"], user, "end", "结束授课")
-    await _broadcast_live(list_id, 0, row["version"] + 1, "end")
-    return {"ok": True}
+        """UPDATE lesson_lists SET status='closed', live_status='', closed_at=?, updated_at=?,
+           version=? WHERE id=?""",
+        (now, now, new_version, list_id))
+    participants = _list_participants(list_id)
+    if participants:
+        try:
+            from backend.api.notification_router import notify_users
+            notify_users(
+                participants, "lesson", f"课堂已结束：{row['title']}",
+                (f"老师已结束本节课，可在 {until} 前补学。" if until else "老师已结束本节课。"),
+                related_link=f"/lesson-list?open={list_id}",
+                source_type="lesson", source_id=list_id, merge_unread=True)
+        except Exception as e:
+            logger.warning(f"[lesson-list] 下课通知失败: {e}")
+    _audit(list_id, row["title"], user, "end",
+           f"结束授课并归档{('（补学至 ' + until + '）') if until else ''}")
+    await _broadcast_live(list_id, 0, new_version, "close")
+    return {"ok": True, "closed": True, "makeup_until": until}
 
 
-@router.post("/{list_id}/close", summary="结课归档")
+@router.post("/{list_id}/close", summary="归档（学生转入已结束）")
 async def close_list(list_id: str, request: Request):
     user = get_current_user(request)
     row = _load_list(list_id)
     if not row:
         raise HTTPException(status_code=404, detail="清单不存在")
     _assert_owner(row, user)
+    if row["status"] == "closed":
+        return {"ok": True, "already": True}
     now = _now()
+    new_version = int(row.get("version") or 0) + 1
     execute_insert_update(
-        """UPDATE lesson_lists SET status='closed', live_status='', closed_at=?, updated_at=?
-           WHERE id=?""", (now, now, list_id))
-    _audit(list_id, row["title"], user, "close", "结课归档")
-    await _broadcast_live(list_id, 0, row["version"] + 1, "close")
+        """UPDATE lesson_lists SET status='closed', live_status='', closed_at=?, updated_at=?,
+           version=? WHERE id=?""", (now, now, new_version, list_id))
+    if str(row.get("live_started_at") or ""):
+        participants = _list_participants(list_id)
+        if participants:
+            until = ((datetime.now() + timedelta(days=MAKEUP_DAYS)).strftime("%Y-%m-%d %H:%M")
+                     if MAKEUP_DAYS > 0 else "")
+            try:
+                from backend.api.notification_router import notify_users
+                notify_users(
+                    participants, "lesson", f"课堂已结束：{row['title']}",
+                    (f"老师已结束本节课，可在 {until} 前补学。" if until else "老师已结束本节课。"),
+                    related_link=f"/lesson-list?open={list_id}",
+                    source_type="lesson", source_id=list_id, merge_unread=True)
+            except Exception as e:
+                logger.warning(f"[lesson-list] 归档通知失败: {e}")
+    _audit(list_id, row["title"], user, "close", "归档")
+    await _broadcast_live(list_id, 0, new_version, "close")
     return {"ok": True}
 
 
@@ -1895,11 +2082,12 @@ async def clone_list(list_id: str, body: CloneBody, request: Request):
         c.execute(
             """INSERT INTO lesson_lists
                (id, creator_username, subject, title, note, course_id, kp_ids,
-                target_scope, target_grade, target_class, target_users,
+                target_scope, target_grade, target_class, target_users, auto_minutes,
                 status, version, sort_order, created_at, updated_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,'draft',1,?,?,?)""",
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'draft',1,?,?,?)""",
             (new_id, row["creator_username"], row["subject"], title, row["note"],
-             row["course_id"], row["kp_ids"], scope, grade, cls, users, next_order, now, now))
+             row["course_id"], row["kp_ids"], scope, grade, cls, users,
+             int(row.get("auto_minutes") or 40), next_order, now, now))
         stage_map: dict[int, int] = {}
         for s in _stage_rows(list_id):
             c.execute(
@@ -1922,7 +2110,7 @@ async def clone_list(list_id: str, body: CloneBody, request: Request):
     return {"id": new_id, "message": "已克隆为草稿"}
 
 
-@router.delete("/{list_id}", summary="删除清单（仅草稿/已结课）")
+@router.delete("/{list_id}", summary="删除清单（仅草稿/已结束）")
 async def delete_list(list_id: str, request: Request):
     user = get_current_user(request)
     row = _load_list(list_id)
@@ -1977,6 +2165,26 @@ def _progress_compute(row: dict[str, Any], items: list[dict[str, Any]], roster: 
                     and it.get("resource_type") != "activity")
     unames = [str(x.get("username") or "") for x in roster if x.get("username")]
     dm_all = _done_map_batch(row, items, unames)
+    # 条目级证据：进度弹窗抽屉/导出用；一次查询整张清单，不按学生循环
+    evid_by_user: dict[str, dict[str, dict[str, Any]]] = {}
+    try:
+        for r in execute_query_dict(
+                """SELECT student_username, item_id, state, active_seconds, max_scroll_pct,
+                          media_pct, check_score, last_heartbeat_at
+                   FROM lesson_item_progress WHERE list_id=?""", (str(row["id"]),)):
+            u = str(r.get("student_username") or "")
+            if not u:
+                continue
+            evid_by_user.setdefault(u, {})[str(r.get("item_id"))] = {
+                "state": str(r.get("state") or ""),
+                "active_seconds": round(float(r.get("active_seconds") or 0), 1),
+                "scroll_pct": round(float(r.get("max_scroll_pct") or 0), 1),
+                "media_pct": round(float(r.get("media_pct") or 0), 1),
+                "check_score": (float(r["check_score"]) if r.get("check_score") is not None else None),
+                "last_heartbeat_at": str(r.get("last_heartbeat_at") or ""),
+            }
+    except Exception as e:
+        logger.warning(f"[lesson-list] 读取学习证据失败: {e}")
     students = []
     item_done_count = {int(it["id"]): 0 for it in items}
     for stu in roster:
@@ -2011,13 +2219,17 @@ def _progress_compute(row: dict[str, Any], items: list[dict[str, Any]], roster: 
                 check_items.append(iid)
             if cell.get("check_rating"):
                 check_ratings[str(iid)] = str(cell.get("check_rating"))
+        started = dcount > 0 or any(
+            st in ("opened", "learning", "check", "done") for st in states.values())
         students.append({"username": uname, "name": stu.get("name") or "",
                          "grade": str(stu.get("grade") or ""),
                          "class_name": str(stu.get("class") or ""),
                          "done": dcount, "total": req_total, "finished": ok,
+                         "started": started,
                          "scores": scores, "done_items": done_items,
                          "learning_items": learning_items, "check_items": check_items,
-                         "check_ratings": check_ratings, "states": states})
+                         "check_ratings": check_ratings, "states": states,
+                         "evidence": evid_by_user.get(uname, {})})
     return req_total, students, item_done_count, dm_all
 
 
@@ -2040,24 +2252,35 @@ async def list_progress(list_id: str, request: Request):
         return cached[1]
 
     req_total, students, item_done_count, _dm = _progress_compute(row, items, roster)
+    rewarded_set: set[str] = set()
     try:
-        rewarded = int(execute_query(
-            "SELECT COUNT(*) FROM activity_rewards WHERE activity_type='lesson' AND activity_id=?",
-            (list_id,))[0][0])
-    except Exception:
-        rewarded = 0
+        for r in execute_query(
+                "SELECT DISTINCT student_username FROM activity_rewards "
+                "WHERE activity_type='lesson' AND activity_id=?", (list_id,)):
+            if r and r[0]:
+                rewarded_set.add(str(r[0]))
+    except Exception as e:
+        logger.warning(f"[lesson-list] 读取发奖名单失败: {e}")
+    for x in students:
+        x["rewarded"] = x["username"] in rewarded_set
+    progress_items = [it for it in items
+                      if str(it.get("resource_type") or "") not in ("activity", "pending")]
     payload = {
         "list_id": list_id,
+        "status": str(row.get("status") or ""),
+        "live_status": str(row.get("live_status") or ""),
+        "can_makeup": bool(_student_can_act(row)),
+        "makeup_until": _makeup_until(row),
         "expected_count": len(students),
         "truncated": False,
-        "started_count": sum(1 for x in students if x["done"] > 0 or bool(x.get("learning_items")) or bool(x.get("check_items"))),
+        "started_count": sum(1 for x in students if x.get("started")),
         "finished_count": sum(1 for x in students if x["finished"]),
-        "rewarded_count": rewarded,
+        "rewarded_count": len(rewarded_set),
         "items": [{"item_id": int(it["id"]), "title": it.get("title") or "",
                    "resource_type": it.get("resource_type") or "",
                    "required": bool(int(it.get("required") or 0)),
                    "done_count": item_done_count.get(int(it["id"]), 0),
-                   "avg_score": _avg_pct(students, int(it["id"]))} for it in items],
+                   "avg_score": _avg_pct(students, int(it["id"]))} for it in progress_items],
         "students": students,
     }
     # 只保留该清单最新版本的缓存，避免版本递增后堆积
@@ -2068,7 +2291,9 @@ async def list_progress(list_id: str, request: Request):
 
 
 @router.get("/{list_id}/progress/export", summary="导出进度 CSV")
-async def export_progress(list_id: str, request: Request):
+async def export_progress(list_id: str, request: Request,
+                          grade: str = Query(""), cls: str = Query("", alias="class"),
+                          status: str = Query("all")):
     user = get_current_user(request)
     row = _load_list(list_id)
     if not row:
@@ -2080,19 +2305,34 @@ async def export_progress(list_id: str, request: Request):
         target_grade=row["target_grade"], target_class=row["target_class"],
         target_users=row["target_users"]) or []
     req_total, students, _cnt, dm_all = _progress_compute(row, items, roster)
+    if grade:
+        students = [x for x in students if x["grade"] == grade]
+    if cls:
+        students = [x for x in students if x["class_name"] == cls]
+    if status == "done":
+        students = [x for x in students if x["finished"]]
+    elif status == "undone":
+        students = [x for x in students if not x["finished"]]
+    export_items = [it for it in items
+                    if str(it.get("resource_type") or "") not in ("activity", "pending")]
 
     buf = io.StringIO()
     w = csv.writer(buf)
-    head = ["学号", "姓名", "年级", "班级", "必做完成", "必做总数", "是否完成"]
-    for it in items:
+    head = ["学号", "姓名", "年级", "班级", "必做完成", "必做总数", "是否完成",
+            "已打开条目", "有效学习时长(分钟)"]
+    for it in export_items:
         tag = "必做" if int(it.get("required") or 0) == 1 else "选做"
         head.append(f"[{tag}] {it.get('title') or it.get('resource_type')}")
     w.writerow(head)
     for stu in students:
         dm = dm_all.get(stu["username"], {})
+        evid = stu.get("evidence") or {}
+        opened = len(evid)
+        active_min = round(sum(float(v.get("active_seconds") or 0) for v in evid.values()) / 60, 1)
         line = [stu["username"], stu["name"], stu["grade"], stu["class_name"],
-                stu["done"], stu["total"], "是" if stu["finished"] else "否"]
-        for it in items:
+                stu["done"], stu["total"], "是" if stu["finished"] else "否",
+                opened, active_min]
+        for it in export_items:
             iid = int(it["id"])
             if it.get("resource_type") == "activity":
                 line.append("—")
@@ -2114,14 +2354,16 @@ async def export_progress(list_id: str, request: Request):
 
 
 @router.post("/{list_id}/remind", summary="一键提醒未完成学生")
-async def remind_unfinished(list_id: str, request: Request):
+async def remind_unfinished(list_id: str, request: Request, body: RemindBody | None = None):
     user = get_current_user(request)
     row = _load_list(list_id)
     if not row:
         raise HTTPException(status_code=404, detail="清单不存在")
     _assert_owner(row, user)
-    if row["status"] != "active" or str(row.get("live_status") or "") != "running":
-        raise HTTPException(status_code=400, detail="仅授课中的清单可提醒（学生此时才能看到清单）")
+    is_running = row["status"] == "active" and str(row.get("live_status") or "") == "running"
+    is_makeup = row["status"] == "closed" and _student_can_act(row)
+    if not (is_running or is_makeup):
+        raise HTTPException(status_code=400, detail="仅授课中或补学窗口内的清单可提醒")
     items = _item_rows(list_id)
     req_total = sum(1 for it in items if int(it.get("required") or 0) == 1
                     and it.get("resource_type") != "activity")
@@ -2143,13 +2385,24 @@ async def remind_unfinished(list_id: str, request: Request):
                      and dm.get(int(it["id"]), {}).get("done"))
         if not req_total or dcount < req_total:
             missing.append(uname)
+    if body and body.usernames:
+        wanted = set(str(x) for x in body.usernames)
+        missing = [u for u in missing if u in wanted]
     if missing:
         try:
             from backend.api.notification_router import notify_users
-            notify_users(missing, "lesson", f"请完成课堂清单：{row['title']}",
-                         "还有未完成的条目，完成后进度会自动更新。",
-                         related_link=f"/lesson-list?open={list_id}",
-                         source_type="lesson", source_id=list_id, merge_unread=True)
+            if is_makeup:
+                until = _makeup_until(row)
+                notify_users(missing, "lesson", f"补学提醒：{row['title']}",
+                             (f"本节课还有未完成条目，请在 {until[:16]} 前完成补学。"
+                              if until else "本节课还有未完成条目，请尽快完成补学。"),
+                             related_link=f"/lesson-list?open={list_id}",
+                             source_type="lesson", source_id=list_id, merge_unread=True)
+            else:
+                notify_users(missing, "lesson", f"请完成课堂清单：{row['title']}",
+                             "还有未完成的条目，完成后进度会自动更新。",
+                             related_link=f"/lesson-list?open={list_id}",
+                             source_type="lesson", source_id=list_id, merge_unread=True)
         except Exception as e:
             logger.warning(f"[lesson-list] 催办通知失败: {e}")
     return {"ok": True, "notified": len(missing)}
@@ -2874,6 +3127,23 @@ async def review_list(body: ReviewBody, request: Request):
     html_no_minutes = sum(1 for it in items if it.resource_type == "html" and int(it.minutes or 0) <= 0)
     if html_no_minutes:
         findings.append({"level": "info", "title": f"{html_no_minutes} 个 HTML 未填预计用时", "detail": "对 HTML 点条目设置里的「智能推荐」可自动估算阅读时长和完成标准。"})
+    pending_cnt = sum(1 for it in items if str(it.resource_type or "") == "pending")
+    if pending_cnt:
+        findings.append({
+            "level": "bad",
+            "title": f"{pending_cnt} 个条目还是待选资源",
+            "detail": "AI 草稿没匹配到资源。请逐条选择资源或删除，否则不能发布。",
+            "item_ids": [int(_item_field(x, "id", 0) or 0) for x in items
+                         if str(_item_field(x, "resource_type") or "") == "pending"],
+        })
+    missing_res = _missing_resource_items(items)
+    if missing_res:
+        findings.append({
+            "level": "bad",
+            "title": f"{len(missing_res)} 个资源已失效或不可用",
+            "detail": f"发布/开课前必须处理：{_missing_names(missing_res)}。请替换资源或删除条目。",
+            "item_ids": [int(_item_field(x, "id", 0) or 0) for x in missing_res],
+        })
     need_check_no_q = 0
     for it in items:
         try:
@@ -3158,7 +3428,7 @@ async def current_lists(request: Request):
     username = user["username"]
     # 学生端只看到「教师已开始上课」的清单（live_started_at 非空）；
     # 仅发布未开课 -> 学生不可见（2026-12-03 用户要求）。
-    # 学生端仅在「授课中」可见；未开课 / 已结束授课均不可见（结课进历史供补学）。
+    # 学生端仅在「授课中」可见；未开课 / 已结束授课均不可见（结束后进历史供补学）。
     rows = [r for r in _visible_lists(username)
             if r["status"] == "active" and str(r.get("live_status") or "") == "running"]
     names = _teacher_names({str(r["creator_username"]) for r in rows})
@@ -3172,14 +3442,16 @@ async def current_lists(request: Request):
     return {"lists": lists, "server_time": _now()}
 
 
-@router.get("/history", summary="已结课清单（补学）")
+@router.get("/history", summary="已结束清单（补学）")
 async def history_lists(request: Request, limit: int = Query(20, ge=1, le=50)):
     user = get_current_user(request)
     if int(user.get("role", 2)) != 2:
         return {"lists": []}
     username = user["username"]
     rows = [r for r in _visible_lists(username)
-            if r["status"] == "closed" and str(r.get("live_started_at") or "")][:limit]
+            if (r["status"] == "closed"
+                or (r["status"] == "active" and str(r.get("live_status") or "") == "ended"))
+            and str(r.get("live_started_at") or "")][:limit]
     names = _teacher_names({str(r["creator_username"]) for r in rows})
     lists = []
     for row in rows:

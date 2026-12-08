@@ -149,7 +149,8 @@
       "discussion": "分组讨论",
       "poll": "快速投票",
       "course": "课程练习",
-      "classLadder": "课堂闯关"
+      "classLadder": "课堂闯关",
+      "lesson": "课堂清单"
     },
     "assignedAt": "布置于",
     "scopeLabel": "统计范围",
@@ -316,7 +317,9 @@
         "ai_practice_keys": "题卷密钥（清空后重新抽题）",
         "activity_rewards": "积分流水",
         "notifications": "活动通知",
-        "wrong_book": "错题本条目"
+        "wrong_book": "错题本条目",
+        "lesson_item_progress": "条目学习进度（有效时长/阅读深度/检测得分）",
+        "lesson_list_done": "条目完成打勾记录"
       },
       "keep": {
         "exam_paper": "试卷本体",
@@ -334,7 +337,10 @@
         "poll_body": "投票题目与选项",
         "course_binding": "知识点与练习资源的绑定",
         "practice_page": "练习页面本体",
-        "course_structure": "课程与知识框架"
+        "course_structure": "课程与知识框架",
+        "lesson_structure": "环节、条目、资源与完成标准",
+        "lesson_checks": "AI 检测题",
+        "lesson_scope": "发布范围与开场语"
       },
       "warn": {
         "task_ai_queue": "该任务的 AI 批改可能仍在后台排队，极少数情况下会在重置后补回个别批改记录，届时再执行一次重置即可",

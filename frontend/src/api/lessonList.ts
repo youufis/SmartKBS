@@ -28,15 +28,27 @@ export interface LessonItem {
   state?: '' | 'opened' | 'learning' | 'check' | 'done'
   /** 学习进度百分比（HTML 阅读等） */
   percent?: number | null
-  /** 检测评价：合格 / 良好 / 优秀（仅检测类条目） */
+  /** 检测评价：待巩固 / 良好 / 优秀（仅检测类条目；历史数据可能有「合格」） */
   check_rating?: string
   /** 该条目的完成规则（confirm 才能手动确认） */
   done_mode?: string
+  /** 结构化完成规则：阈值/检测题等，用于学生端展示“完成标准” */
+  done_rule?: {
+    mode?: 'auto' | 'confirm' | 'read' | 'media' | 'none'
+    min_seconds?: number
+    min_scroll_pct?: number
+    media_pct?: number
+    respect_minutes?: boolean
+    require_checkpoint?: boolean
+    checkpoint_gate?: 'attempt' | 'pass'
+  }
   score: number | null
   /** 百分制得分（0-100），用于按 80/60 阈值着色；无分/未批改时 null */
   score_pct: number | null
   payload: Record<string, any>
   url: string
+  /** 资源已失效/不可用：发布后文件被删或外链为空时为 true */
+  unavailable?: boolean
 }
 
 export interface LessonStage {
@@ -136,6 +148,7 @@ export interface SaveListPayload {
   target_grade: string
   target_class: string
   target_users: string
+  target_minutes?: number
   stages: StageDraft[]
   items: ItemDraft[]
   publish?: boolean
@@ -143,6 +156,10 @@ export interface SaveListPayload {
 
 export interface ProgressResp {
   list_id: string
+  status?: string
+  live_status?: string
+  can_makeup?: boolean
+  makeup_until?: string
   expected_count: number
   started_count?: number
   finished_count: number
@@ -167,6 +184,19 @@ export interface ProgressResp {
     states?: Record<string, string>
     /** 条目级百分制得分：item_id -> 0-100（无分/未批改的条目不出现） */
     scores?: Record<string, number>
+    /** 是否已开始（含 opened） */
+    started?: boolean
+    /** 是否已发奖 */
+    rewarded?: boolean
+    /** 条目证据：item_id -> {active_seconds, scroll_pct, media_pct, check_score, last_heartbeat_at} */
+    evidence?: Record<string, {
+      state?: string
+      active_seconds?: number
+      scroll_pct?: number
+      media_pct?: number
+      check_score?: number | null
+      last_heartbeat_at?: string
+    }>
   }[]
 }
 
@@ -279,8 +309,9 @@ export async function getProgress(id: string): Promise<ProgressResp> {
   return data
 }
 
-export async function remindList(id: string) {
-  const { data } = await apiClient.post(`/api/lesson-lists/${id}/remind`)
+export async function remindList(id: string, usernames?: string[]) {
+  const { data } = await apiClient.post(`/api/lesson-lists/${id}/remind`,
+    usernames && usernames.length ? { usernames } : {})
   return data
 }
 

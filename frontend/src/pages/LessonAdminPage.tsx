@@ -2,13 +2,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AutoComplete, Button, Card, Checkbox, Dropdown, Empty, Grid, Input, InputNumber, Modal,
-  Pagination, Popconfirm, Progress, Radio, Select, Space, Table, Tabs, Tag, Tooltip,
+  Pagination, Popconfirm, Progress, Radio, Select, Skeleton, Space, Table, Tabs, Tag, Tooltip, Drawer,
 } from 'antd'
 import {
   ArrowDownOutlined, ArrowUpOutlined, CopyOutlined, DeleteOutlined, EditOutlined,
   LinkOutlined, PlayCircleFilled, PlusOutlined, ReloadOutlined, RobotOutlined, DownOutlined, BulbOutlined, StarOutlined,
   SearchOutlined, SettingOutlined, TeamOutlined, ExpandAltOutlined, CloseOutlined, HistoryOutlined,
-  PushpinFilled, EyeOutlined,
+  PushpinFilled, EyeOutlined, MoreOutlined, UndoOutlined,
 } from '@ant-design/icons'
 import ActivityScopeSelector, { type ActivityScopeValue } from '../components/ActivityScopeSelector'
 import KnowledgePointSelect, { loadKnowledgePoints } from '../components/KnowledgePointSelect'
@@ -17,10 +17,14 @@ import AiResourceModal from '../components/AiResourceModal'
 import KpAiToolModal from '../components/KpAiToolModal'
 import ResourceRecommendModal from '../components/ResourceRecommendModal'
 import PageHeader from '../components/PageHeader'
+import ResetActivityButton from '../components/ResetActivityButton'
+import { previewReset, resetActivity } from '../api/activityReset'
+import type { ResetPreview } from '../api/activityReset'
 import * as api from '../api/lessonList'
 import type { DoneRule, ItemDraft, ManageList, ProgressResp, StageDraft, PickItem } from '../api/lessonList'
 import { stageSeedsFor, STAGE_TYPE_META, type StageType } from '../utils/lessonStageTemplates'
 import useSubjectOptions from '../hooks/useSubjectOptions'
+import { useAutoRefresh } from './dashboard/useAutoRefresh'
 import './lessonAdmin.css'
 import { useSearchParams } from 'react-router-dom'
 import { useAuthStore } from '../stores/authStore'
@@ -36,6 +40,7 @@ interface EditorState {
   title: string
   note: string
   scope: ActivityScopeValue
+  target_minutes: number
   stages: StageDraft[]
   items: ItemDraft[]
   status: '' | 'draft' | 'active' | 'closed'
@@ -43,13 +48,14 @@ interface EditorState {
 
 const AUDIT_LABELS: Record<string, string> = {
   create: '新建', update: '编辑', publish: '发布', start: '开始授课',
-  end: '结束授课', close: '结课', clone: '克隆', delete: '删除',
+  end: '结束授课', close: '归档', clone: '克隆', delete: '删除',
 }
 
 const KP_TYPE_LABELS: Record<string, string> = {
   html: '课件', download: '文件', task: '作业', practice: '练习', interaction_quiz: '课堂测',
   exam: '考试', discussion: '讨论', lesson_cast: 'AI讲演', quick_quiz: '抢答', poll: '投票',
   whiteboard: '白板', code: '代码练习', news: '热点文章', canvas: '画布分享',
+  pending: '待选资源',
 }
 const KP_SUB_LABELS: Record<string, string> = {
   courseware: '课件', animation: '动画讲解', quiz: '互动答题', course_practice: '课程练习',
@@ -100,6 +106,14 @@ const menuIcon = (icon: React.ReactNode) => (
   </span>
 )
 
+/** 删除/批量操作前的本地快照：用于 6 秒内撤销，不触发后端。 */
+const cloneEditorState = (ed: EditorState): EditorState => ({
+  ...ed,
+  scope: { ...ed.scope },
+  stages: ed.stages.map((x) => ({ ...x })),
+  items: ed.items.map((x) => ({ ...x })),
+})
+
 
 const LessonAdminPage: React.FC = () => {
   const { t } = useTranslation('lessonAdmin')
@@ -111,15 +125,18 @@ const LessonAdminPage: React.FC = () => {
 
   const [lists, setLists] = useState<ManageList[]>([])
   const [loading, setLoading] = useState(true)
-  const [tab, setTab] = useState<'active' | 'draft' | 'closed'>('active')
+  const [tab, setTab] = useState<'draft' | 'prepared' | 'running' | 'ended'>('running')
   const [kwFilter, setKwFilter] = useState('')
   const [subjectFilter, setSubjectFilter] = useState<string | undefined>(undefined)
   const [page, setPage] = useState(1)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [editor, setEditor] = useState<EditorState | null>(null)
   const [stageIdx, setStageIdx] = useState(0)
+  const editorBaselineRef = useRef('')
+  const tabInitRef = useRef(false)
 
   const [pickOpen, setPickOpen] = useState(false)
+  const [pendingReplaceIdx, setPendingReplaceIdx] = useState<number | null>(null)
   const [kpOpen, setKpOpen] = useState(false)
   const [kpNames, setKpNames] = useState<string[]>([])
   const [kpCandidates, setKpCandidates] = useState<PickItem[]>([])
@@ -196,35 +213,54 @@ const LessonAdminPage: React.FC = () => {
   const [aiRecBusy, setAiRecBusy] = useState(false)
   const [progress, setProgress] = useState<ProgressResp | null>(null)
   const [progressLoading, setProgressLoading] = useState(false)
+  const [progStudent, setProgStudent] = useState<ProgressResp['students'][number] | null>(null)
+  // 重新开课：默认保留上次记录；选择重置时走统一的 activity-reset（有预览/审计/通知）
+  const [reopenTarget, setReopenTarget] = useState<ManageList | null>(null)
+  const [reopenMode, setReopenMode] = useState<'keep' | 'reset'>('keep')
+  const [reopenPreview, setReopenPreview] = useState<ResetPreview | null>(null)
+  const [reopenLoading, setReopenLoading] = useState(false)
+  const [reopenBusy, setReopenBusy] = useState(false)
+  const [reopenConfirm, setReopenConfirm] = useState(false)
+  const [resetTarget, setResetTarget] = useState<ManageList | null>(null)
 
-  const load = useCallback(async () => {
-    setLoading(true)
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true)
     try {
-      const { lists: rows } = await api.getManage()
+      const { lists: rows } = await api.getManage({ progress: true })
       setLists(rows || [])
     } catch {
-      message.error('加载清单失败')
+      if (!silent) message.error('加载清单失败')
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }, [])
 
   useEffect(() => { load() }, [load])
+  useAutoRefresh(() => { void load(true) }, 30_000)
+
+  // 打开编辑器后记录基线；之后用 JSON 对比判断是否有未保存修改
+  useEffect(() => {
+    if (editor && !editorBaselineRef.current) editorBaselineRef.current = JSON.stringify(editor)
+    if (!editor) editorBaselineRef.current = ''
+  }, [editor])
 
   const openCreate = () => {
     const subject = defaultSubject || subjects[0] || ''
     const tpl = stageTpl[subject]
     const seeds = tpl && tpl.length ? tpl.map((x) => ({ ...x })) : stageSeedsFor(subject)
     setAiUndo(null)
-    setEditor({
+    const next: EditorState = {
       subject,
       title: '',
       note: '',
       scope: emptyScope(),
+      target_minutes: 40,
       stages: seeds.map((s) => ({ type: s.type, name: s.name, minutes: s.minutes })),
       items: [],
       status: '',
-    })
+    }
+    setEditor(next)
+    editorBaselineRef.current = JSON.stringify(next)
     setStageIdx(0)
   }
 
@@ -307,6 +343,7 @@ const LessonAdminPage: React.FC = () => {
           target_users: list.target_users,
         },
         stages,
+        target_minutes: Number((list as any).auto_minutes || 40),
         items: list.items.map((it) => ({
           id: it.id, stage_idx: stageIdToIdx.get(it.stage_id) ?? 0,
           resource_type: it.resource_type, resource_id: it.resource_id,
@@ -321,6 +358,28 @@ const LessonAdminPage: React.FC = () => {
     } catch {
       message.error('读取清单失败')
     }
+  }
+
+  /** 关闭编辑器：有未保存修改时二次确认，避免误点遮罩/Esc 丢整节课。 */
+  const closeEditor = () => {
+    if (!editor) return
+    const dirty = !!editorBaselineRef.current && JSON.stringify(editor) !== editorBaselineRef.current
+    if (!dirty) {
+      editorBaselineRef.current = ''
+      setEditor(null)
+      return
+    }
+    modalApi.confirm({
+      title: '有未保存的修改',
+      content: '关闭后本次修改会丢失，确定关闭？',
+      okText: '放弃修改',
+      cancelText: '继续编辑',
+      okButtonProps: { danger: true },
+      onOk: () => {
+        editorBaselineRef.current = ''
+        setEditor(null)
+      },
+    })
   }
 
   /** 新建时换学科：按该学科模板重建环节（已有条目明确提示会清空环节归属） */
@@ -369,6 +428,25 @@ const LessonAdminPage: React.FC = () => {
   }
   const clearSel = () => setSelItems(new Set())
 
+  /** 本地删除的撤销 toast：只恢复编辑器状态，点「保存」后才落库。 */
+  const showUndo = (text: string, restore: EditorState) => {
+    const key = `lesson-undo-${Date.now()}`
+    message.open({
+      key,
+      type: 'success',
+      duration: 6,
+      content: (
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          {text}
+          <Button size="small" type="link" style={{ padding: 0, height: 'auto' }}
+            onClick={() => { message.destroy(key); setEditor(restore) }}>
+            {t('撤销')}
+          </Button>
+        </span>
+      ),
+    })
+  }
+
   /** 批量移到目标环节（追加到该环节末尾） */
   const moveItemsToStage = (idxs: number[], target: number) => {
     if (!editor || !idxs.length) return
@@ -387,8 +465,19 @@ const LessonAdminPage: React.FC = () => {
 
   const deleteSelected = () => {
     if (!editor || !selItems.size) return
+    const restore = cloneEditorState(editor)
+    const n = selItems.size
     setEditor({ ...editor, items: editor.items.filter((_, i) => !selItems.has(i)) })
     clearSel()
+    showUndo(t('已删除 {{n}} 个条目', { n }), restore)
+  }
+
+  const deleteItem = (idx: number) => {
+    if (!editor) return
+    const restore = cloneEditorState(editor)
+    const name = editor.items[idx]?.title || t('该条目')
+    setEditor({ ...editor, items: editor.items.filter((_, i) => i !== idx) })
+    showUndo(t('已删除「{{name}}」', { name }), restore)
   }
 
   const reorderItem = (from: number, to: number) => {
@@ -430,12 +519,18 @@ const LessonAdminPage: React.FC = () => {
   const deleteStage = (i: number) => {
     if (!editor) return
     if (editor.stages.length <= 1) { message.warning('至少保留一个环节'); return }
+    const restore = cloneEditorState(editor)
+    const removed = editor.stages[i]
+    const cnt = editor.items.filter((it) => it.stage_idx === i).length
     const st = editor.stages.filter((_, x) => x !== i)
     const items = editor.items.filter((it) => it.stage_idx !== i)
       .map((it) => ({ ...it, stage_idx: it.stage_idx > i ? it.stage_idx - 1 : it.stage_idx }))
     setEditor({ ...editor, stages: st, items })
     setStageIdx(Math.max(0, Math.min(stageIdx, st.length - 1)))
     clearSel()
+    showUndo(cnt
+      ? t('已删除环节「{{name}}」及 {{n}} 个条目', { name: removed?.name || '', n: cnt })
+      : t('已删除环节「{{name}}」', { name: removed?.name || '' }), restore)
   }
 
   const moveStage = (from: number, to: number) => {
@@ -468,7 +563,7 @@ const LessonAdminPage: React.FC = () => {
     if (!aiDraft) return
     const base: EditorState = editor ?? {
       subject: defaultSubject || subjects[0] || '',
-      title: '', note: '', scope: emptyScope(), stages: [], items: [], status: '',
+      title: '', note: '', scope: emptyScope(), target_minutes: 40, stages: [], items: [], status: '',
     }
     const snapshot: EditorState | null = editor ? {
       ...editor,
@@ -496,27 +591,47 @@ const LessonAdminPage: React.FC = () => {
       return stages.length - 1
     }
 
+    const norm = (v: string) => v.toLowerCase()
+      .replace(/[\s_\-—·:：,，。.()（）【】\[\]《》"“”'’/]+/g, '')
+    const relevant = (hint: string, title: string) => {
+      const h = norm(hint)
+      const t = norm(title)
+      if (!h || !t) return false
+      if (t.includes(h) || h.includes(t)) return true
+      // 中文按 2 字滑窗算覆盖率，避免“手机”命中一篇讲手机的新闻就当成课件
+      let hit = 0
+      let total = 0
+      for (let i = 0; i + 2 <= h.length; i += 2) {
+        total += 1
+        if (t.includes(h.slice(i, i + 2))) hit += 1
+      }
+      return total > 0 && hit / total >= 0.5
+    }
     const items: ItemDraft[] = []
+    let matched = 0
+    let pending = 0
     for (const it of aiDraft.items) {
       if (!aiChecked[it.title]) continue
       const sidx = stageIndexFor(it.stage)
-      let added = false
+      let picked: PickItem | null = null
       if (it.hint) {
         try {
-          const { items: rec } = await api.recommendResources({ q: it.hint, subject: base.subject })
-          if (rec.length) {
-            const r = rec[0]
-            items.push({ stage_idx: sidx, resource_type: r.resource_type, resource_id: r.resource_id,
-              payload: {}, title: r.title, instruction: it.instruction, minutes: it.minutes,
-              required: it.required ? 1 : 0, done_kind: 'auto' })
-            added = true
-          }
+          const { items: rec } = await api.recommendResources({ q: it.hint, subject: base.subject, limit: 8 })
+          picked = rec.find((r) => relevant(it.hint, r.title)) || null
         } catch { /* ignore */ }
       }
-      if (!added) {
-        items.push({ stage_idx: sidx, resource_type: 'note', resource_id: '',
-          payload: { md: it.instruction || it.title }, title: it.title, instruction: it.instruction,
-          minutes: it.minutes, required: it.required ? 1 : 0, done_kind: 'manual' })
+      if (picked) {
+        items.push({ stage_idx: sidx, resource_type: picked.resource_type, resource_id: picked.resource_id,
+          payload: {}, title: picked.title, instruction: it.instruction, minutes: it.minutes,
+          required: it.required ? 1 : 0, done_kind: 'auto' })
+        matched += 1
+      } else {
+        // 不静默降级成便签：留一个不可发布的“待选资源”占位，逼老师做一次明确选择
+        items.push({ stage_idx: sidx, resource_type: 'pending', resource_id: '',
+          payload: { hint: it.hint || '', ai_title: it.title }, title: it.title,
+          instruction: it.instruction, minutes: it.minutes, required: it.required ? 1 : 0,
+          done_kind: 'none', done_rule: { mode: 'none' } })
+        pending += 1
       }
     }
 
@@ -526,7 +641,7 @@ const LessonAdminPage: React.FC = () => {
     setStageIdx(0)
     setAiOpen(false)
     setAiForNew(false)
-    message.success(`已应用（${aiApplyMode === 'merge' ? t('合并') : '替换'}）：${stages.length} 个环节、${items.length} 个条目${snapshot ? '，可撤销' : ''}`)
+    message.success(`已应用（${aiApplyMode === 'merge' ? t('合并') : '替换'}）：${stages.length} 个环节、${items.length} 个条目；已匹配 ${matched} 项${pending ? `，${pending} 项待选资源` : ''}${snapshot ? '，可撤销' : ''}`)
   }
 
   const undoAiApply = () => {
@@ -592,7 +707,7 @@ const LessonAdminPage: React.FC = () => {
     setReviewBusy(true)
     try {
       const r = await api.reviewList({
-        subject: editor.subject, title: editor.title, target_minutes: 40,
+        subject: editor.subject, title: editor.title, target_minutes: editor.target_minutes || 40,
         stages: editor.stages, items: editor.items,
       })
       setReviewData(r)
@@ -647,6 +762,29 @@ const LessonAdminPage: React.FC = () => {
   const addPicked = (rows: PickItem[]) => {
     if (!editor || !rows.length) return
     const items = editor.items.slice()
+    if (pendingReplaceIdx !== null && items[pendingReplaceIdx]?.resource_type === 'pending') {
+      const first = rows[0]
+      items[pendingReplaceIdx] = {
+        ...items[pendingReplaceIdx],
+        resource_type: first.resource_type,
+        resource_id: first.resource_id,
+        title: first.title,
+        payload: {},
+        done_kind: 'auto',
+        done_rule: defaultDoneRule(first.resource_type),
+      }
+      rows.slice(1).forEach((r) => {
+        items.push({
+          stage_idx: items[pendingReplaceIdx].stage_idx, resource_type: r.resource_type,
+          resource_id: r.resource_id, title: r.title, instruction: '', minutes: 0,
+          required: 1, done_kind: 'auto',
+        })
+      })
+      setPendingReplaceIdx(null)
+      setEditor({ ...editor, items })
+      message.success(`已替换为「${first.title}」${rows.length > 1 ? `，另加入 ${rows.length - 1} 个条目` : ''}`)
+      return
+    }
     rows.forEach((r) => {
       items.push({
         stage_idx: stageIdx, resource_type: r.resource_type, resource_id: r.resource_id,
@@ -692,6 +830,34 @@ const LessonAdminPage: React.FC = () => {
     if (!editor.title.trim()) { message.warning('清单标题不能为空'); return }
     if (!editor.stages.length) { message.warning('至少需要一个环节'); return }
     if (publish && !editor.items.length) { message.warning('至少添加一个条目再发布'); return }
+    const pendingCount = editor.items.filter((it) => it.resource_type === 'pending').length
+    if (pendingCount && (publish || editor.status === 'active')) {
+      message.warning(t('有 {{n}} 个待选资源未替换，请先选择资源或删除条目', { n: pendingCount }))
+      return
+    }
+    const needQuestions = editor.items.filter((it) => {
+      const rule = it.done_rule || defaultDoneRule(it.resource_type)
+      return rule.require_checkpoint && Number(it.checkpoint_count || 0) <= 0
+    })
+    if (publish && needQuestions.length) {
+      message.warning(t('有 {{n}} 个条目选择了检测题但尚未生成，请先生成或改回标准阅读', { n: needQuestions.length }))
+      return
+    }
+    if (publish) {
+      try {
+        const rv = await api.reviewList({
+          subject: editor.subject, title: editor.title, target_minutes: editor.target_minutes || 40,
+          stages: editor.stages, items: editor.items,
+        })
+        const bad = rv.findings.filter((f) => f.level === 'bad')
+        if (bad.length) {
+          setReviewData(rv)
+          setReviewOpen(true)
+          message.warning(`体检发现 ${bad.length} 个严重问题，请先处理再发布`)
+          return
+        }
+      } catch { /* 体检接口失败不阻塞保存，但保留发布按钮的其它校验 */ }
+    }
     const payload: api.SaveListPayload = {
       version: editor.version,
       subject: editor.subject,
@@ -703,6 +869,7 @@ const LessonAdminPage: React.FC = () => {
       target_grade: editor.scope.target_grade,
       target_class: editor.scope.target_class,
       target_users: editor.scope.target_users,
+      target_minutes: editor.target_minutes || 40,
       stages: editor.stages.map((s) => ({ id: s.id, type: s.type, name: s.name, minutes: s.minutes, note: s.note || '' })),
       items: editor.items.map((it) => ({
         ...it,
@@ -713,7 +880,8 @@ const LessonAdminPage: React.FC = () => {
     }
     try {
       await api.saveList(payload, editor.id)
-      message.success(publish ? t('已发布') : t('已保存'))
+      message.success(publish ? t('已发布 · 下一步点「开始上课」学生才可见') : t('已保存'))
+      editorBaselineRef.current = ''
       setEditor(null)
       load()
     } catch (e: any) {
@@ -731,9 +899,47 @@ const LessonAdminPage: React.FC = () => {
     }
   }
 
+  /** 重新开课前的选择：保留上次完成记录（默认）或先重置再开始。 */
+  const openReopen = async (l: ManageList) => {
+    setReopenTarget(l)
+    setReopenMode('keep')
+    setReopenConfirm(false)
+    setReopenPreview(null)
+    setReopenLoading(true)
+    try { setReopenPreview(await previewReset('lesson', l.id)) }
+    catch { setReopenPreview(null) }
+    finally { setReopenLoading(false) }
+  }
+
+  const doReopen = async () => {
+    if (!reopenTarget) return
+    setReopenBusy(true)
+    try {
+      if (reopenMode === 'reset') {
+        await resetActivity('lesson', reopenTarget.id, {
+          force: true,
+          notify_students: true,
+          confirm_text: reopenPreview?.policy.confirmation_expected || reopenTarget.title,
+        })
+      }
+      await api.startLive(reopenTarget.id)
+      message.success(reopenMode === 'reset'
+        ? t('已重置并开始上课')
+        : t('已重新开课 · 上次完成记录已保留'))
+      setReopenTarget(null)
+      load()
+    } catch (e: any) {
+      const d = e?.response?.data?.detail
+      message.error((d && typeof d === 'object' ? d.msg : d) || t('重新开课失败'))
+    } finally {
+      setReopenBusy(false)
+    }
+  }
+
   const openProgress = async (id: string) => {
     setProgressLoading(true)
     setProgress(null)
+    setProgStudent(null)
     setProgKw(''); setProgStatus('all'); setProgGrade(undefined); setProgClass(undefined); setProgPage(1); setProgItem(undefined)
     try {
       setProgress(await api.getProgress(id))
@@ -781,7 +987,11 @@ const LessonAdminPage: React.FC = () => {
   const kpSelectedCount = kpCandidates.filter((x) => kpChecked[`${x.resource_type}:${x.resource_id}`]).length
 
   const refreshProgress = async (id: string) => {
-    try { setProgress(await api.getProgress(id)) } catch { /* 静默 */ }
+    try {
+      const p = await api.getProgress(id)
+      setProgress(p)
+      setProgStudent((prev) => (prev ? (p.students.find((x) => x.username === prev.username) || null) : null))
+    } catch { /* 静默 */ }
   }
 
   useEffect(() => {
@@ -791,20 +1001,38 @@ const LessonAdminPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [progress?.list_id])
 
+  /** 有效状态：历史遗留的 active+ended 视同「已结束」，与新逻辑的 closed 同一归类。 */
+  const statusOf = (l: ManageList): 'draft' | 'prepared' | 'running' | 'ended' => {
+    if (l.status === 'draft') return 'draft'
+    if (l.status === 'closed' || l.live_status === 'ended') return 'ended'
+    return l.live_status === 'running' ? 'running' : 'prepared'
+  }
+
+  // 首次加载后：若当前页签为空，自动切到第一个有内容的页签（不覆盖用户后续手动切换）
+  useEffect(() => {
+    if (loading || tabInitRef.current || !lists.length) return
+    tabInitRef.current = true
+    if (lists.some((l) => statusOf(l) === tab)) return
+    const order: Array<typeof tab> = ['running', 'prepared', 'draft', 'ended']
+    const first = order.find((k) => lists.some((l) => statusOf(l) === k))
+    if (first) setTab(first)
+  }, [loading, lists, tab])
+
   const filtered = useMemo(() => {
     const kw = kwFilter.trim().toLowerCase()
-    return lists.filter((l) => {
-      if (l.status !== tab) return false
+    const rows = lists.filter((l) => {
+      if (statusOf(l) !== tab) return false
       if (subjectFilter && l.subject !== subjectFilter) return false
       if (kw && !(l.title.toLowerCase().includes(kw) || (l.note || '').toLowerCase().includes(kw))) return false
       return true
     })
+    return rows
   }, [lists, tab, kwFilter, subjectFilter])
   const pageSize = 6
   const paged = filtered.slice((page - 1) * pageSize, page * pageSize)
   // 拖动排序：只在不过滤时开放（过滤后可见顺序 ≠ 全量顺序，拖了会错位）；
   // 一次重排整个 tab 的顺序再提交，避免只改当前页导致未拖动的行跳位。
-  const dragEnabled = !kwFilter && !subjectFilter
+  const dragEnabled = !kwFilter && !subjectFilter && tab !== 'running'
   const [dragListId, setDragListId] = useState<string | null>(null)
   const [dropListId, setDropListId] = useState<string | null>(null)
   const reorderByDrop = async (targetId: string) => {
@@ -818,7 +1046,7 @@ const LessonAdminPage: React.FC = () => {
     if (from < 0 || to < 0) return
     const nextPage = [...pageIds]
     nextPage.splice(to, 0, nextPage.splice(from, 1)[0])
-    const tabIds = lists.filter((l) => l.status === tab).map((l) => l.id)
+    const tabIds = lists.filter((l) => statusOf(l) === tab).map((l) => l.id)
     tabIds.splice((page - 1) * pageSize, nextPage.length, ...nextPage)
     // 乐观更新：只重排当前 tab；失败再回读服务端
     setLists((prev) => {
@@ -852,6 +1080,11 @@ const LessonAdminPage: React.FC = () => {
   }, [progress, progKw, progStatus, progGrade, progClass, progItem])
   const progPageSize = 12
   const progPaged = progFiltered.slice((progPage - 1) * progPageSize, progPage * progPageSize)
+  const progExpected = progFiltered.length
+  const progFinished = progFiltered.filter((s) => s.finished).length
+  const progStarted = progFiltered.filter((s) => s.started).length
+  const progLearning = progFiltered.filter((s) => Object.keys(s.learning_items || {}).length > 0).length
+  const progRewarded = progFiltered.filter((s) => s.rewarded).length
   const progGrades = useMemo(() => (
     progress ? Array.from(new Set(progress.students.map((s) => s.grade).filter(Boolean))) : []
   ), [progress])
@@ -874,15 +1107,61 @@ const LessonAdminPage: React.FC = () => {
       : '指定学生'
   )
 
+  /** 卡片「⋯」菜单：低频操作集中，主操作只留一个。 */
+  const moreMenu = (l: ManageList) => ({
+    items: [
+      { key: 'view', icon: menuIcon(<EyeOutlined />), label: t('学生视角') },
+      { key: 'clone', icon: menuIcon(<CopyOutlined />), label: t('复用') },
+      ...(statusOf(l) !== 'draft'
+        ? [{ key: 'reset', icon: menuIcon(<UndoOutlined />), label: t('重置数据') }]
+        : []),
+      ...(statusOf(l) === 'prepared'
+        ? [{ key: 'close', icon: menuIcon(<CloseOutlined />), label: t('归档') }]
+        : []),
+      { type: 'divider' as const },
+      { key: 'delete', danger: true, icon: menuIcon(<DeleteOutlined />), label: t('删除') },
+    ] as any[],
+    onClick: async ({ key }: { key: string }) => {
+      if (key === 'view') {
+        window.open(`/lesson-list?open=${encodeURIComponent(l.id)}&preview=1`, '_blank', 'noopener')
+      } else if (key === 'clone') {
+        try { await api.cloneList(l.id); message.success(t('已克隆为草稿')); void load(true) }
+        catch { message.error(t('克隆失败')) }
+      } else if (key === 'reset') {
+        setResetTarget(l)
+      } else if (key === 'close') {
+        modalApi.confirm({
+          title: t('归档后学生端转入「已结束」，仍可在补学期内完成。确认？'),
+          okText: t('归档'),
+          onOk: async () => {
+            try { await api.closeList(l.id); message.success(t('已归档')); void load(true) }
+            catch { message.error(t('操作失败')) }
+          },
+        })
+      } else if (key === 'delete') {
+        modalApi.confirm({
+          title: statusOf(l) === 'running' || statusOf(l) === 'prepared'
+            ? t('删除进行中的清单？将立即从学生端移除且不可恢复。')
+            : t('删除后不可恢复，确认？'),
+          okText: t('删除'), okButtonProps: { danger: true },
+          onOk: async () => {
+            try { await api.deleteList(l.id); message.success(t('已删除')); void load(true) }
+            catch (e: any) { message.error(e?.response?.data?.detail || t('删除失败')) }
+          },
+        })
+      }
+    },
+  })
+
   return (
     <div>
       <PageHeader
         icon={<PushpinFilled />}
         title={t('课堂清单')}
-        subtitle={t('按环节编排内容与活动 · 发布即生效 · 上课中可随时修改')}
+        subtitle={t('草稿 → 发布 → 待上课 → 开始上课 → 已结束')}
         extra={(
           <>
-            <Button icon={<ReloadOutlined />} onClick={load}>{t('刷新')}</Button>
+            <Button icon={<ReloadOutlined />} onClick={() => { void load() }}>{t('刷新')}</Button>
             <Button icon={<SettingOutlined />} onClick={openTplManager}>{t('模板管理')}</Button>
             <Button icon={<RobotOutlined />} onClick={openAiNew}>{t('AI 生成')}</Button>
             <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>{t('新建课堂清单')}</Button>
@@ -896,7 +1175,7 @@ const LessonAdminPage: React.FC = () => {
             value={subjectFilter} onChange={setSubjectFilter}
             options={Array.from(new Set(lists.map((x) => x.subject).filter(Boolean))).map((s) => ({ label: s, value: s }))} />
           <span style={{ fontSize: 12, color: 'var(--text-secondary)', marginLeft: 'auto' }}>
-            {dragEnabled && filtered.length > 1 ? `${t('可拖动排序')} · ` : ''}
+            {tab === 'running' ? '正在授课 · ' : dragEnabled && filtered.length > 1 ? `${t('可拖动排序')} · ` : ''}
             {t('共 {{n}} 张', { n: filtered.length })}
           </span>
         </div>
@@ -907,13 +1186,27 @@ const LessonAdminPage: React.FC = () => {
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '6px 0', padding: '6px 10px',
             background: 'color-mix(in srgb, var(--primary-color) 6%, transparent)', borderRadius: 8, fontSize: 13 }}>
             <span>{t('已选 {{n}} 项', { n: selectedIds.size })}</span>
-            <Button size="small" onClick={async () => {
-              const ids = Array.from(selectedIds)
-              let n = 0
-              for (const id of ids) { try { await api.closeList(id); n++ } catch { /* 跳过 */ } }
-              message.success(t('已结课 {{n}} 项', { n }))
-              setSelectedIds(new Set()); load()
-            }}>{t('批量结课')}</Button>
+            {tab === 'prepared' && (
+              <Button size="small" onClick={() => {
+                const ids = Array.from(selectedIds)
+                const affected = lists.filter((x) => selectedIds.has(x.id))
+                  .reduce((n, x) => n + Number(x.student_count || 0), 0)
+                modalApi.confirm({
+                  title: t('批量归档？'),
+                  content: t('将归档 {{n}} 张清单{{s}}，学生转入「已结束」（补学期内仍可查看/完成）。确认？', {
+                    n: ids.length,
+                    s: affected ? t('（影响约 {{n}} 名学生）', { n: affected }) : '',
+                  }),
+                  okText: t('归档'), okButtonProps: { danger: true },
+                  onOk: async () => {
+                    let n = 0
+                    for (const id of ids) { try { await api.closeList(id); n++ } catch { /* 跳过 */ } }
+                    message.success(t('已归档 {{n}} 项', { n }))
+                    setSelectedIds(new Set()); load()
+                  },
+                })
+              }}>{t('批量归档')}</Button>
+            )}
             <Button size="small" danger onClick={() => { modalApi.confirm({
               title: t('批量删除清单？'),
               content: t('进行中的清单将立即从学生端移除并通知学生，且不可恢复。'),
@@ -931,14 +1224,14 @@ const LessonAdminPage: React.FC = () => {
         )}
         <Tabs
           activeKey={tab}
-          onChange={(k) => setTab(k as typeof tab)}
+          onChange={(k) => { setTab(k as typeof tab); setSelectedIds(new Set()) }}
           items={[
-            { key: 'active', label: `${t('进行中')} (${lists.filter((x) => x.status === 'active').length})` },
-            { key: 'draft', label: `${t('草稿')} (${lists.filter((x) => x.status === 'draft').length})` },
-            { key: 'closed', label: `${t('已结课')} (${lists.filter((x) => x.status === 'closed').length})` },
+            { key: 'running', label: <span title="学生正在上课">{t('授课中')} ({lists.filter((x) => statusOf(x) === 'running').length})</span> },
+            { key: 'prepared', label: <span title="已发布，点「开始上课」后学生可见">{t('待上课')} ({lists.filter((x) => statusOf(x) === 'prepared').length})</span> },
+            { key: 'draft', label: <span title="未发布，需先发布才能开始">{t('草稿')} ({lists.filter((x) => statusOf(x) === 'draft').length})</span> },
+            { key: 'ended', label: <span title="学生可在补学期内继续完成">{t('已结束')} ({lists.filter((x) => statusOf(x) === 'ended').length})</span> },
           ]}
         />
-
         {!loading && filtered.length === 0 && <Empty description={kwFilter || subjectFilter ? t('没有符合条件的清单') : t('暂无课堂清单，点右上角「新建课堂清单」开始')} />}
         {paged.map((l) => (
           <Card
@@ -965,8 +1258,8 @@ const LessonAdminPage: React.FC = () => {
               opacity: dragListId === l.id ? 0.45 : 1,
               boxShadow: dropListId === l.id ? '0 0 0 2px var(--primary-color)' : undefined,
               borderLeft: `3px solid ${l.live_status === 'running' ? '#ff4d4f'
-                : l.status === 'draft' ? '#faad14'
-                : l.status === 'closed' ? '#d9d9d9' : 'var(--primary-color)'}`,
+                : statusOf(l) === 'draft' ? '#faad14'
+                : statusOf(l) === 'ended' ? '#d9d9d9' : 'var(--primary-color)'}`,
             }}
             styles={{ body: { padding: '12px 16px' } }}
           >
@@ -993,10 +1286,13 @@ const LessonAdminPage: React.FC = () => {
                   <Tag color="default" style={{ marginInlineEnd: 0 }}>{scopeText(l)}</Tag>
                   {l.status === 'draft' && <Tag color="gold" style={{ marginInlineEnd: 0 }}>{t('草稿')}</Tag>}
                   {l.status === 'active' && !l.live_started_at && (
-                    <Tag color="default" style={{ marginInlineEnd: 0 }}>{t('未开课 · 学生不可见')}</Tag>
+                    <Tag color="processing" style={{ marginInlineEnd: 0 }}>{t('待上课 · 学生不可见')}</Tag>
                   )}
                   {l.status === 'active' && l.live_status === 'ended' && (
-                    <Tag color="default" style={{ marginInlineEnd: 0 }}>{t('已结束授课 · 学生不可见')}</Tag>
+                    <Tag color="default" style={{ marginInlineEnd: 0 }}>{t('已结束 · 可补学')}</Tag>
+                  )}
+                  {l.status === 'closed' && (
+                    <Tag color="default" style={{ marginInlineEnd: 0 }}>{t('已结束')}</Tag>
                   )}
                 </div>
                 <div style={{ fontSize: 12, opacity: 0.5, marginTop: 4 }}>
@@ -1019,47 +1315,33 @@ const LessonAdminPage: React.FC = () => {
                     setPublishOpen(true)
                   }}>{t('发布')}</Button>
                 )}
-                {l.status !== 'closed' && (
-                  <Button size="small" icon={<EditOutlined />} onClick={() => openEdit(l.id)}>{t('编辑')}</Button>
+                {statusOf(l) === 'ended' && (
+                  <Button size="small" type="primary" icon={<PlayCircleFilled />}
+                    onClick={() => void openReopen(l)}>{t('重新开课')}</Button>
                 )}
-                {l.status === 'active' && (
-                  l.live_status === 'running' ? (
-                    <Popconfirm title={t('结束本节授课？学生端将不再显示课堂清单。')}
-                      onConfirm={async () => {
-                        try { await api.endLive(l.id); message.success(t('已结束授课')); load() } catch { message.error(t('操作失败')) }
-                      }}>
-                      <Button size="small" danger icon={<CloseOutlined />}>{t('结束授课')}</Button>
-                    </Popconfirm>
-                  ) : (
-                    <Button size="small" icon={<PlayCircleFilled />} onClick={() => doStart(l.id)}>
-                      {l.live_status === 'ended' ? t('重新开课') : t('开始上课')}
-                    </Button>
-                  )
-                )}
-                {l.status === 'active' && (
-                  <Button size="small" icon={<TeamOutlined />} onClick={() => openProgress(l.id)}>{t('进度')}</Button>
-                )}
-                <Button size="small" type="text" icon={<EyeOutlined />}
-                  onClick={() => window.open(`/lesson-list?open=${encodeURIComponent(l.id)}&preview=1`, '_blank', 'noopener')}>
-                  {t('学生视角')}
-                </Button>
-                <Button size="small" type="text" icon={<CopyOutlined />} onClick={async () => {
-                  try { await api.cloneList(l.id); message.success(t('已克隆为草稿')); load() } catch { message.error(t('克隆失败')) }
-                }}>{t('复用')}</Button>
-                {l.status === 'active' && (
-                  <Popconfirm title={t('结课后学生端转入「已结课」，仍可补学。确认？')}
-                    onConfirm={async () => { try { await api.closeList(l.id); message.success(t('已结课')); load() } catch { message.error(t('操作失败')) } }}>
-                    <Button size="small" type="text">{t('结课')}</Button>
+                {statusOf(l) === 'running' && (
+                  <Popconfirm title={t('结束本节授课？结束后自动归档到「已结束」，学生可在补学窗口内继续完成。')}
+                    onConfirm={async () => {
+                      try { await api.endLive(l.id); message.success(t('已结束授课，已归档')); void load(true) } catch { message.error(t('操作失败')) }
+                    }}>
+                    <Button size="small" danger icon={<CloseOutlined />}>{t('结束授课')}</Button>
                   </Popconfirm>
                 )}
-                <Popconfirm
-                  title={l.status === 'active'
-                    ? t('删除进行中的清单？将立即从学生端移除且不可恢复。')
-                    : t('删除后不可恢复，确认？')}
-                  okText={t('删除')} okButtonProps={{ danger: true }}
-                  onConfirm={async () => { try { await api.deleteList(l.id); message.success(t('已删除')); load() } catch (e: any) { message.error(e?.response?.data?.detail || t('删除失败')) } }}>
-                  <Button size="small" type="text" danger icon={<DeleteOutlined />} />
-                </Popconfirm>
+                {statusOf(l) === 'prepared' && (
+                  <Button size="small" type="primary" icon={<PlayCircleFilled />}
+                    onClick={() => void doStart(l.id)}>
+                    {t('开始上课')}
+                  </Button>
+                )}
+                {statusOf(l) !== 'ended' && (
+                  <Button size="small" icon={<EditOutlined />} onClick={() => openEdit(l.id)}>{t('编辑')}</Button>
+                )}
+                {statusOf(l) !== 'draft' && (
+                  <Button size="small" icon={<TeamOutlined />} onClick={() => openProgress(l.id)}>{t('进度')}</Button>
+                )}
+                <Dropdown trigger={['click']} menu={moreMenu(l)}>
+                  <Button size="small" type="text" icon={<MoreOutlined />} aria-label="更多操作" />
+                </Dropdown>
               </Space>
             </div>
           </Card>
@@ -1079,7 +1361,7 @@ const LessonAdminPage: React.FC = () => {
           改为居中弹窗：宽度随视口收放，三栏用 minmax(0,1fr) 保证中间栏可收缩，内容区内部滚动。 */}
       <Modal
         open={!!editor}
-        onCancel={() => setEditor(null)}
+        onCancel={closeEditor}
         width={narrow ? 'calc(100vw - 16px)' : 'min(1240px, calc(100vw - 48px))'}
         centered
         title={editor?.id ? t('编辑课堂清单') : t('新建课堂清单')}
@@ -1100,7 +1382,7 @@ const LessonAdminPage: React.FC = () => {
             <Space size={8}>
               <Button icon={<BulbOutlined />} loading={reviewBusy} onClick={runReview}>体检</Button>
               <Button icon={<RobotOutlined />} onClick={() => { setAiIdea(''); setAiDraft(null); setAiRec([]); setAiQuery(''); setAiForNew(false); setAiOpen(true) }}>{t('AI 生成')}</Button>
-              <Button onClick={() => setEditor(null)}>{t('取消')}</Button>
+              <Button onClick={closeEditor}>{t('取消')}</Button>
               {editor.status === 'active' ? (
                 <Button type="primary" onClick={() => save(false)}>{t('保存')}</Button>
               ) : (
@@ -1138,17 +1420,30 @@ const LessonAdminPage: React.FC = () => {
                 onClick={runAiNote}>✨ AI 生成</Button>
             </div>
             {(() => {
-              const totalMin = editor.stages.reduce((n, s) => n + Number(s.minutes || 0), 0)
+              const stageMin = editor.stages.reduce((n, s) => n + Number(s.minutes || 0), 0)
+              const itemMin = editor.items.reduce((n, it) => n + Number(it.minutes || 0), 0)
+              const targetMin = Number(editor.target_minutes || 40)
               const requiredCount = editor.items.filter((it) => Number(it.required) === 1).length
-              const autoCount = editor.items.filter((it) => (it.done_rule || defaultDoneRule(it.resource_type)).mode !== 'confirm').length
+              const autoCount = editor.items.filter((it) => ['auto', 'read', 'media'].includes((it.done_rule || defaultDoneRule(it.resource_type)).mode)).length
+              const pendingCount = editor.items.filter((it) => it.resource_type === 'pending').length
+              const over = Math.max(stageMin, itemMin) > targetMin + 5
               return (
                 <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center', fontSize: 12,
                   padding: '6px 10px', marginBottom: 10, borderRadius: 8, background: 'color-mix(in srgb, var(--primary-color) 5%, transparent)' }}>
                   <span>{editor.stages.length} 环节</span>
                   <span>{editor.items.length} 条目</span>
                   <span>必做 {requiredCount}</span>
-                  <span style={{ color: totalMin > 45 ? '#d48806' : undefined }}>预计 {totalMin} 分钟{totalMin > 45 ? '（偏长）' : ''}</span>
+                  <span>环节 {stageMin}′</span>
+                  <span>条目 {itemMin}′</span>
+                  <span style={{ color: over ? '#d48806' : undefined }}>
+                    目标
+                    <InputNumber size="small" min={10} max={180} value={targetMin}
+                      onChange={(v) => setEditor({ ...editor, target_minutes: Number(v) || 40 })}
+                      style={{ width: 58, margin: '0 4px' }} />
+                    分钟{over ? '（偏长）' : ''}
+                  </span>
                   <span>自动判定 {autoCount}</span>
+                  {pendingCount > 0 && <span style={{ color: '#d48806' }}>待选资源 {pendingCount}</span>}
                 </div>
               )
             })()}
@@ -1193,7 +1488,8 @@ const LessonAdminPage: React.FC = () => {
                     }}
                     onClick={() => setStageIdx(i)}
                     style={{
-                      display: 'flex', alignItems: 'center', gap: 2, padding: '3px 4px', marginBottom: 4,
+                      display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 2,
+                      padding: '4px 4px', marginBottom: 4,
                       border: `1px solid ${i === stageIdx ? 'var(--primary-color)' : 'var(--border-color, #f0f0f0)'}`,
                       borderRadius: 8, cursor: 'pointer',
                       background: i === stageIdx
@@ -1202,25 +1498,42 @@ const LessonAdminPage: React.FC = () => {
                       opacity: dragIdx === i ? 0.4 : 1,
                     }}
                   >
-                    <span title="拖拽排序" style={{ cursor: 'grab', opacity: 0.35, fontSize: 12 }}>⠿</span>
-                    <span style={{ fontSize: 13 }}>{STAGE_TYPE_META[s.type]?.emoji || '🧩'}</span>
-                    <Tooltip title={s.name} mouseEnterDelay={0.4}>
-                      <Input
-                        size="small" variant="borderless" value={s.name}
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => updateStage(i, { name: e.target.value })}
-                        style={{ flex: 1, minWidth: 0, padding: 0, fontSize: 13 }}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 2, minWidth: 0 }}>
+                      <span title="拖拽排序" style={{ cursor: 'grab', opacity: 0.35, fontSize: 12 }}>⠿</span>
+                      <span style={{ fontSize: 13 }}>{STAGE_TYPE_META[s.type]?.emoji || '🧩'}</span>
+                      <Tooltip title={s.name} mouseEnterDelay={0.4}>
+                        <Input
+                          size="small" variant="borderless" value={s.name}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => updateStage(i, { name: e.target.value })}
+                          style={{ flex: 1, minWidth: 0, padding: 0, fontSize: 13 }}
+                        />
+                      </Tooltip>
+                      <Button
+                        className="lesson-stage-del"
+                        size="small" type="text" danger icon={<DeleteOutlined />}
+                        aria-label={t('删除环节')}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          const cnt = editor.items.filter((it) => it.stage_idx === i).length
+                          modalApi.confirm({
+                            title: t('删除环节「{{name}}」？', { name: s.name }),
+                            content: t('该环节下的 {{n}} 个条目会一起删除，6 秒内可撤销。', { n: cnt }),
+                            okText: t('删除'), okButtonProps: { danger: true },
+                            onOk: () => deleteStage(i),
+                          })
+                        }}
                       />
-                    </Tooltip>
-                    <span style={{ fontSize: 12, opacity: 0.55, flex: 'none', whiteSpace: 'nowrap', marginLeft: 4 }}>
-                      {editor.items.filter((it) => it.stage_idx === i).length} 项
-                    </span>
-                    <Button
-                      className="lesson-stage-del"
-                      size="small" type="text" danger icon={<DeleteOutlined />}
-                      aria-label={t('删除环节')}
-                      onClick={(e) => { e.stopPropagation(); deleteStage(i) }}
-                    />
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, paddingLeft: 18, fontSize: 11, opacity: 0.62 }}>
+                      <span>{editor.items.filter((it) => it.stage_idx === i).length} 项</span>
+                      <span style={{ marginLeft: 'auto' }}>预计</span>
+                      <InputNumber size="small" min={0} max={180} value={s.minutes}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(v) => updateStage(i, { minutes: Number(v) || 0 })}
+                        style={{ width: 52 }} />
+                      <span>分钟</span>
+                    </div>
                   </div>
                 ))}
                 <Button block size="small" type="dashed" icon={<PlusOutlined />} onClick={() => setStageAdd({ type: 'custom', name: '', minutes: 5 })}>
@@ -1241,13 +1554,7 @@ const LessonAdminPage: React.FC = () => {
                     <Button size="small" type="text" icon={<ArrowDownOutlined />} onClick={() => {
                       if (stageIdx < editor.stages.length - 1) { const st = editor.stages.slice(); [st[stageIdx + 1], st[stageIdx]] = [st[stageIdx], st[stageIdx + 1]]; setEditor({ ...editor, stages: st }); setStageIdx(stageIdx + 1) }
                     }} />
-                    <Popconfirm title="删除该环节及其条目？" onConfirm={() => {
-                      const st = editor.stages.filter((_, i) => i !== stageIdx)
-                      const items = editor.items.filter((it) => it.stage_idx !== stageIdx)
-                        .map((it) => ({ ...it, stage_idx: it.stage_idx > stageIdx ? it.stage_idx - 1 : it.stage_idx }))
-                      setEditor({ ...editor, stages: st, items })
-                      setStageIdx(Math.max(0, stageIdx - 1))
-                    }}>
+                    <Popconfirm title="删除该环节及其条目？" onConfirm={() => deleteStage(stageIdx)}>
                       <Button size="small" type="text" danger icon={<DeleteOutlined />} />
                     </Popconfirm>
                   </Space>
@@ -1310,6 +1617,7 @@ const LessonAdminPage: React.FC = () => {
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {it.title || `（${KP_TYPE_LABELS[it.resource_type] || it.resource_type}）`}
+                        {it.resource_type === 'pending' && <Tag color="warning" style={{ marginLeft: 6 }}>{t('待选资源')}</Tag>}
                         {!it.required && <Tag style={{ marginLeft: 6 }}>选做</Tag>}
                       </div>
                       <div style={{ fontSize: 12, opacity: 0.55, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -1319,15 +1627,18 @@ const LessonAdminPage: React.FC = () => {
                     </div>
                     <Button size="small" type="text" icon={<ArrowUpOutlined />} onClick={() => moveItem(idx, -1)} />
                     <Button size="small" type="text" icon={<ArrowDownOutlined />} onClick={() => moveItem(idx, 1)} />
+                    {it.resource_type === 'pending' && (
+                      <Button size="small" type="link" onClick={() => { setPendingReplaceIdx(idx); setPickOpen(true) }}>
+                        {t('选择资源')}
+                      </Button>
+                    )}
                     <Button size="small" type="text" icon={<SettingOutlined />} onClick={() => setItemEdit({
                       idx, resource_type: it.resource_type, title: it.title, instruction: it.instruction,
                       minutes: it.minutes, required: !!it.required, done_kind: it.done_kind,
                       done_rule: it.done_rule || defaultDoneRule(it.resource_type),
                       checkpoint_count: it.checkpoint_count || 0,
                     })} />
-                    <Button size="small" type="text" danger icon={<DeleteOutlined />} onClick={() => {
-                      setEditor({ ...editor, items: editor.items.filter((_, i) => i !== idx) })
-                    }} />
+                    <Button size="small" type="text" danger icon={<DeleteOutlined />} onClick={() => deleteItem(idx)} />
                   </div>
                 ))}
                 <Dropdown
@@ -1372,7 +1683,7 @@ const LessonAdminPage: React.FC = () => {
       {/* 资源选择器 */}
       <ResourcePickerModal
         open={pickOpen}
-        onClose={() => setPickOpen(false)}
+        onClose={() => { setPickOpen(false); setPendingReplaceIdx(null) }}
         onAdd={addPicked}
         onCreateLocal={(kind) => {
           setPickOpen(false)
@@ -1606,6 +1917,12 @@ const LessonAdminPage: React.FC = () => {
               }}
               options={(Object.keys(STAGE_TYPE_META) as StageType[]).map((k) => ({ label: `${STAGE_TYPE_META[k].emoji} ${STAGE_TYPE_META[k].label}`, value: k }))} />
             <Input placeholder={t('环节名称')} value={stageAdd.name} onChange={(e) => setStageAdd({ ...stageAdd, name: e.target.value })} />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span>预计用时</span>
+              <InputNumber min={0} max={180} value={stageAdd.minutes}
+                onChange={(v) => setStageAdd({ ...stageAdd, minutes: Number(v) || 0 })} />
+              <span>分钟</span>
+            </div>
           </Space>
         )}
       </Modal>
@@ -1619,7 +1936,7 @@ const LessonAdminPage: React.FC = () => {
         onOk={async () => { setPublishOpen(false); await save(true) }}
       >
         <div style={{ fontSize: 13, opacity: 0.65, marginBottom: 10 }}>
-          发布后学生端 60 秒内可见并收到通知；目标范围内的学生才会看到。
+          {t('发布后进入「待开课」；点「开始上课」后，目标范围内的学生才会看到并收到通知。')}
         </div>
         {editor && (
           <ActivityScopeSelector
@@ -1627,6 +1944,75 @@ const LessonAdminPage: React.FC = () => {
             onChange={(v) => setEditor({ ...editor, scope: v })}
             showAllOption={isAdmin}
           />
+        )}
+      </Modal>
+
+      {/* 重新开课：明确保留/重置两条路 */}
+      <Modal
+        open={!!reopenTarget}
+        title={t('重新开课')}
+        okText={reopenMode === 'reset' ? t('重置并开始上课') : t('保留记录并开始上课')}
+        confirmLoading={reopenBusy}
+        onCancel={() => { if (!reopenBusy) setReopenTarget(null) }}
+        onOk={() => void doReopen()}
+        okButtonProps={{
+          danger: reopenMode === 'reset',
+          disabled: reopenMode === 'reset' && (!reopenConfirm || reopenLoading
+            || !reopenPreview || reopenPreview.policy.nothing_to_do),
+        }}
+      >
+        {reopenTarget && (
+          <div style={{ fontSize: 13, lineHeight: 1.8 }}>
+            <div style={{ fontWeight: 600, marginBottom: 4 }}>{reopenTarget.title}</div>
+            <div style={{ opacity: 0.68, marginBottom: 12 }}>
+              {reopenMode === 'keep'
+                ? t('上次的完成记录会保留，学生已完成的条目不会重新变回未完成。')
+                : t('本次将清空本清单的学生完成记录、学习证据与积分；此操作不可撤销。')}
+            </div>
+            <Radio.Group value={reopenMode} onChange={(e) => setReopenMode(e.target.value)}
+              style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <Radio value="keep">
+                <b>{t('保留上次完成记录（推荐）')}</b>
+                <div style={{ fontSize: 12, opacity: 0.65, marginTop: 2 }}>
+                  {t('直接继续上次的进度，适合同一批学生接着上。')}
+                </div>
+              </Radio>
+              <Radio value="reset" disabled={reopenLoading || !reopenPreview || reopenPreview.policy.nothing_to_do}>
+                <b>{t('本次重新开始（重置）')}</b>
+                <div style={{ fontSize: 12, opacity: 0.65, marginTop: 2 }}>
+                  {t('先清空本清单的学生完成记录、学习证据与积分，再开始上课。')}
+                </div>
+              </Radio>
+            </Radio.Group>
+
+            {reopenLoading && (
+              <div style={{ marginTop: 12, fontSize: 12, opacity: 0.6 }}>{t('正在统计可重置的数据…')}</div>
+            )}
+            {reopenPreview?.policy.nothing_to_do && (
+              <div style={{ marginTop: 12, fontSize: 12, color: 'var(--text-secondary)' }}>
+                {t('暂无可重置的完成记录。')}
+              </div>
+            )}
+            {reopenMode === 'reset' && reopenPreview && !reopenPreview.policy.nothing_to_do && (
+              <div style={{
+                marginTop: 12, padding: '8px 10px', borderRadius: 8,
+                background: 'rgba(255,77,79,.06)', border: '1px solid rgba(255,77,79,.2)',
+                fontSize: 12, lineHeight: 1.8,
+              }}>
+                <div>
+                  {t('将清空 {{n}} 名学生的记录，回收 {{p}} 积分。', {
+                    n: reopenPreview.students_affected,
+                    p: reopenPreview.rewards.points,
+                  })}
+                  {reopenPreview.students_affected > 0 && ` ${t('学生将收到重置通知。')}`}
+                </div>
+                <Checkbox checked={reopenConfirm} onChange={(e) => setReopenConfirm(e.target.checked)}
+                  style={{ marginTop: 6 }}>
+                  {t('我确认清空本次完成记录')}
+                </Checkbox>
+              </div>
+            )}
+          </div>
         )}
       </Modal>
 
@@ -1840,22 +2226,72 @@ const LessonAdminPage: React.FC = () => {
       </Modal>
 
       {/* 进度 */}
-      <Modal open={progressLoading || !!progress} title={t('完成进度')} width={720} footer={null} onCancel={() => setProgress(null)}>
+      <Modal open={progressLoading || !!progress} title={t('完成进度')} width={800} footer={null}
+        onCancel={() => { setProgress(null); setProgStudent(null) }}>
+        {progressLoading && !progress && <Skeleton active paragraph={{ rows: 8 }} />}
         {progress && (
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 10 }}>
-              <Progress type="circle" size={64} percent={progress.expected_count ? Math.round(progress.finished_count * 100 / progress.expected_count) : 0} />
-              <div>
-                <div>{t('全部完成：{{a}} / {{b}} 人', { a: progress.finished_count, b: progress.expected_count })}
-                  <span style={{ marginLeft: 8, opacity: 0.55 }}>· 已开始 {progress.started_count || 0} 人 · {t('已发奖')} {progress.rewarded_count || 0} 人</span>
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14, marginBottom: 10 }}>
+              <Progress type="circle" size={74}
+                percent={progExpected ? Math.round(progFinished * 100 / progExpected) : 0} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>
+                  筛选 {progExpected} 人
+                  <span style={{ marginLeft: 8, opacity: 0.55, fontWeight: 400 }}>
+                    / 全部 {progress.expected_count} 人
+                  </span>
+                  {progress.live_status !== 'running' && (
+                    <Tag style={{ marginLeft: 8 }}>{statusOf({ status: progress.status || '', live_status: progress.live_status || '' } as ManageList) === 'ended' ? t('已结束') : t('未授课')}</Tag>
+                  )}
                 </div>
-                <Space size={8} wrap style={{ marginTop: 4 }}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 7, flexWrap: 'wrap', fontSize: 12 }}>
+                  {[
+                    { label: '应完成', value: progExpected, color: '#595959' },
+                    { label: '已开始', value: progStarted, color: '#1677ff' },
+                    { label: '学习中', value: progLearning, color: '#1677ff' },
+                    { label: '已完成', value: progFinished, color: '#389e0d' },
+                    { label: '已发奖', value: progRewarded, color: '#d48806' },
+                  ].map((x, i) => (
+                    <span key={x.label} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      {i > 0 && <span style={{ opacity: 0.35 }}>→</span>}
+                      <span style={{ padding: '2px 8px', borderRadius: 6, background: 'rgba(0,0,0,.035)' }}>
+                        <span style={{ fontSize: 11, opacity: 0.6 }}>{x.label} </span>
+                        <b style={{ color: x.color }}>{x.value}</b>
+                      </span>
+                    </span>
+                  ))}
+                </div>
+                <Space size={8} wrap style={{ marginTop: 8 }}
                   split={<span style={{ color: 'var(--text-secondary)', opacity: 0.45 }}>·</span>}>
-                  <Button size="small" type="link" style={{ padding: 0 }} onClick={async () => {
-                    try { const r = await api.remindList(progress.list_id); message.success(`已提醒 ${r.notified} 人`) } catch { message.error('提醒失败') }
-                  }}>{t('一键提醒未完成')}</Button>
+                  {(progress.live_status === 'running' || progress.can_makeup) && (
+                    <Button size="small" type="link" style={{ padding: 0 }} onClick={() => {
+                      const unfinished = progFiltered.filter((s) => !s.finished)
+                      if (!unfinished.length) { message.info('当前筛选下没有未完成学生'); return }
+                      const isMakeup = progress.live_status !== 'running'
+                      modalApi.confirm({
+                        title: isMakeup ? '提醒补学未完成？' : '提醒未完成学生？',
+                        content: isMakeup
+                          ? `将提醒当前筛选下的 ${unfinished.length} 名学生，补学截止 ${String(progress.makeup_until || '').slice(0, 16)}。`
+                          : `将提醒当前筛选下的 ${unfinished.length} 名学生。`,
+                        okText: '提醒',
+                        onOk: async () => {
+                          try {
+                            const r = await api.remindList(progress.list_id, unfinished.map((s) => s.username))
+                            message.success(`已提醒 ${r.notified} 人`)
+                          } catch { message.error('提醒失败') }
+                        },
+                      })
+                    }}>{progress.live_status === 'running' ? t('一键提醒未完成') : '提醒补学未完成'}</Button>
+                  )}
                   <Button size="small" type="link" style={{ padding: 0 }}
-                    onClick={() => void downloadAuthedFile(`/api/lesson-lists/${progress.list_id}/progress/export`, 'progress.csv')}>
+                    onClick={() => {
+                      const qs = new URLSearchParams()
+                      if (progGrade) qs.set('grade', progGrade)
+                      if (progClass) qs.set('class', progClass)
+                      if (progStatus !== 'all') qs.set('status', progStatus)
+                      const q = qs.toString()
+                      void downloadAuthedFile(`/api/lesson-lists/${progress.list_id}/progress/export${q ? `?${q}` : ''}`, 'progress.csv')
+                    }}>
                     {t('导出 CSV')}
                   </Button>
                   <Button size="small" type="link" style={{ padding: 0 }} onClick={() => refreshProgress(progress.list_id)}>
@@ -1881,93 +2317,68 @@ const LessonAdminPage: React.FC = () => {
                 value={progClass} onChange={setProgClass}
                 disabled={!progGrade}
                 options={progClasses.map((c) => ({ label: /^\d+$/.test(c) ? `${c}班` : c, value: c }))} />
-              <Select allowClear placeholder="按条目筛未完成" style={{ width: 180 }}
+              <Select allowClear placeholder="按条目筛未完成" style={{ width: 190 }}
                 value={progItem} onChange={setProgItem}
-                options={progress.items.map((it) => ({
-                  label: `${it.title}（${it.done_count} 人完成）`, value: it.item_id,
-                }))} />
-              <span style={{ fontSize: 12, opacity: 0.5 }}>{t('共 {{n}} 人', { n: progFiltered.length })}</span>
-              {progress.truncated && (
-                <span style={{ fontSize: 12, color: '#d48806' }}>名单超 200 人，仅统计前 200</span>
-              )}
+                options={progress.items.map((it) => {
+                  const n = progFiltered.filter((s) => (s.done_items || []).includes(it.item_id)).length
+                  return { label: `${it.title}（${n} 人完成）`, value: it.item_id }
+                })} />
+              <span style={{ fontSize: 12, opacity: 0.55 }}>{t('共 {{n}} 人', { n: progFiltered.length })}</span>
             </div>
-            {progress.items.some((it) => it.avg_score != null) && (
-              <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 6 }}>
-                {t('班级均分')}：
-                {progress.items.filter((it) => it.avg_score != null).map((it, i) => (
-                  <span key={it.item_id}>{i > 0 ? ' · ' : ''}{it.title} {it.avg_score}</span>
-                ))}
-              </div>
-            )}
-            <div style={{ fontSize: 12, fontWeight: 600, opacity: 0.65, margin: '2px 0 4px' }}>条目完成率</div>
-            <div style={{ maxHeight: 128, overflow: 'auto', marginBottom: 8 }}>
+
+            <div style={{ fontSize: 12, fontWeight: 600, opacity: 0.65, margin: '2px 0 4px' }}>
+              条目完成率
+              {progItem ? <span style={{ marginLeft: 8, fontWeight: 400, color: 'var(--primary-color)' }}>已筛：未完成该条目</span> : null}
+            </div>
+            <div style={{ maxHeight: 150, overflow: 'auto', marginBottom: 8 }}>
               {progress.items.map((it) => {
-                const pct = progress.expected_count ? Math.round(it.done_count * 100 / progress.expected_count) : 0
+                const done = progFiltered.filter((s) => (s.done_items || []).includes(it.item_id)).length
+                const pct = progExpected ? Math.round(done * 100 / progExpected) : 0
+                const vals = progFiltered
+                  .map((s) => s.scores?.[String(it.item_id)])
+                  .filter((v): v is number => typeof v === 'number')
+                const avg = vals.length ? (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(1) : null
                 return (
                   <div key={it.item_id}
                     onClick={() => setProgItem(progItem === it.item_id ? undefined : it.item_id)}
-                    style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '2px 0', fontSize: 12, cursor: 'pointer',
-                      opacity: progItem && progItem !== it.item_id ? 0.45 : 1 }}>
-                    <span style={{ width: 210, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '3px 0', fontSize: 12, cursor: 'pointer',
+                      opacity: progItem && progItem !== it.item_id ? 0.4 : 1 }}>
+                    <span style={{ width: 220, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {it.required === false ? '选做 · ' : ''}{it.title}
                     </span>
                     <Progress percent={pct} size="small" showInfo={false} style={{ flex: 1, margin: 0 }} />
-                    <span style={{ width: 66, textAlign: 'right', opacity: 0.65 }}>{it.done_count}/{progress.expected_count}</span>
+                    <span style={{ width: 112, textAlign: 'right' }}>
+                      {done}/{progExpected} <span style={{ opacity: 0.55 }}>({pct}%)</span>
+                    </span>
+                    <span style={{ width: 62, textAlign: 'right', opacity: 0.65 }}>{avg != null ? `均 ${avg}` : ''}</span>
                   </div>
                 )
               })}
             </div>
+
             <div style={{ maxHeight: 340, overflow: 'auto' }}>
               {progPaged.map((s) => {
-                const scored = Object.entries(s.scores || {})
                 const doneSet = new Set(s.done_items || [])
                 const checkSet = new Set(s.check_items || [])
                 const missing = progress.items.filter((it) => it.required && !doneSet.has(it.item_id) && !checkSet.has(it.item_id))
-                const learning = Object.entries(s.learning_items || {})
-                const checks = s.check_items || []
-                const ratings = Object.entries(s.check_ratings || {})
-                const tip = (scored.length || missing.length || learning.length || checks.length || ratings.length) ? (
-                  <div style={{ fontSize: 12, lineHeight: 1.9 }}>
-                    {scored.map(([iid, pct]) => (
-                      <div key={`s-${iid}`}>
-                        {progress.items.find((it) => String(it.item_id) === iid)?.title || iid}：{pct}/100
-                      </div>
-                    ))}
-                    {learning.map(([iid, pct]) => (
-                      <div key={`l-${iid}`} style={{ color: '#1677ff' }}>
-                        学习中：{progress.items.find((it) => String(it.item_id) === iid)?.title || iid} {pct}%
-                      </div>
-                    ))}
-                    {checks.map((iid) => (
-                      <div key={`c-${iid}`} style={{ color: '#1677ff' }}>
-                        待检测：{progress.items.find((it) => it.item_id === iid)?.title || iid}
-                      </div>
-                    ))}
-                    {ratings.map(([iid, rating]) => (
-                      <div key={`r-${iid}`} style={{ color: rating === '优秀' ? '#d48806' : rating === '良好' ? '#389e0d' : '#8c8c8c' }}>
-                        检测评价：{progress.items.find((it) => String(it.item_id) === iid)?.title || iid} · {rating}
-                      </div>
-                    ))}
-                    {missing.map((it) => (
-                      <div key={`m-${it.item_id}`} style={{ color: '#ad6800' }}>未完成：{it.title}</div>
-                    ))}
-                  </div>
-                ) : null
-                const row = (
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '5px 2px', borderBottom: '1px solid var(--border-color, #f0f0f0)', fontSize: 13 }}>
-                    <span style={{ flex: 1 }}>
+                return (
+                  <div key={s.username} onClick={() => setProgStudent(s)}
+                    style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '6px 4px',
+                      borderBottom: '1px solid var(--border-color, #f0f0f0)', fontSize: 13, cursor: 'pointer' }}>
+                    <span style={{ flex: 1, minWidth: 0 }}>
                       {s.name || s.username}
                       <span style={{ opacity: 0.45, marginLeft: 8, fontFamily: 'monospace' }}>{s.username}</span>
                       <span style={{ opacity: 0.5, marginLeft: 8 }}>{s.grade}{s.class_name}</span>
                     </span>
                     <span style={{ opacity: 0.6 }}>{s.done}/{s.total}</span>
                     {!s.finished && missing.length > 0 && <span style={{ fontSize: 12, color: '#ad6800' }}>缺 {missing.length} 项</span>}
-                    {s.finished ? <Tag color="success">{t('已完成')}</Tag> : <Tag color="warning">{t('未完成')}</Tag>}
+                    {s.finished
+                      ? <Tag color="success">{t('已完成')}</Tag>
+                      : s.started ? <Tag color="processing">进行中</Tag> : <Tag>未开始</Tag>}
+                    {s.rewarded && <Tag color="gold">已发奖</Tag>}
+                    <span style={{ opacity: 0.35 }}>›</span>
                   </div>
                 )
-                return tip
-                  ? <Tooltip key={s.username} title={tip}>{row}</Tooltip>
-                  : <div key={s.username}>{row}</div>
               })}
               {progPaged.length === 0 && (
                 <div style={{ padding: '20px 0', textAlign: 'center', fontSize: 12, opacity: 0.45 }}>{t('没有符合条件的学生')}</div>
@@ -1981,6 +2392,50 @@ const LessonAdminPage: React.FC = () => {
           </div>
         )}
       </Modal>
+
+      <Drawer open={!!progStudent} onClose={() => setProgStudent(null)} width={560}
+        title={progStudent ? `${progStudent.name || progStudent.username} · 学习记录` : ''}>
+        {progStudent && progress && (
+          <div>
+            <div style={{ fontSize: 12, opacity: 0.65, marginBottom: 10 }}>
+              {progStudent.username} · {progStudent.grade}{progStudent.class_name}
+              {' · '}必做 {progStudent.done}/{progStudent.total}
+              {progStudent.rewarded ? ' · 已发奖' : ''}
+            </div>
+            {progress.items.map((it) => {
+              const iid = String(it.item_id)
+              const ev = progStudent.evidence?.[iid]
+              const learning = progStudent.learning_items?.[iid]
+              const done = (progStudent.done_items || []).includes(it.item_id)
+              const check = (progStudent.check_items || []).includes(it.item_id)
+              const state = done ? '已完成'
+                : check ? '待检测'
+                : learning != null ? `学习中 ${learning}%`
+                : ev?.state === 'opened' ? '已打开'
+                : '未开始'
+              return (
+                <div key={it.item_id} style={{ padding: '7px 0', borderBottom: '1px solid var(--border-color, #f0f0f0)' }}>
+                  <div style={{ fontSize: 13 }}>{it.required === false ? '选做 · ' : ''}{it.title}</div>
+                  <div style={{ fontSize: 12, opacity: 0.7, marginTop: 2 }}>
+                    {state}
+                    {ev?.active_seconds ? ` · 有效 ${Math.round((ev.active_seconds || 0) / 60 * 10) / 10} 分钟` : ''}
+                    {ev?.scroll_pct != null ? ` · 深度 ${Math.round(ev.scroll_pct)}%` : ''}
+                    {ev?.media_pct ? ` · 媒体 ${Math.round(ev.media_pct)}%` : ''}
+                    {ev?.check_score != null ? ` · 检测 ${ev.check_score} 分` : ''}
+                    {progStudent.scores?.[iid] != null ? ` · 得分 ${progStudent.scores[iid]}` : ''}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </Drawer>
+
+      <ResetActivityButton activityType="lesson" activityId={resetTarget?.id || ''}
+        activityTitle={resetTarget?.title || ''} hideTrigger
+        open={!!resetTarget}
+        onOpenChange={(v) => { if (!v) setResetTarget(null) }}
+        onSuccess={() => { void load(true) }} />
 
     </div>
   )

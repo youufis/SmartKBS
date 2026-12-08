@@ -1,0 +1,42 @@
+/* 条目行：桌面横排，窄屏改为「标题一行 + 操作一行」，避免按钮把标题挤成一字一行。 */
+.lesson-item-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--border, #f0f0f0);
+}
+.lesson-item-row--compact { padding: 7px 4px; }
+.lesson-item-row .lir-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  background: color-mix(in srgb, var(--primary-color) 8%, transparent);
+}
+.lesson-item-row .lir-main { flex: 1; min-width: 0; }
+.lesson-item-row .lir-actions { display: flex; gap: 4px; align-items: center; flex: none; }
+.lesson-item-row .lir-sub { font-size: 12px; opacity: 0.62; margin-top: 2px; }
+.lesson-item-row .lir-rule { font-size: 12px; color: var(--text-secondary, #595959); opacity: 0.8; margin-top: 2px; }
+
+@media (max-width: 600px) {
+  .lesson-item-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 10px 2px;
+  }
+  .lesson-item-row .lir-main { flex: 1 1 calc(100% - 42px); }
+  .lesson-item-row .lir-actions {
+    flex: 1 1 100%;
+    justify-content: flex-end;
+    padding-left: 42px;
+  }
+  .lesson-item-row .lir-actions .ant-btn { min-height: 40px; }
+  .lesson-item-row .lir-sub { font-size: 13px; opacity: 0.72; }
+  .lesson-item-row .lir-rule { font-size: 12px; }
+}

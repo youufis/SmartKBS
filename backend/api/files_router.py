@@ -1409,7 +1409,7 @@ LESSON_TRACKER_TEMPLATE = r"""
     st.last = now;
     scanMedia(); updateScroll();
     if (!cp.show) render();
-    if (now - (st.lastSentAt || 0) >= 12000) { st.lastSentAt = now; send(false); }
+    if (now - (st.lastSentAt || 0) >= 20000) { st.lastSentAt = now; send(false); }
   }
   try {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount);

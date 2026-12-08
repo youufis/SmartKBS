@@ -9,7 +9,7 @@
 > - 🏠 **Entry · Home and To-Dos** — role-aware dashboard, student task list (multi-facet filters · views · focus mode), always-visible lesson checklist, global platform guide (Kai · find features · how-to · one-click jump)
 > - 🧑‍🏫 **Teach · Teaching and Resources** — course syllabus (five-level tree · three view modes), AI lesson cast, AI podcast, AI interactive classroom (OpenMAIC cloud engine · multi-agent lessons · lesson materials · cloud import), AI teaching assistant (teaching snapshot), smart question bank (generate / extract / manual entry / id link · cross-subject formula and chemical-equation rendering), deterministic figure rendering (function graphs / charts / geometry) with tag maintenance, online exams (pre-publish checklist · zero-attempt unpublish · per-student question & option shuffling), paper composing with Word export (native formulas, no dropped questions), AI resource recommendations, AI-generated HTML resources (2D canvas / 3D interactive scenes), resource centre and management (tree table · filters · bulk delete), file centre (bulk delete), local library (standalone knowledge base)
 > - 🎓 **Learn · Learning and Practice** — AI knowledge Q&A, AI learning companion (profile · memory · care), explore canvas (AI-powered infinite canvas), course exercises, targeted practice (AI-graded subjective answers · roster reminders), wrong-answer review, daily picks and trending news, code practice
-> - 🎪 **Practise · Classroom Activities** — class quiz (AI-graded subjective answers · manual re-grading · pick from question bank), classroom voting, question management, class drill, class ladder, buzzer rounds, group discussions, collaborative whiteboard, smart roll call and attendance, knowledge quests, assignments (chat / files, AI grading, expected roster & reminders), lesson checklist (modal editor · completion rules · AI checkpoints · scores · progress matrix)
+> - 🎪 **Practise · Classroom Activities** — class quiz (AI-graded subjective answers · manual re-grading · pick from question bank), classroom voting, question management, class drill, class ladder, buzzer rounds, group discussions, collaborative whiteboard, smart roll call and attendance, knowledge quests, assignments (chat / files, AI grading, expected roster & reminders), lesson checklist (four states · modal editor · evidence-based completion · AI checkpoints · scores · progress matrix)
 > - 📊 **Assess · Analytics and Motivation** — AI learning analytics, AI class summary, teaching briefing, progress and activity monitoring, data export, growth portfolio and the AI portrait, plus 12-level titles, achievement badges and the automatic points engine
 > - ⚙️ **Manage · System Management** — users and permissions (CSV import in seconds · grade promotion & graduation archive by class of), announcements, notification centre, AI skill management, system configuration (cloud/local dual engine + briefing policy + log rotation), online incremental upgrade, multi-theme appearance
 >
@@ -33,19 +33,20 @@
 
 > 📌 **Highlights of V9.4.0** (outline · grouped by feature)
 >
-> - 🧭 **Platform guide (Kai)**: global popup / Ctrl+K; find features, read how-to and jump straight in; multi-level features, role filtering and in-page anchors, draggable and hideable
-> - 📌 **Lesson checklist authoring**: stage-based planning, centered modal editor, checklist/item drag, multi-select and cross-stage moves; just-in-time prep, recommendations, subject templates and audit
-> - ✅ **Completion rules**: HTML / files no longer complete on open; judged by active time, reading depth and media progress; external links use open + confirm; 30-day make-up window after closing
-> - 🧠 **AI standards & checkpoints**: AI suggests reading time and completion rules, checks checklist health; after reading, generates checkpoints with one-question flow, formulas, images and 合格 / 良好 / 优秀 rating
-> - 📊 **Student experience**: not-started / learning / completed states, continue-with-next, scores at a glance, mobile lesson checklist and make-up review
-> - 📈 **Teacher progress**: full-roster matrix, item completion rate, filter by unfinished item, checkpoint status/rating, reminders and CSV export
-> - 🚦 **Teaching & realtime**: start / end visibility, WebSocket sync, merged start and reminder notifications
-> - 🗂 **Templates, i18n & stability**: personal/global stage templates; zh/en switching; checkpoint lifecycle, deletion audit, dialog layering and answer-preservation fixes
-> - 🖥 **In-app file preview**: one preview modal across resource centre, file centre, resource management and course resources; PDFs read in-app, images / audio / video / text render natively, Office prompts download
-> - 🖼 **Unified question figures**: the figure panel is the single manual upload entry (click / drag); legacy inline images are visible and deletable, and deleting one cleans its text references
-> - ⬇️ **Steadier exports**: Word papers and answer keys carry figures; report exports download with auth, no 401 on desktop
+> - 📌 **Four-state checklists**: draft → prepared → teaching → ended; ending archives automatically with a 30-day make-up window; reopening keeps records or starts fresh (reset)
+> - 🧩 **Authoring & just-in-time prep**: stage-based planning, centered modal, drag and multi-select; knowledge-point tools generate courseware / practice in place, with subject templates and audit
+> - ✅ **Evidence-based completion**: HTML / files judged by active time, reading depth and media progress; notes and links need 15 seconds of dwell / open time
+> - 🤖 **AI prep & checkpoints**: suggested reading time and rules, a pre-publish health check that blocks severe issues, unmatched items become "resources to pick"; checkpoints rated 待巩固 / 良好 / 优秀
+> - 📊 **Progress & teacher efficiency**: full-roster matrix, item completion rate and unfinished-item filter, per-student evidence, reminders and export; four tabs + one primary action + ⋯ menu per card
+> - 🧹 **Unified reset**: the checklist joins the shared activity reset — clears progress / ticks / points, keeps structure and checkpoints; shows only "Finish and close" when there is nothing to reset
+> - 🎓 **Student experience**: overview bar (completion / remaining / minutes / continue), completion standard up front, collapsible stages, sticky mobile overview
+> - 🧭 **Platform guide (Kai)**: global popup / Ctrl+K; find features, read how-to and jump in; role filtering, in-page anchors, draggable and hideable
+> - 🖥 **In-app file preview**: one preview across resource centre, file centre, resource management and course resources; PDFs read in-app, Office prompts download
+> - 🖼 **Unified figures**: the figure panel is the single manual upload entry; legacy inline images are visible and deletable, deleting cleans references; Word papers carry figures
+> - ⬇️ **Steadier exports**: report exports download with auth, no 401 on desktop; expired sessions redirect to login
+> - 🏷 **Brand & performance**: SmartKBS naming unified site-wide; version probe on the student home, 20-second HTML heartbeat, per-request roster cache
 >
-> 🔄 **Upgrade notes**: desktop installs over the previous version with data preserved; the lesson checklist needs no configuration. Behaviour changes — HTML/files no longer complete on open, external links need confirmation, closed lessons keep a 30-day make-up window; AI checkpoints default to "submit = complete", with correctness used only for rating; strict mode is optional. The platform guide needs no configuration and is available immediately; resources open in an in-app preview and report exports download in place. Scoring — retaken exams keep the best score, subjective answers only count once graded.
+> 🔄 **Upgrade notes**: desktop installs over the previous version with data preserved. Behaviour changes — HTML/files no longer complete on open; notes and links need 15 seconds of dwell / open time; closed lessons keep a 30-day make-up window; AI checkpoints default to submit = complete. Checklist states collapse to four, and legacy "ended" rows join "ended (make-up)". Reopening keeps records by default; choose reset explicitly in the dialog and confirm it; reset now lives in the card's ⋯ menu. Scoring — retaken exams keep the best score, subjective answers count once graded.
 
 ---
 
@@ -53,7 +54,7 @@
 
 ## Project Introduction
 
-**SmartKBS** puts lesson preparation, question authoring, classroom activities, practice, exams, learning analytics, honours and operations inside one account system and one data pipeline. A whole school, a single teaching group or one teacher can use it directly instead of stitching several tools together. The global Kai platform guide is available on every page — open it from the floating button, Ctrl+K or the avatar menu to find a feature, read how-to steps and jump straight in. Resources and questions preview in-app (PDF, images, audio/video), and Word papers now carry their figures.
+**SmartKBS** puts lesson preparation, question authoring, classroom activities, practice, exams, learning analytics, honours and operations inside one account system and one data pipeline. A whole school, a single teaching group or one teacher can use it directly instead of stitching several tools together. The global Kai platform guide is available on every page — open it from the floating button, Ctrl+K or the avatar menu to find a feature, read how-to steps and jump straight in. Resources and questions preview in-app (PDF, images, audio/video), and Word papers now carry their figures. Lesson checklists run through four states (draft / prepared / teaching / ended), completion is judged on learning evidence, and progress drills down by student and item.
 
 The platform is **subject-agnostic**. The subject list, grades, classes, question types, titles, AI models and prompt templates all come from configuration (`backend/system_config.json` and the master-data tables), so switching the course system means changing configuration, not code; the **display order of subjects** can be dragged in the Curriculum sidebar (admins only, applies school-wide). The platform itself started from a single "Artificial Intelligence" subject and was generalised into a multi-subject layout, so "zero subject hard-coding" is a delivered fact rather than a slogan.
 
@@ -101,6 +102,7 @@ Conversations and their attachments share one lifetime: images and documents upl
 | 📱 Zero-install multi-device | Works in a phone browser with no app and no extra deployment |
 | 🖥️ One-click desktop edition | Electron shell with bundled backend and frontend, so the target machine needs no Python / Node.js |
 | ⬆️ Online incremental upgrade | Git deployments upgrade in place: fetch, migrate, install dependencies, restart — with automatic rollback on failure |
+| 📌 Lesson checklist loop | Draft → prepared → teaching → ended; reopen keeps or resets records, completion is evidence-based, progress drills down by item |
 
 <a id="demo"></a>
 
@@ -131,7 +133,7 @@ The six chapters map one-to-one onto the tracks listed in the preface (🏠 Entr
 | 🏠 Entry | [Home and To-Dos](#ch-home) | Role-aware dashboard, aggregated student to-dos | 2 |
 | 🧑‍🏫 Teach | [Teaching and Resources](#ch-teach) | Course syllabus (drag-to-order subjects and courses), AI lesson cast, AI interactive classroom (OpenMAIC cloud engine · materials · cloud import · archive export), AI podcast, AI teaching assistant (teaching snapshot · structured output), question bank management (generate / extract / manual entry / id link · cross-subject formulas · figure management) and tag maintenance (with recycle bin), exam publishing (per-student shuffling · pre-publish checklist), smart paper generation and Word export (with figures), AI teaching resource recommendations, AI-generated HTML resources (2D / 3D scenes), resource centre, resource management (tree table · filters · bulk delete · in-app preview), file centre (bulk delete · in-app preview), local library | 14 |
 | 🎓 Learn | [Learning and Practice](#ch-learn) | AI chat, AI companion (profile · long-term memory · care), explore canvas, course exercises, targeted practice, wrong-answer review, daily picks and news, code practice | 8 |
-| 🎪 Practise | [Classroom Activities](#ch-practice) | Class quiz, voting, questions, class drill, class ladder, buzzer rounds, discussions, whiteboard, attendance and roll call, assignments (chat / files), knowledge quests, lesson checklist (modal editor · completion rules · AI checkpoints · scores · progress) | 10 |
+| 🎪 Practise | [Classroom Activities](#ch-practice) | Class quiz, voting, questions, class drill, class ladder, buzzer rounds, discussions, whiteboard, attendance and roll call, assignments (chat / files), knowledge quests, lesson checklist (four states · modal editor · evidence-based completion · AI checkpoints · scores · progress) | 10 |
 | 📊 Assess | [Analytics and Motivation](#ch-assess) | Learning analytics, class summary, teaching briefing, progress, activity monitoring, view tracking, exports, points, classroom points, hall of glory, growth portfolio, My portrait | 12 |
 | ⚙️ Manage | [System Management](#ch-manage) | Users (incl. grade promotion & graduation archive by class of), announcements, configuration (cloud/local dual engine · external engine plugins), skills, notifications, upgrade, about, other services | 8 |
 
@@ -821,17 +823,18 @@ A big-screen "draw a question → pick a student → answer" loop for warm-ups a
 
 Every lesson gets one checklist published by the teacher, so students no longer have to hunt for resources.
 
-- **Stage-based organization**: intro / teach / practice / interact / discuss / summary / homework stages can be added, renamed and reordered; authoring runs in a centered modal with a responsive three-column layout; items can reference courseware, files, homework, practice, exams, discussions, lesson casts, quizzes, polls and whiteboards, or carry notes and external links
-- **Publish & teach**: published checklists can stay hidden; students see them only after "Start class" and they hide again after "End class"; start and reminder notifications merge per checklist
-- **Authoring & audit**: multi-select items, batch move / require / delete, cross-stage drag; checklist cards can be drag-ordered; create / edit / publish / start actions are logged and viewable from the "Log" button in the editor
-- **Student experience**: the home page lists ongoing checklists row by row, the checklist page expands stage by stage, items deep-link directly, finished items can be reopened with a 0–100 score (practice / quizzes / exams / homework, colour-coded by band), and closed checklists remain available for review
-- **Completion rules**: HTML / files no longer complete on open; judged by active time, reading depth and media progress; external links use open + confirm; AI lecture / podcast keep the 80% completion rule
-- **AI checkpoints**: after reading, generate checkpoints; one-question flow with formulas and images; rated 合格 / 良好 / 优秀. Submit counts as complete by default; strict pass mode is optional in item settings
-- **Progress & rewards**: teachers get a full-roster completion matrix (grade / class / name-ID filters, CSV export with scores, one-click reminders, class averages and per-student scores); students earn classroom points when a checklist is fully completed
+- **Stage-based organization**: add, rename and reorder intro / teach / practice / interact / discuss / summary / homework stages; authoring runs in a centered, responsive three-column modal; items can reference courseware, files, homework, practice, exams, discussions, lesson casts, quizzes, polls and whiteboards, or carry notes and external links
+- **Four states**: draft (unpublished) → prepared (published, not started, invisible to students) → teaching → ended (ending archives automatically; students keep a 30-day make-up window)
+- **Reopen**: keep last time's completion records and carry on, or choose "start fresh (reset)" to clear completion records, learning evidence and points before teaching; reset requires an explicit confirmation
+- **Completion rules**: HTML / files are judged by active time, reading depth and media progress; notes need 15 seconds of dwell; external links and downloads need 15 seconds after opening; AI lecture / podcast keep the listen-through rule
+- **AI checkpoints**: after reading, generate checkpoints; one-question flow with formulas and images; rated 待巩固 / 良好 / 优秀. Submit counts as complete by default; strict pass mode is optional
+- **Authoring & audit**: multi-select items, batch move / require / delete, cross-stage drag; drag-order checklist cards; create / edit / publish / start actions are logged and viewable
+- **AI assist & health check**: generate a flow (merge / replace, undoable), requirements, notes and intros; unmatched items become "resources to pick" and can be swapped inline; the pre-publish check blocks severe issues; resource availability is pre-checked before publish / start
+- **Progress & rewards**: full-roster matrix, item completion rate calculated on the filtered students, filter by unfinished item, per-student evidence drawer, reminders and CSV export; classroom points when a checklist is fully completed
+- **Reset & governance**: "Reset data" lives in the card's "⋯" menu and follows the same rules as other activities — clears progress / ticks / points while keeping structure and checkpoints; shows only "Finish and close" when there is nothing to reset
+- **Student experience**: overview bar with completion, remaining items, estimated minutes and Continue; completion standard shown up front; collapsible stages (completed collapsed by default); sticky overview and two-line items on mobile
 - **Student-view preview**: switch to the student view while authoring; read-only and it never reads any student data
-- **AI assist**: generate a flow (merge / replace, undoable), item requirements, notes and intros; recommend resources by subject knowledge points
-- **AI prep & health check**: AI suggests reading time and completion rules; pre-publish checks cover duration, required count, note ratio, practice/assessment and unverifiable links
-- **Just-in-time prep**: knowledge-point tools generate AI courseware / practice into the current stage; AI-generated resources and AI-written requirements; recommendations reuse existing resources first to avoid duplicate generation
+- **Just-in-time prep**: knowledge-point tools generate AI courseware / practice into the current stage; recommendations reuse existing resources first to avoid duplicate generation
 
 ### Assignments (Chat / Files)
 
@@ -1277,40 +1280,56 @@ Current version **9.4.0**. Only changes a reader can notice are listed; per-comm
 
 ### v9.4.0
 
-**📌 Lesson Checklist**
+**📌 Lesson Checklist · States and Lifecycle**
 
-- 📌 **Stage-based organization**: group courseware, files, homework, practice, exams, discussions, lesson casts, quizzes, polls and whiteboards into stages; rename, reorder, mark required/optional; multi-select items, batch move / require / delete and cross-stage drag
-- 🚦 **Visibility & realtime**: start / end class controls student visibility, WebSocket keeps clients in sync, start and reminder notifications merge per checklist; referenced files are authorized through the checklist
-- 🧑‍🎓 **Self-paced students**: the whole lesson is one unit and every stage is open; the home page lists ongoing checklists row by row, items deep-link to their pages, finished items can be reopened, closed checklists remain reviewable
-- 📈 **Scores at a glance**: practice / quizzes / exams / homework show a 0–100 score in the checklist, colour-coded by band; ungraded subjective answers show "awaiting grading"; retaken exams keep the best score
-- 👁 **Student view**: one-click read-only preview of the student checklist (no student data read)
-- 🧭 **Unified layout**: both checklist pages now use the full width and the site-wide page header
-- 🤖 **AI assist**: generate a flow (merge / replace, undoable), item requirements, notes and intros; recommend resources by subject knowledge points
-- 🧩 **Resource picker**: all types + sub-kinds + time/source filters + instant search + paging + de-duplication + sharer labels
-- 📊 **Progress & rewards**: full-roster matrix, grade→class linkage, name/ID search, CSV export with scores, reminders, class averages and per-student scores; classroom points when a checklist is fully completed
-- 🗂 **Templates & audit**: subject stage templates per teacher or global; create / edit / publish / start / end / close / clone / delete are logged and viewable; full zh/en switching on both sides
-- 🧑‍🏫 **Just-in-time prep**: knowledge-point tools generate AI courseware / practice into the current stage; AI-generated resources and AI-written requirements; recommendations reuse existing resources first
-- 🧱 **Authoring experience**: centered modal editor with responsive three-column layout; drag-to-order checklist cards; hover-reveal stage delete; quick-create links and notes
-- 🏠 **Home & checklist**: today's focus on one line; the lesson checklist stays visible and shows the last lesson
-- 🗂 **Labels & i18n**: complete resource-type labels; unified naming for new lesson checklist, knowledge-point tools and AI-generated resources
-- ✅ **Completion rules**: HTML / files no longer complete on open; active time, reading depth and media progress; external links open + confirm; 30-day make-up window
-- 🧠 **AI standards & checkpoints**: AI reading-time and completion-rule suggestions, checklist health check; checkpoints after reading, one-question flow, formulas/images, 合格 / 良好 / 优秀 rating
-- 📊 **Progress drill-down**: item completion rate, filter by unfinished item, checkpoint status/rating, started count; student tri-state progress, continue-with-next and mobile checklist
-- 🛡 **Stability**: checkpoint lifecycle cleanup, answer preservation, dialog layering and abnormal-close fixes, deletion audit with item titles
+- 📌 **Four states**: draft → prepared → teaching → ended; the list groups by four tabs, and legacy "ended" rows are normalised on startup
+- 🚦 **Teaching & archive**: start / end controls visibility; ending archives automatically with a 30-day make-up window; start and reminder notifications merge per checklist
+- 🔁 **Reopen**: keeps last time's completion records by default, or starts fresh (reset) with explicit confirmation; reset clears records, evidence and points
+- 🗂 **Authoring & audit**: stage planning, centered modal, checklist and item drag, multi-select and cross-stage moves, subject templates and an audit log
+- 🎨 **Lists & cards**: four tabs, one primary action + ⋯ menu per card, quieter status and button copy; bulk archive / delete
+
+**✅ Completion and Learning Evidence**
+
+- ✅ **Evidence-based completion**: HTML / files judged by active time, reading depth and media progress; notes need 15 seconds of dwell, links and downloads 15 seconds after opening
+- 🧠 **Checkpoints**: generated after reading; one question with formulas and images, rated 待巩固 / 良好 / 优秀; submit = complete, strict mode optional
+
+**🤖 AI Prep and Resource Fallback**
+
+- 🧠 **AI suggestions & health check**: reading time and completion rules suggested; a pre-publish check blocks severe issues
+- 🧩 **Resource fallback**: unmatched items become "resources to pick" and can be swapped inline; resource availability is pre-checked before publish / start
+
+**📊 Progress and Teacher Efficiency**
+
+- 📈 **Drill-down**: progress modal skeleton and funnel, filters kept in sync with the list; item completion rate calculated on filtered students; per-student evidence drawer
+- 📣 **Reminders & export**: reminders follow the filtered roster; exports carry the filtered set, active time and opened items
+
+**🧹 Reset and Data Governance**
+
+- 🧹 **Unified reset**: the checklist joins the shared activity reset — clears progress / ticks / points, keeps structure and checkpoints; shows only "Finish and close" when there is nothing to reset
+
+**🎓 Student Experience**
+
+- 🎓 **Overview & continue**: completion, remaining items, estimated minutes and Continue; completion standard up front; collapsible stages, completed collapsed by default
+- 📱 **Mobile**: sticky overview, two-line item rows
 
 **🧭 Platform Guide (Kai)**
 
-- 🧭 **Global entry**: floating button / Ctrl+K / avatar menu; draggable, hideable and remembered, resets on refresh
+- 🧭 **Global entry**: floating button / Ctrl+K / avatar menu; draggable, hideable and remembered
 - 🔎 **Search & jump**: catalogue + guide index, multi-level features, role filtering, colloquial aliases and "take me there" deep links
-- 💬 **Q&A & operations**: local-first with zero tokens; permission and subject questions handed off; unanswered questions collected for content ops
+- 💬 **Q&A & operations**: local-first with zero tokens; unanswered questions collected for content ops
 
-**🖥 File Preview & Figure Export**
+**🖥 File Preview and Figure Export**
 
-- 🖥 **In-app preview**: resource centre, file centre, resource management and course resources share one preview modal; PDFs read in-app (pdf.js), images / audio / video / text render natively, Office prompts download; no more system-browser handoff on desktop
-- 🖼 **Unified figures**: the figure panel is the only manual upload entry (click / drag); legacy inline images are visible and deletable, deleting also removes their text references, and stale references are pruned on save
-- 📄 **Word with figures**: papers and answer keys embed figures, option images and inline images with de-duplication; answer sheets stay text-only
-- ⬇️ **Report downloads**: exports now download with auth, no 401 on desktop; expired sessions redirect to login
-- 🧹 **Polish**: classroom-question tooltip strips Markdown; export failure prompts; frontend sources normalised to LF
+- 🖥 **In-app preview**: resource centre, file centre, resource management and course resources share one preview modal; PDFs read in-app (pdf.js), images / audio / video / text render natively, Office prompts download
+- 🖼 **Unified figures**: the figure panel is the only manual upload entry; legacy inline images are visible and deletable, deleting also removes their text references
+- 📄 **Word with figures**: papers and answer keys embed figures, option images and inline images with de-duplication
+- ⬇️ **Report downloads**: exports download with auth, no 401 on desktop; expired sessions redirect to login
+
+**🏷 Brand · Performance and Stability**
+
+- 🏷 **Brand**: SmartKB → SmartKBS across the site
+- ⚡ **Performance**: version probe on the student home, 20-second HTML heartbeat, per-request roster cache
+- 🛡 **Stability**: checkpoint lifecycle cleanup, answer preservation, dialog layering and abnormal-close fixes
 
 ### v7.x – v9.3.0
 
