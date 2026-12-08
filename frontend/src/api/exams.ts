@@ -161,6 +161,8 @@ export async function autoSelectQuestions(
     question_types?: string[];
     difficulty?: string;
     knowledge_keyword?: string;
+    /** 知识点数组（优先于 knowledge_keyword；名称含顿号时不会被拆碎） */
+    knowledge_points?: string[];
     count?: number;
     exclude_existing?: boolean;
     /** 题库凑不够配额时是否让 AI 按缺口补题（默认关，与后端同名字段一致） */
@@ -194,12 +196,22 @@ export async function aiComposeExam(
   params: {
     target_count?: number;
     knowledge_focus?: string;
+    /** 知识点数组（优先于 knowledge_focus；名称含顿号时不会被拆碎） */
+    knowledge_points?: string[];
     question_types?: string[];
     difficulty?: string;
     /** 同「自动选题」：勾选后题库不够的部分由 AI 补题并入题库 */
     fill_by_ai?: boolean;
     /** 合并卡带入的学科；留空=跟随考试学科 */
     subject?: string;
+    /** AI 创建考试带入的年级；留空=沿用考试记录 */
+    grade?: string;
+    /** AI 创建考试生成的精确题型配额；传了它就不再按 target_count 平均分题型 */
+    type_configs?: TypeConfigItem[];
+    /** AI 创建考试生成的难度配比；不传则回落到 difficulty 单档偏好 */
+    difficulty_easy_ratio?: number;
+    difficulty_medium_ratio?: number;
+    difficulty_hard_ratio?: number;
   },
   onProgress?: (p: AiTaskProgress) => void,
 ): Promise<AiComposeResult> {
@@ -405,6 +417,82 @@ export async function getDefaultComposeConfig(
     params: { exam_id: examId },
   });
   return data;
+}
+
+/** ── AI 创建考试：先生成可编辑的考试模板 ── */
+
+export interface ExamAIPlanRequest {
+  subject: string;
+  knowledge_points: string[];
+  grade?: string;
+  exam_type?: string;
+  duration?: number;
+  total_score?: number;
+  question_count?: number;
+  difficulty?: string;
+  extra_requirements?: string;
+}
+
+export interface ExamAIPlan {
+  title: string;
+  description: string;
+  subject: string;
+  grade?: string;
+  exam_type?: string;
+  duration: number;
+  total_score: number;
+  pass_score: number;
+  type_configs: TypeConfigItem[];
+  difficulty_easy_ratio: number;
+  difficulty_medium_ratio: number;
+  difficulty_hard_ratio: number;
+  knowledge_points: string[];
+  question_count: number;
+  supply: {
+    pool_size: number;
+    available_by_type: Record<string, number>;
+    available_by_difficulty?: Record<string, number>;
+    available_knowledge_points?: string[];
+    tiers?: Record<string, number>;
+    relevant_count?: number;
+    fallback_count?: number;
+  };
+  engine: 'ai' | 'rules';
+  warnings: string[];
+  reason?: string;
+}
+
+/** 生成考试模板（异步任务，前端轮询；不会创建考试、不会写题目） */
+export async function aiPlanExam(
+  req: ExamAIPlanRequest,
+  onProgress?: (p: AiTaskProgress) => void,
+): Promise<ExamAIPlan> {
+  return runAiTaskJob<ExamAIPlan>('/api/exams/ai-plan', req, onProgress, 180000);
+}
+
+/** AI 生成「附加要求」文案：只返回一段文字，不创建考试 */
+export interface ExamAIRequirementsRequest {
+  subject: string;
+  knowledge_points: string[];
+  grade?: string;
+  exam_type?: string;
+  duration?: number;
+  total_score?: number;
+  question_count?: number;
+  difficulty?: string;
+}
+
+export interface ExamAIRequirements {
+  requirements: string;
+  engine: 'ai' | 'rules';
+  message?: string;
+}
+
+export async function aiGenerateRequirements(
+  req: ExamAIRequirementsRequest,
+  onProgress?: (p: AiTaskProgress) => void,
+): Promise<ExamAIRequirements> {
+  return runAiTaskJob<ExamAIRequirements>('/api/exams/ai-requirements', req, onProgress, 120000);
 }
 
 /** 获取知识点列表（传 subject 则按学科族过滤，并按"挂了几道题"排序） */

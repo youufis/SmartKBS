@@ -7,7 +7,7 @@
 > It covers the five tracks **teach · learn · practise · assess · manage**, with one chapter per track across the 54 feature areas and 60+ capabilities:
 >
 > - 🏠 **Entry · Home and To-Dos** — role-aware dashboard, student task list (multi-facet filters · views · focus mode), always-visible lesson checklist, global platform guide (Kai · find features · how-to · one-click jump)
-> - 🧑‍🏫 **Teach · Teaching and Resources** — course syllabus (five-level tree · three view modes), AI lesson cast, AI podcast, AI interactive classroom (OpenMAIC cloud engine · multi-agent lessons · lesson materials · cloud import), AI teaching assistant (teaching snapshot), smart question bank (generate / extract / manual entry / id link · cross-subject formula and chemical-equation rendering), deterministic figure rendering (function graphs / charts / geometry) with tag maintenance, online exams (pre-publish checklist · zero-attempt unpublish · per-student question & option shuffling), paper composing with Word export (native formulas, no dropped questions), AI resource recommendations, AI-generated HTML resources (2D canvas / 3D interactive scenes), resource centre and management (tree table · filters · bulk delete), file centre (bulk delete), local library (standalone knowledge base)
+> - 🧑‍🏫 **Teach · Teaching and Resources** — course syllabus (five-level tree · three view modes), AI lesson cast, AI podcast, AI interactive classroom (OpenMAIC cloud engine · multi-agent lessons · lesson materials · cloud import), AI teaching assistant (teaching snapshot), smart question bank (generate / extract / manual entry / id link · cross-subject formula and chemical-equation rendering), deterministic figure rendering (function graphs / charts / geometry) with tag maintenance, online exams (AI exam creation · pre-publish checklist · zero-attempt unpublish · per-student question & option shuffling), paper composing with Word export (native formulas, no dropped questions), AI resource recommendations, AI-generated HTML resources (2D canvas / 3D interactive scenes), resource centre and management (tree table · filters · bulk delete), file centre (bulk delete), local library (standalone knowledge base)
 > - 🎓 **Learn · Learning and Practice** — AI knowledge Q&A, AI learning companion (profile · memory · care), explore canvas (AI-powered infinite canvas), course exercises, targeted practice (AI-graded subjective answers · roster reminders), wrong-answer review, daily picks and trending news, code practice
 > - 🎪 **Practise · Classroom Activities** — class quiz (AI-graded subjective answers · manual re-grading · pick from question bank), classroom voting, question management, class drill, class ladder, buzzer rounds, group discussions, collaborative whiteboard, smart roll call and attendance, knowledge quests, assignments (chat / files, AI grading, expected roster & reminders), lesson checklist (four states · modal editor · evidence-based completion · AI checkpoints · scores · progress matrix)
 > - 📊 **Assess · Analytics and Motivation** — AI learning analytics, AI class summary, teaching briefing, progress and activity monitoring, data export, growth portfolio and the AI portrait, plus 12-level titles, achievement badges and the automatic points engine
@@ -33,6 +33,7 @@
 
 > 📌 **Highlights of V9.4.0** (outline · grouped by feature)
 >
+> - 🤖 **AI exam creation & composing**: build an editable template from subject and knowledge points, generate requirements with AI, preview then create and compose in one go; templates carry into the wizard, with settings aligned to manual creation and clearer type quotas, difficulty and bank relevance
 > - 📌 **Four-state checklists**: draft → prepared → teaching → ended; ending archives automatically with a 30-day make-up window; reopening keeps records or starts fresh (reset)
 > - 🧩 **Authoring & just-in-time prep**: stage-based planning, centered modal, drag and multi-select; knowledge-point tools generate courseware / practice in place, with subject templates and audit
 > - ✅ **Evidence-based completion**: HTML / files judged by active time, reading depth and media progress; notes and links need 15 seconds of dwell / open time
@@ -54,7 +55,7 @@
 
 ## Project Introduction
 
-**SmartKBS** puts lesson preparation, question authoring, classroom activities, practice, exams, learning analytics, honours and operations inside one account system and one data pipeline. A whole school, a single teaching group or one teacher can use it directly instead of stitching several tools together. The global Kai platform guide is available on every page — open it from the floating button, Ctrl+K or the avatar menu to find a feature, read how-to steps and jump straight in. Resources and questions preview in-app (PDF, images, audio/video), and Word papers now carry their figures. Lesson checklists run through four states (draft / prepared / teaching / ended), completion is judged on learning evidence, and progress drills down by student and item.
+**SmartKBS** puts lesson preparation, question authoring, classroom activities, practice, exams, learning analytics, honours and operations inside one account system and one data pipeline. A whole school, a single teaching group or one teacher can use it directly instead of stitching several tools together. The global Kai platform guide is available on every page — open it from the floating button, Ctrl+K or the avatar menu to find a feature, read how-to steps and jump straight in. Resources and questions preview in-app (PDF, images, audio/video), and Word papers now carry their figures. Lesson checklists run through four states (draft / prepared / teaching / ended), completion is judged on learning evidence, and progress drills down by student and item. Exams can also start from an AI-generated, editable template built from subject and knowledge points; preview it, then create and compose in one go, or carry it into the composing wizard for further tuning.
 
 The platform is **subject-agnostic**. The subject list, grades, classes, question types, titles, AI models and prompt templates all come from configuration (`backend/system_config.json` and the master-data tables), so switching the course system means changing configuration, not code; the **display order of subjects** can be dragged in the Curriculum sidebar (admins only, applies school-wide). The platform itself started from a single "Artificial Intelligence" subject and was generalised into a multi-subject layout, so "zero subject hard-coding" is a delivered fact rather than a slogan.
 
@@ -131,7 +132,7 @@ The six chapters map one-to-one onto the tracks listed in the preface (🏠 Entr
 | Track | Chapter | Covers | Areas |
 | --- | --- | --- | :---: |
 | 🏠 Entry | [Home and To-Dos](#ch-home) | Role-aware dashboard, aggregated student to-dos | 2 |
-| 🧑‍🏫 Teach | [Teaching and Resources](#ch-teach) | Course syllabus (drag-to-order subjects and courses), AI lesson cast, AI interactive classroom (OpenMAIC cloud engine · materials · cloud import · archive export), AI podcast, AI teaching assistant (teaching snapshot · structured output), question bank management (generate / extract / manual entry / id link · cross-subject formulas · figure management) and tag maintenance (with recycle bin), exam publishing (per-student shuffling · pre-publish checklist), smart paper generation and Word export (with figures), AI teaching resource recommendations, AI-generated HTML resources (2D / 3D scenes), resource centre, resource management (tree table · filters · bulk delete · in-app preview), file centre (bulk delete · in-app preview), local library | 14 |
+| 🧑‍🏫 Teach | [Teaching and Resources](#ch-teach) | Course syllabus (drag-to-order subjects and courses), AI lesson cast, AI interactive classroom (OpenMAIC cloud engine · materials · cloud import · archive export), AI podcast, AI teaching assistant (teaching snapshot · structured output), question bank management (generate / extract / manual entry / id link · cross-subject formulas · figure management) and tag maintenance (with recycle bin), exam publishing (AI exam creation · per-student shuffling · pre-publish checklist), smart paper generation and Word export (with figures), AI teaching resource recommendations, AI-generated HTML resources (2D / 3D scenes), resource centre, resource management (tree table · filters · bulk delete · in-app preview), file centre (bulk delete · in-app preview), local library | 14 |
 | 🎓 Learn | [Learning and Practice](#ch-learn) | AI chat, AI companion (profile · long-term memory · care), explore canvas, course exercises, targeted practice, wrong-answer review, daily picks and news, code practice | 8 |
 | 🎪 Practise | [Classroom Activities](#ch-practice) | Class quiz, voting, questions, class drill, class ladder, buzzer rounds, discussions, whiteboard, attendance and roll call, assignments (chat / files), knowledge quests, lesson checklist (four states · modal editor · evidence-based completion · AI checkpoints · scores · progress) | 10 |
 | 📊 Assess | [Analytics and Motivation](#ch-assess) | Learning analytics, class summary, teaching briefing, progress, activity monitoring, view tracking, exports, points, classroom points, hall of glory, growth portfolio, My portrait | 12 |
@@ -292,6 +293,7 @@ AI-powered smart question management system supporting manual entry, AI generati
 
 Complete online exam management system:
 
+- **🤖 AI Exam Creation**: build an editable exam template from subject + knowledge points, preview and tune it, then create and compose in one go; requirements can be AI-generated and missing questions can be AI-filled
 - **⚙️ Create Configuration**: Title, subject, duration, total score, passing score, shuffle questions/options, attempt count, time range
 - **📋 Paper Composition Methods**:
   - **Smart Selection**: Filter by question type/difficulty/knowledge point, AI-assisted
@@ -312,6 +314,8 @@ Complete online exam management system:
 Step-by-step guided paper generation wizard supporting smart selection and professional document export:
 
 - **📋 Configuration Wizard**: Question type and quantity configuration, difficulty distribution, knowledge point range filtering
+- **🧾 Template carry-in**: templates generated by AI exam creation load directly into the wizard, with type quotas, difficulty and knowledge points still editable
+- **📊 Bank relevance**: the preview shows how many questions match the knowledge points directly and how many are same-subject fallbacks
 - **🤖 AI Smart Selection**: Intelligent matching by knowledge point
 - **🔌 Gap filling**: off by default so a shortfall is only reported; tick it and AI generates and stores exactly the missing questions
 - **📊 Rule-Based Selection**: Random extraction by difficulty proportion
@@ -1279,6 +1283,12 @@ Git-based online incremental upgrade system:
 Current version **9.4.0**. Only changes a reader can notice are listed; per-commit detail lives in the git history. Everything up to v9.2.0 is merged into one section below.
 
 ### v9.4.0
+
+**🤖 AI Exam Creation & Composing**
+
+- 🤖 **AI exam creation**: build an editable template from subject + knowledge points, generate requirements with AI, preview then create and compose in one go
+- 🧾 **Settings & quotas**: shuffle questions / options, show results immediately and max attempts align with manual creation; type quotas and difficulty follow the template
+- 📊 **Bank hints**: the preview shows knowledge-point matches vs same-subject fallbacks; knowledge-point names stay whole instead of being split by separators
 
 **📌 Lesson Checklist · States and Lifecycle**
 

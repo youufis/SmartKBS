@@ -120,10 +120,14 @@ def get_question_pool(
         候选题目列表；with_audit=True 时返回 (题目列表, 审计 dict)
     """
     from backend.question_select import log_audit, select_questions
+    if isinstance(knowledge_points, str):
+        knowledge_points = [knowledge_points]
     # 组卷是"先出池、后按配额拼卷"，因此取满池并允许同学科族兜底（兜底题在池子末尾，
     # 命中知识点的题排在前面），但仍严格限制在指定学科族内，绝不跨学科。
+    # 知识点必须走 kp_names 列表：名称本身可能含顿号（「技术与人、社会、自然的关系」），
+    # 拼成 kp_name 串再进引擎会把一个知识点切成多个，既降低命中又污染候选池。
     rows, _audit = select_questions(
-        kp_name="、".join(knowledge_points or []), subject=subject,
+        kp_names=tuple(knowledge_points or ()), subject=subject,
         types=tuple(types) if types else DEFAULT_POOL_TYPES,
         count=1000, exclude_ids=list(exclude_ids or []),
         allow_family_fallback=True, seed=seed,
