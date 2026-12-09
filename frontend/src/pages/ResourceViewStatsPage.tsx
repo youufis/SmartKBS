@@ -8,12 +8,14 @@ import { Card, Table, Select, Space, Typography, Row, Col, Statistic, Tag, Spin,
 import { message } from '../utils/feedback'
 import {
   EyeOutlined, ReloadOutlined, TeamOutlined,
-  FileOutlined, DownloadOutlined,
+  FileOutlined, DownloadOutlined, RobotOutlined,
 } from '@ant-design/icons'
 import apiClient from '../api/client'
 import * as trackingApi from '../api/tracking'
 import { useAuthStore } from '../stores/authStore'
 import { reportLoadError } from '../utils/loadError'
+import AiReportModal from '../components/AiReportModal'
+import { pollAiTaskWithProgress } from '../api/aiTask'
 
 const { Title, Text } = Typography
 
@@ -63,6 +65,16 @@ const ResourceViewStatsPage: React.FC = () => {
   const [kpViewData, setKpViewData] = useState<trackingApi.KpResourceView[]>([])
   const [selectedKpName, setSelectedKpName] = useState('')
 
+  // ── AI 资源使用诊断 ──
+  const [aiOpen, setAiOpen] = useState(false)
+  const [aiLoading, setAiLoading] = useState(false)
+  const [aiReport, setAiReport] = useState('')
+  const [aiReportId, setAiReportId] = useState<number | null>(null)
+  const [aiSources, setAiSources] = useState<{ name: string; count?: number }[]>([])
+  const [aiEmpty, setAiEmpty] = useState('')
+  const [aiScopeText, setAiScopeText] = useState('')
+  const [aiParams, setAiParams] = useState({ days: 30, course_id: 0, kp_id: 0 })
+
   if (!isTeacherOrAdmin) {
     return (
       <Card>
@@ -72,6 +84,58 @@ const ResourceViewStatsPage: React.FC = () => {
   }
 
   // 加载概览数据
+  const openAiReport = async (refresh = false) => {
+    const params = {
+      days: overviewDays,
+      course_id: selectedCourseId || 0,
+      kp_id: selectedKpId || 0,
+      refresh: refresh ? 1 : 0,
+    }
+    setAiParams({ days: params.days, course_id: params.course_id, kp_id: params.kp_id })
+    setAiOpen(true)
+    setAiLoading(true)
+    setAiReport('')
+    setAiReportId(null)
+    setAiSources([])
+    setAiEmpty('')
+    setAiScopeText('')
+    try {
+      const { data } = await apiClient.get('/api/tracking/ai/resource-usage-report', { params, timeout: 180000 })
+      if (data.empty) {
+        setAiEmpty(String(data.message || t('activityMonitor.resourceViews.aiReport.empty')))
+        setAiScopeText(String(data.scope?.scope_text || ''))
+        return
+      }
+      setAiScopeText(String(data.scope?.scope_text || ''))
+      if (data.cached) {
+        setAiReport(String(data.report || ''))
+        setAiReportId(Number(data.report_id) || null)
+        setAiSources(Array.isArray(data.sources) ? data.sources : [])
+        return
+      }
+      const state = await pollAiTaskWithProgress(data.task_id, undefined, 240000)
+      const result: any = state.result || {}
+      if (result.error) {
+        setAiEmpty(String(result.error))
+        return
+      }
+      setAiReport(String(result.result || ''))
+      setAiReportId(Number(result.report_id) || null)
+      setAiSources(Array.isArray(data.sources) ? data.sources : [])
+    } catch (e: any) {
+      if (e?.aiTaskTimeout) message.warning(t('activityMonitor.resourceViews.aiReport.stillRunning'))
+      else message.error(String(e?.response?.data?.detail || e?.message || t('activityMonitor.resourceViews.aiReport.failed')))
+      setAiEmpty(t('activityMonitor.resourceViews.aiReport.failed'))
+    } finally {
+      setAiLoading(false)
+    }
+  }
+
+  const aiExportUrl = aiReportId != null
+    ? `/api/tracking/ai/resource-usage-report/export?days=${aiParams.days}`
+      + `&course_id=${aiParams.course_id}&kp_id=${aiParams.kp_id}&report_id=${aiReportId}`
+    : undefined
+
   const loadOverview = async (days = overviewDays) => {
     try {
       const data = await trackingApi.getResourceViewDashboard({
@@ -227,11 +291,16 @@ const ResourceViewStatsPage: React.FC = () => {
           <EyeOutlined /> {t('activityMonitor.resourceViews.title')}
         </Title>
         {/* 概览时间范围：原来是写死的 30 天 */}
-        <Radio.Group value={overviewDays} optionType="button" size="small"
-          onChange={(e) => { const d = Number(e.target.value); setOverviewDays(d); void loadOverview(d) }}>
-          <Radio.Button value={7}>{t('activityMonitor.resourceViews.days7')}</Radio.Button>
-          <Radio.Button value={30}>{t('activityMonitor.resourceViews.days30')}</Radio.Button>
-        </Radio.Group>
+        <Space size={8} wrap>
+          <Radio.Group value={overviewDays} optionType="button" size="small"
+            onChange={(e) => { const d = Number(e.target.value); setOverviewDays(d); void loadOverview(d) }}>
+            <Radio.Button value={7}>{t('activityMonitor.resourceViews.days7')}</Radio.Button>
+            <Radio.Button value={30}>{t('activityMonitor.resourceViews.days30')}</Radio.Button>
+          </Radio.Group>
+          <Button icon={<RobotOutlined />} onClick={() => openAiReport(false)}>
+            {t('activityMonitor.resourceViews.aiReport.btn')}
+          </Button>
+        </Space>
       </div>
 
       {/* 概览卡片 */}
@@ -410,6 +479,21 @@ const ResourceViewStatsPage: React.FC = () => {
           </>
         )}
       </Modal>
+
+      <AiReportModal
+        open={aiOpen}
+        onClose={() => setAiOpen(false)}
+        title={t('activityMonitor.resourceViews.aiReport.title', { scope: aiScopeText || t('activityMonitor.resourceViews.aiReport.defaultScope') })}
+        subtitle={t('activityMonitor.resourceViews.aiReport.period', { days: aiParams.days })}
+        loading={aiLoading}
+        loadingText={t('activityMonitor.resourceViews.aiReport.generating')}
+        emptyText={aiEmpty || t('activityMonitor.resourceViews.aiReport.empty')}
+        content={aiReport}
+        sources={aiSources}
+        exportUrl={aiExportUrl}
+        exportFilename={`资源使用诊断_${aiParams.days}天.docx`}
+        onRegenerate={() => openAiReport(true)}
+      />
     </div>
   )
 }

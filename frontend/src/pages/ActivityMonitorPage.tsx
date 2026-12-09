@@ -7,7 +7,7 @@ import {
   CheckCircleOutlined, CloseCircleOutlined, BarChartOutlined,
   ExperimentOutlined, ThunderboltOutlined,
   CheckSquareOutlined, QuestionCircleOutlined, CodeOutlined,
-  TeamOutlined, HighlightOutlined, BookOutlined, EyeOutlined, RiseOutlined, CompassOutlined,
+  TeamOutlined, HighlightOutlined, BookOutlined, EyeOutlined, RiseOutlined, CompassOutlined, RobotOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import * as activityMonitorApi from '../api/activityMonitor';
@@ -21,6 +21,9 @@ import ResetActivityButton from '../components/ResetActivityButton';
 import { reportLoadError } from '../utils/loadError'
 import ScopeTag from '../components/ScopeTag'
 import { RowList } from '../components/RowList'
+import AiReportModal from '../components/AiReportModal'
+import apiClient from '../api/client'
+import { pollAiTaskWithProgress } from '../api/aiTask'
 
 const { Title, Text } = Typography;
 
@@ -124,6 +127,16 @@ const ActivityMonitorPage: React.FC = () => {
   const [statusPage, setStatusPage] = useState(1);
   const [studentKeyword, setStudentKeyword] = useState('');
 
+  // ── AI 督导简报 ──
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiReport, setAiReport] = useState('');
+  const [aiReportId, setAiReportId] = useState<number | null>(null);
+  const [aiSources, setAiSources] = useState<{ name: string; count?: number }[]>([]);
+  const [aiEmpty, setAiEmpty] = useState('');
+  const [aiScopeText, setAiScopeText] = useState('');
+  const [aiParams, setAiParams] = useState({ grade_id: 0, class_id: 0, activity_type: 'all', keyword: '', days: 30 });
+
   // ── 加载年级班级 ──
   useEffect(() => {
     if (!isTeacherOrAdmin) return;
@@ -135,6 +148,61 @@ const ActivityMonitorPage: React.FC = () => {
   // ── 刷新计数器（用于触发重新加载）──
   const [refreshKey, setRefreshKey] = useState(0);
   const handleRefresh = () => setRefreshKey((k) => k + 1);
+
+  const openAiReport = async (refresh = false) => {
+    const params = {
+      grade_id: selectedGradeId || 0,
+      class_id: selectedClassId || 0,
+      activity_type: activityType || 'all',
+      keyword: keyword || '',
+      days: 30,
+      refresh: refresh ? 1 : 0,
+    };
+    setAiParams({ grade_id: params.grade_id, class_id: params.class_id, activity_type: params.activity_type, keyword: params.keyword, days: params.days });
+    setAiOpen(true);
+    setAiLoading(true);
+    setAiReport('');
+    setAiReportId(null);
+    setAiSources([]);
+    setAiEmpty('');
+    setAiScopeText('');
+    try {
+      const { data } = await apiClient.get('/api/activity-monitor/ai/supervision-report', { params, timeout: 180000 });
+      if (data.empty) {
+        setAiEmpty(String(data.message || t('activityMonitor.aiReport.empty')));
+        setAiScopeText(String(data.scope?.scope_text || ''));
+        return;
+      }
+      setAiScopeText(String(data.scope?.scope_text || ''));
+      if (data.cached) {
+        setAiReport(String(data.report || ''));
+        setAiReportId(Number(data.report_id) || null);
+        setAiSources(Array.isArray(data.sources) ? data.sources : []);
+        return;
+      }
+      const state = await pollAiTaskWithProgress(data.task_id, undefined, 240000);
+      const result: any = state.result || {};
+      if (result.error) {
+        setAiEmpty(String(result.error));
+        return;
+      }
+      setAiReport(String(result.result || ''));
+      setAiReportId(Number(result.report_id) || null);
+      setAiSources(Array.isArray(data.sources) ? data.sources : []);
+    } catch (e: any) {
+      if (e?.aiTaskTimeout) message.warning(t('activityMonitor.aiReport.stillRunning'));
+      else message.error(String(e?.response?.data?.detail || e?.message || t('activityMonitor.aiReport.failed')));
+      setAiEmpty(t('activityMonitor.aiReport.failed'));
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  const aiExportUrl = aiReportId != null
+    ? `/api/activity-monitor/ai/supervision-report/export?grade_id=${aiParams.grade_id}`
+      + `&class_id=${aiParams.class_id}&activity_type=${encodeURIComponent(aiParams.activity_type)}`
+      + `&keyword=${encodeURIComponent(aiParams.keyword)}&days=${aiParams.days}&report_id=${aiReportId}`
+    : undefined;
 
   // ── 加载活动列表 ──
   useEffect(() => {
@@ -401,6 +469,11 @@ const ActivityMonitorPage: React.FC = () => {
           <Col>
             <Button icon={<ReloadOutlined />} onClick={handleRefresh}>{t('activityMonitor.refresh')}</Button>
           </Col>
+          <Col>
+            <Button type="primary" ghost icon={<RobotOutlined />} onClick={() => openAiReport(false)}>
+              {t('activityMonitor.aiReport.btn')}
+            </Button>
+          </Col>
         </Row>
       </Card>
 
@@ -578,6 +651,21 @@ const ActivityMonitorPage: React.FC = () => {
           ) : null}
         </Modal>
       )}
+
+      <AiReportModal
+        open={aiOpen}
+        onClose={() => setAiOpen(false)}
+        title={t('activityMonitor.aiReport.title', { scope: aiScopeText || t('activityMonitor.aiReport.defaultScope') })}
+        subtitle={t('activityMonitor.aiReport.period', { days: aiParams.days })}
+        loading={aiLoading}
+        loadingText={t('activityMonitor.aiReport.generating')}
+        emptyText={aiEmpty || t('activityMonitor.aiReport.empty')}
+        content={aiReport}
+        sources={aiSources}
+        exportUrl={aiExportUrl}
+        exportFilename={`活动督导简报_${aiParams.days}天.docx`}
+        onRegenerate={() => openAiReport(true)}
+      />
         </>),
         },
         {

@@ -567,6 +567,13 @@ const GLOBAL_CONFIG_FIELDS: ConfigField[] = [
   { key: 'AI_TOKENS_BRIEFING_YEAR', labelKey: 'field_AI_TOKENS_BRIEFING_YEAR', descKey: 'field_AI_TOKENS_BRIEFING_YEAR_desc', bucket: 'aiBucketMisc', type: 'number', group: 'aioutput', level: 'advanced', required: false, unitKey: 'unitToken' },
   { key: 'AI_TOKENS_COMPANION_MEMORY', labelKey: 'field_AI_TOKENS_COMPANION_MEMORY', descKey: 'field_AI_TOKENS_COMPANION_MEMORY_desc', bucket: 'aiBucketMisc', type: 'number', group: 'aioutput', level: 'advanced', required: false, unitKey: 'unitToken' },
   { key: 'AI_TOKENS_COMPANION_PUSH', labelKey: 'field_AI_TOKENS_COMPANION_PUSH', descKey: 'field_AI_TOKENS_COMPANION_PUSH_desc', bucket: 'aiBucketMisc', type: 'number', group: 'aioutput', level: 'advanced', required: false, unitKey: 'unitToken' },
+  { key: 'AI_TOKENS_SHOWCASE_CITATION', labelKey: 'field_AI_TOKENS_SHOWCASE_CITATION', descKey: 'field_AI_TOKENS_SHOWCASE_CITATION_desc', bucket: 'aiBucketMisc', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
+  // ── aiBucketReport ──
+  { key: 'AI_TOKENS_PARTICIPATION_REPORT', labelKey: 'field_AI_TOKENS_PARTICIPATION_REPORT', descKey: 'field_AI_TOKENS_PARTICIPATION_REPORT_desc', bucket: 'aiBucketReport', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
+  { key: 'AI_TOKENS_SUPERVISION_REPORT', labelKey: 'field_AI_TOKENS_SUPERVISION_REPORT', descKey: 'field_AI_TOKENS_SUPERVISION_REPORT_desc', bucket: 'aiBucketReport', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
+  { key: 'AI_TOKENS_RESOURCE_USAGE_REPORT', labelKey: 'field_AI_TOKENS_RESOURCE_USAGE_REPORT', descKey: 'field_AI_TOKENS_RESOURCE_USAGE_REPORT_desc', bucket: 'aiBucketReport', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
+  { key: 'AI_TOKENS_NOTIFICATION_SUMMARY', labelKey: 'field_AI_TOKENS_NOTIFICATION_SUMMARY', descKey: 'field_AI_TOKENS_NOTIFICATION_SUMMARY_desc', bucket: 'aiBucketReport', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
+  { key: 'AI_TOKENS_KB_SUMMARY', labelKey: 'field_AI_TOKENS_KB_SUMMARY', descKey: 'field_AI_TOKENS_KB_SUMMARY_desc', bucket: 'aiBucketReport', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
   { key: 'EXAM_WA_MAX_QUESTIONS', labelKey: 'field_EXAM_WA_MAX_QUESTIONS', descKey: 'field_EXAM_WA_MAX_QUESTIONS_desc', type: 'number', group: 'aioutput', required: false, unitKey: 'unitItem' },
   { key: 'EXAM_WA_RATE_CEILING', labelKey: 'field_EXAM_WA_RATE_CEILING', descKey: 'field_EXAM_WA_RATE_CEILING_desc', type: 'number', group: 'aioutput', required: false },
   // 直连模式多轮记忆（backend/chat_memory.py；知识库接管的生成步骤同样生效）

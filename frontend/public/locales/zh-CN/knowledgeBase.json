@@ -176,5 +176,16 @@
   "vecChanDocs": "{{n}} 篇",
   "statChunksSub": "单次检索注入上限 {{n}} 字",
   "pagesUnit": "页",
-  "pageSub": "教材、讲义、试题统一入库，检索与互动课堂都从这里取资料"
+  "pageSub": "教材、讲义、试题统一入库，检索与互动课堂都从这里取资料",
+  "aiSummaryTitle": "AI 摘要",
+  "aiSummaryGenerate": "AI 生成摘要",
+  "aiSummaryRegenerate": "重新生成",
+  "aiSummaryEdit": "编辑",
+  "aiSummarySave": "保存",
+  "aiSummaryCancel": "取消",
+  "aiSummarySaved": "摘要已保存",
+  "aiSummaryFailed": "生成失败，请稍后重试",
+  "aiSummaryNone": "暂无摘要",
+  "aiSummaryPlaceholder": "在此修改摘要（最多 1000 字）",
+  "aiSummaryTagsLabel": "标签（回车添加）"
 }

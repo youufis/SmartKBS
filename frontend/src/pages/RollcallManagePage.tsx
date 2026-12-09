@@ -8,10 +8,12 @@ import {
   DownloadOutlined, AimOutlined, CheckOutlined,
   CloseOutlined, ForwardOutlined, RollbackOutlined,
   TrophyOutlined, UserOutlined, ClockCircleOutlined,
-  LoginOutlined, StopOutlined, SoundOutlined, MutedOutlined,
+  LoginOutlined, StopOutlined, SoundOutlined, MutedOutlined, RobotOutlined,
 } from '@ant-design/icons'
 import { useTranslation } from 'react-i18next'
 import PageHeader from '../components/PageHeader'
+import AiReportModal from '../components/AiReportModal'
+import { pollAiTaskWithProgress } from '../api/aiTask'
 import apiClient from '../api/client'
 import { useAuthStore } from '../stores/authStore'
 import { reportLoadError } from '../utils/loadError'
@@ -1690,6 +1692,13 @@ const PickLedgerManager: React.FC = () => {
   const [to, setTo] = useState('')
   const [exporting, setExporting] = useState(false)
   const [roundLoading, setRoundLoading] = useState(false)
+  const [aiOpen, setAiOpen] = useState(false)
+  const [aiLoading, setAiLoading] = useState(false)
+  const [aiReport, setAiReport] = useState('')
+  const [aiReportId, setAiReportId] = useState<number | null>(null)
+  const [aiSources, setAiSources] = useState<{ name: string; count?: number }[]>([])
+  const [aiEmpty, setAiEmpty] = useState('')
+  const [aiParams, setAiParams] = useState({ grade: '', cls: '', from: '', to: '' })
 
   const actLabel = (key: string) => (
     key === 'rollcall' ? t('pickActRollcall')
@@ -1789,6 +1798,58 @@ const PickLedgerManager: React.FC = () => {
     }
   }
 
+  const openAiReport = async (refresh = false) => {
+    if (!grade || !cls) { message.warning(t('aiReportNeedScope')); return }
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const fmt = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+    const end = to || fmt(new Date())
+    const start = from || fmt(new Date(Date.now() - 6 * 86400000))
+    setAiParams({ grade, cls, from: start, to: end })
+    setAiOpen(true)
+    setAiLoading(true)
+    setAiReport('')
+    setAiReportId(null)
+    setAiSources([])
+    setAiEmpty('')
+    try {
+      const { data } = await apiClient.get('/api/rollcall/ai/participation-report', {
+        params: { grade, class: cls, from: start, to: end, refresh: refresh ? 1 : 0 },
+        timeout: 120000,
+      })
+      if (data.empty) {
+        setAiEmpty(String(data.message || t('aiReportEmpty')))
+        return
+      }
+      if (data.cached) {
+        setAiReport(String(data.report || ''))
+        setAiReportId(Number(data.report_id) || null)
+        setAiSources(Array.isArray(data.sources) ? data.sources : [])
+        return
+      }
+      const state = await pollAiTaskWithProgress(data.task_id, undefined, 180000)
+      const result: any = state.result || {}
+      if (result.error) {
+        setAiEmpty(String(result.error))
+        return
+      }
+      setAiReport(String(result.result || ''))
+      setAiReportId(Number(result.report_id) || null)
+      setAiSources(Array.isArray(data.sources) ? data.sources : [])
+    } catch (e: any) {
+      if (e?.aiTaskTimeout) message.warning(t('aiReportStillRunning'))
+      else message.error(String(e?.response?.data?.detail || e?.message || t('aiReportFailed')))
+      setAiEmpty(t('aiReportFailed'))
+    } finally {
+      setAiLoading(false)
+    }
+  }
+
+  const aiExportUrl = aiReportId != null && aiParams.grade && aiParams.cls
+    ? `/api/rollcall/ai/participation-report/export?grade=${encodeURIComponent(aiParams.grade)}`
+      + `&class=${encodeURIComponent(aiParams.cls)}&from=${aiParams.from}&to=${aiParams.to}`
+      + `&report_id=${aiReportId}`
+    : undefined
+
   const columns = [
     { title: t('pickColTime'), dataIndex: 'created_at', key: 'created_at', width: 150,
       render: (v: string) => <span style={{ fontSize: 12 }}>{v ? v.slice(0, 16) : '-'}</span> },
@@ -1851,6 +1912,7 @@ const PickLedgerManager: React.FC = () => {
           <DatePicker.RangePicker onChange={(_, strings) => { setFrom(strings?.[0] || ''); setTo(strings?.[1] || '') }} />
           <Button icon={<ReloadOutlined />} onClick={load} loading={loading}>{t('pickLedgerRefresh')}</Button>
           <Button icon={<DownloadOutlined />} onClick={exportLedger} loading={exporting}>{t('pickLedgerExport')}</Button>
+          <Button icon={<RobotOutlined />} onClick={() => openAiReport(false)}>{t('aiReportBtn')}</Button>
           <Tooltip title={t('pickRoundTip')}>
             <Button icon={<RollbackOutlined />} disabled={!grade || !cls} loading={roundLoading} onClick={nextRound}>
               {t('pickRoundNext')}
@@ -1895,6 +1957,21 @@ const PickLedgerManager: React.FC = () => {
         scroll={{ x: 1120 }}
         pagination={{ pageSize: 20, showSizeChanger: true }}
         locale={{ emptyText: <Empty description={t('pickLedgerEmpty')} /> }}
+      />
+
+      <AiReportModal
+        open={aiOpen}
+        onClose={() => setAiOpen(false)}
+        title={t('aiReportTitle', { cls: aiParams.cls || `${grade}${cls}` })}
+        subtitle={aiParams.from && aiParams.to ? `${aiParams.from} ~ ${aiParams.to}` : undefined}
+        loading={aiLoading}
+        loadingText={t('aiReportGenerating')}
+        emptyText={aiEmpty || t('aiReportEmpty')}
+        content={aiReport}
+        sources={aiSources}
+        exportUrl={aiExportUrl}
+        exportFilename={`课堂参与周报_${aiParams.cls || cls}_${aiParams.from}_${aiParams.to}.docx`}
+        onRegenerate={() => openAiReport(true)}
       />
     </Space>
   )

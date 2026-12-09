@@ -77,6 +77,13 @@ BUDGETS: dict[str, dict[str, Any]] = {
     # ── 陪伴助手 ──
     "companion_memory": {"default": 400,   "key": "AI_TOKENS_COMPANION_MEMORY", "note": "陪伴助手记忆整理"},
     "companion_push":   {"default": 160,   "key": "AI_TOKENS_COMPANION_PUSH",   "note": "陪伴助手主动消息"},
+    # ── 只读报告（考勤参与 / 督导）──
+    "participation_report": {"default": 1800, "key": "AI_TOKENS_PARTICIPATION_REPORT", "note": "课堂参与周报"},
+    "supervision_report":   {"default": 2000, "key": "AI_TOKENS_SUPERVISION_REPORT",   "note": "活动督导简报"},
+    "resource_usage_report": {"default": 1800, "key": "AI_TOKENS_RESOURCE_USAGE_REPORT", "note": "资源使用诊断"},
+    "notification_summary": {"default": 900, "key": "AI_TOKENS_NOTIFICATION_SUMMARY", "note": "通知摘要"},
+    "kb_summary": {"default": 700, "key": "AI_TOKENS_KB_SUMMARY", "note": "本地文库文档摘要与标签"},
+    "showcase_citation": {"default": 300, "key": "AI_TOKENS_SHOWCASE_CITATION", "note": "荣耀殿堂颁奖词"},
     # ── 图片题目提取（沿用既有键名）──
     "image_extract":    {"default": 8000,  "key": "IMAGE_EXTRACT_MAX_TOKENS",   "note": "单次图片题目识别"},
 }

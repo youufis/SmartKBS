@@ -642,3 +642,173 @@ async def get_resource_view_dashboard(
         "total_views": row["total_views"],
         "viewed_resources": row["viewed_resources"],
     }
+
+
+# ═══════════════════════════════════════════════════════════
+# AI 资源使用诊断（只读生成；口径与资源浏览统计页一致）
+# ═══════════════════════════════════════════════════════════
+
+@router.get("/tracking/ai/resource-usage-report", summary="AI 生成资源使用诊断")
+async def ai_resource_usage_report(
+    request: Request,
+    days: int = Query(30, ge=7, le=90, description="统计天数"),
+    course_id: int = Query(0, ge=0, description="课程 ID，0=全部"),
+    kp_id: int = Query(0, ge=0, description="知识点 ID，0=全部"),
+    refresh: int = Query(0, ge=0, le=1, description="1=强制重新生成"),
+):
+    user = get_current_user(request)
+    role = int(user.get("role", 2))
+    if role not in (0, 1):
+        raise HTTPException(status_code=403, detail="仅教师和管理员可查看")
+
+    cid = course_id or 0
+    kid = kp_id or 0
+    scope_key = f"res:v1:{user['username']}:{days}:{cid or '-'}:{kid or '-'}"
+
+    from backend.ai_task_util import cached_report
+    if not refresh:
+        cached = cached_report("resource_usage_report", scope_key, max_age_hours=2)
+        if cached:
+            meta = cached.get("meta") or {}
+            return {
+                "cached": True,
+                "report": cached.get("content") or "",
+                "report_id": cached.get("id"),
+                "generated_at": cached.get("created_at") or "",
+                "scope": meta.get("scope") or {},
+                "summary": meta.get("summary") or {},
+                "sources": meta.get("sources") or [],
+            }
+
+    from backend.resource_usage_service import build_resource_usage_snapshot
+    snap = build_resource_usage_snapshot(user, days, cid, kid)
+    if int(snap["resource_count"]) <= 0:
+        return {
+            "empty": True,
+            "message": "该范围内没有可统计的共享资源",
+            "scope": {"scope_text": snap["scope_text"], "days": days},
+        }
+
+    hot_lines = "\n".join(
+        f"{r['name']}｜{r['type']}｜{r['viewers']}｜{r['views']}｜{r['last_view'] or '-'}"
+        for r in snap["hot"]
+    ) or "（无）"
+    cold_lines = "\n".join(
+        f"{r['name']}｜{r['type']}｜{r['owner'] or '-'}" for r in snap["cold"]
+    ) or "（无）"
+    low_lines = "\n".join(
+        f"{r['name']}｜{r['viewers']}｜"
+        f"{round(r['viewers'] * 100.0 / snap['active_students'], 1) if snap['active_students'] else 0}%｜"
+        f"{r['last_view'] or '-'}"
+        for r in snap["low"]
+    ) or "（无）"
+    stale_lines = "\n".join(
+        f"{r['name']}｜{r['last_view']}" for r in snap["stale"]
+    ) or "（无）"
+    gap_lines = "\n".join(
+        f"{g['name']}｜{g['bindings']}｜{g['views']}" for g in snap["gaps"]
+    ) or "（无）"
+
+    summary = {
+        "resource_count": snap["resource_count"],
+        "viewed_count": snap["viewed_count"],
+        "zero_count": snap["zero_count"],
+        "active_students": snap["active_students"],
+        "total_views": snap["total_views"],
+        "per_capita": snap["per_capita"],
+    }
+
+    from backend.ai_budget import budget
+    from backend.prompts import build_ai_role
+    from backend.prompts.resource_usage import RESOURCE_USAGE_PROMPT
+
+    ai_role = build_ai_role(style="熟悉教学资源分析的")
+    prompt = f"{ai_role}\n\n" + RESOURCE_USAGE_PROMPT.format(
+        scope_text=snap["scope_text"],
+        days=days,
+        resource_count=snap["resource_count"],
+        viewed_count=snap["viewed_count"],
+        zero_count=snap["zero_count"],
+        active_students=snap["active_students"],
+        total_views=snap["total_views"],
+        per_capita=snap["per_capita"],
+        hot_lines=hot_lines,
+        cold_lines=cold_lines,
+        low_lines=low_lines,
+        stale_lines=stale_lines,
+        gap_lines=gap_lines,
+        quality_note=snap["quality_note"] or "无",
+    )
+
+    from backend.ai_task_util import submit_report_task
+    task_id = await submit_report_task(
+        description="AI 资源使用诊断",
+        prompt=prompt,
+        dedupe_key=scope_key,
+        cache_kind="resource_usage_report",
+        cache_scope=scope_key,
+        created_by=user["username"],
+        max_concurrent=2,
+        max_tokens=budget("resource_usage_report"),
+        temperature=0.2,
+        reuse_completed=not bool(refresh),
+        cache_meta={
+            "scope": {
+                "scope_text": snap["scope_text"],
+                "days": days,
+                "course_id": cid,
+                "kp_id": kid,
+            },
+            "summary": summary,
+            "sources": snap["sources"],
+            "tables": snap["tables"],
+        },
+    )
+    return {
+        "cached": False,
+        "task_id": task_id,
+        "scope": {
+            "scope_text": snap["scope_text"],
+            "days": days,
+            "course_id": cid,
+            "kp_id": kid,
+        },
+        "summary": summary,
+        "sources": snap["sources"],
+    }
+
+
+@router.get("/tracking/ai/resource-usage-report/export", summary="导出资源使用诊断为 Word")
+async def export_ai_resource_usage_report(
+    request: Request,
+    days: int = Query(30, ge=7, le=90),
+    course_id: int = Query(0, ge=0),
+    kp_id: int = Query(0, ge=0),
+    report_id: int = Query(0, ge=0, description="页面生成的报告 ID"),
+):
+    user = get_current_user(request)
+    role = int(user.get("role", 2))
+    if role not in (0, 1):
+        raise HTTPException(status_code=403, detail="仅教师和管理员可导出")
+
+    cid = course_id or 0
+    kid = kp_id or 0
+    scope_key = f"res:v1:{user['username']}:{days}:{cid or '-'}:{kid or '-'}"
+
+    from backend.ai_report_cache import docx_response, get_latest_report, get_report
+    if report_id:
+        report = get_report(report_id, user["username"], role, kind="resource_usage_report")
+    else:
+        report = get_latest_report("resource_usage_report", scope_key, max_age_hours=24)
+    if not report:
+        raise HTTPException(status_code=409, detail="请先在页面生成 AI 资源诊断，再导出")
+
+    meta = report.get("meta") or {}
+    scope_text = str((meta.get("scope") or {}).get("scope_text") or "资源使用")
+    title = f"{scope_text} 资源使用诊断"
+    subtitle = f"统计周期：近 {days} 天 · AI 生成，仅供教学参考"
+    filename = f"资源使用诊断_{scope_text}_{days}天.docx"
+    return docx_response(
+        title, subtitle, report.get("content") or "", filename,
+        tables=meta.get("tables") or [],
+    )

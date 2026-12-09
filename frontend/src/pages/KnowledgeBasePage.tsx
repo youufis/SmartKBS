@@ -9,7 +9,7 @@ import { message, modalApi } from '../utils/feedback'
 import type { ColumnsType } from 'antd/es/table'
 import {
   CloudUploadOutlined, ColumnWidthOutlined, DatabaseOutlined, DeleteOutlined, DownloadOutlined, ExpandAltOutlined, FolderOpenOutlined, FolderOutlined, PlusOutlined,
-  ExclamationCircleOutlined, InfoCircleOutlined, MoreOutlined, ReloadOutlined, SearchOutlined, SettingOutlined,
+  ExclamationCircleOutlined, InfoCircleOutlined, MoreOutlined, ReloadOutlined, SearchOutlined, SettingOutlined, RobotOutlined, SaveOutlined, EditOutlined,
 } from '@ant-design/icons'
 import { kbApi } from '../api/kb'
 import type { FolderReorderItem, KbDoc, KbStats } from '../api/kb'
@@ -91,7 +91,17 @@ export default function KnowledgeBasePage() {
   const [queue, setQueue] = useState<QItem[]>([])
   const [detail, setDetail] = useState<any>(null)
   const [detailOpen, setDetailOpen] = useState(false)
+
+  // ── 文档级 AI 摘要 ──
+  const [aiSummary, setAiSummary] = useState('')
+  const [aiTags, setAiTags] = useState<string[]>([])
+  const [aiEditing, setAiEditing] = useState(false)
+  const [aiDraft, setAiDraft] = useState('')
+  const [aiTagDraft, setAiTagDraft] = useState<string[]>([])
+  const [aiLoading, setAiLoading] = useState(false)
+  const [aiSaving, setAiSaving] = useState(false)
   const detailOpenRef = useRef(false)
+  const aiDocIdRef = useRef<number | null>(null)
   useEffect(() => { detailOpenRef.current = detailOpen }, [detailOpen])
   const [testOpen, setTestOpen] = useState(false)
   const [testQ, setTestQ] = useState('')
@@ -676,13 +686,63 @@ export default function KnowledgeBasePage() {
     }
   }
 
+  const loadAiSummary = async (id: number) => {
+    try {
+      const r = await kbApi.aiSummary(id)
+      if (aiDocIdRef.current !== id) return
+      setAiSummary(r?.summary || '')
+      setAiTags(Array.isArray(r?.tags) ? r.tags : [])
+    } catch {
+      if (aiDocIdRef.current !== id) return
+      setAiSummary('')
+      setAiTags([])
+    }
+    setAiEditing(false)
+  }
+
   const openDetail = async (id: number) => {
     try {
       const r = await kbApi.detail(id)
+      aiDocIdRef.current = id
       setDetail(r)
       setDetailOpen(true)
+      setAiSummary('')
+      setAiTags([])
+      setAiEditing(false)
+      void loadAiSummary(id)
     } catch (e: any) {
       message.error(e?.response?.data?.detail || t('loadFailed'))
+    }
+  }
+
+  const handleGenerateAiSummary = async () => {
+    if (!detail?.id) return
+    setAiLoading(true)
+    try {
+      const r = await kbApi.generateAiSummary(detail.id)
+      setAiDraft(r?.summary || '')
+      setAiTagDraft(Array.isArray(r?.tags) ? r.tags : [])
+      setAiEditing(true)
+    } catch (e: any) {
+      message.error(String(e?.response?.data?.detail || t('aiSummaryFailed')))
+    } finally {
+      setAiLoading(false)
+    }
+  }
+
+  const handleSaveAiSummary = async () => {
+    if (!detail?.id) return
+    setAiSaving(true)
+    try {
+      const r = await kbApi.saveAiSummary(detail.id, aiDraft, aiTagDraft)
+      setAiSummary(r?.summary || '')
+      setAiTags(Array.isArray(r?.tags) ? r.tags : [])
+      setAiEditing(false)
+      message.success(t('aiSummarySaved'))
+    } catch (e: any) {
+      message.error(String(e?.response?.data?.detail || t('aiSummaryFailed')))
+    } finally {
+      setAiSaving(false)
     }
   }
 
@@ -1537,6 +1597,68 @@ export default function KnowledgeBasePage() {
               { key: 'created', label: t('colCreated'), children: detail.created_at || '-' },
               { key: 'updated', label: t('colUpdated'), children: detail.updated_at || '-' },
             ]} />
+
+            {(() => {
+              const canEditDoc = isAdmin || detail.owner === me?.username
+              return (
+                <div style={{ marginTop: 14, padding: '12px 14px', borderRadius: 10, border: '1px solid rgba(22,119,255,0.22)', background: 'rgba(22,119,255,0.05)' }}>
+                  <Space size={6} style={{ marginBottom: 8 }}>
+                    <RobotOutlined />
+                    <Typography.Text strong>{t('aiSummaryTitle')}</Typography.Text>
+                    {aiTags.length > 0 && !aiEditing && (
+                      <Space size={4} wrap>
+                        {aiTags.map((tag) => <Tag key={tag} color="blue">{tag}</Tag>)}
+                      </Space>
+                    )}
+                  </Space>
+                  {aiEditing ? (
+                    <>
+                      <Input.TextArea
+                        value={aiDraft}
+                        onChange={(e) => setAiDraft(e.target.value)}
+                        maxLength={1000}
+                        autoSize={{ minRows: 3, maxRows: 7 }}
+                        placeholder={t('aiSummaryPlaceholder')}
+                      />
+                      <Select
+                        mode="tags"
+                        value={aiTagDraft}
+                        onChange={setAiTagDraft}
+                        style={{ width: '100%', marginTop: 8 }}
+                        placeholder={t('aiSummaryTagsLabel')}
+                        tokenSeparators={[',', '，']}
+                      />
+                      <Space style={{ marginTop: 8 }}>
+                        <Button type="primary" size="small" icon={<SaveOutlined />} loading={aiSaving} onClick={handleSaveAiSummary}>
+                          {t('aiSummarySave')}
+                        </Button>
+                        <Button size="small" onClick={() => setAiEditing(false)}>{t('aiSummaryCancel')}</Button>
+                      </Space>
+                    </>
+                  ) : aiSummary ? (
+                    <>
+                      <div style={{ fontSize: 13, lineHeight: 1.75, whiteSpace: 'pre-wrap' }}>{aiSummary}</div>
+                      {canEditDoc && (
+                        <Space style={{ marginTop: 8 }}>
+                          <Button size="small" icon={<EditOutlined />} onClick={() => { setAiDraft(aiSummary); setAiTagDraft(aiTags); setAiEditing(true) }}>
+                            {t('aiSummaryEdit')}
+                          </Button>
+                          <Button size="small" icon={<ReloadOutlined />} loading={aiLoading} onClick={handleGenerateAiSummary}>
+                            {t('aiSummaryRegenerate')}
+                          </Button>
+                        </Space>
+                      )}
+                    </>
+                  ) : canEditDoc ? (
+                    <Button size="small" icon={<RobotOutlined />} loading={aiLoading} onClick={handleGenerateAiSummary}>
+                      {t('aiSummaryGenerate')}
+                    </Button>
+                  ) : (
+                    <Typography.Text type="secondary">{t('aiSummaryNone')}</Typography.Text>
+                  )}
+                </div>
+              )
+            })()}
             {/* 抽屉里直接给动作：上一版只能关掉抽屉回行菜单点，看详情和办事隔了一层 */}
             <Space wrap style={{ marginTop: 12 }}>
               <Button size="small" icon={<DownloadOutlined />} onClick={() => doDownload(detail as KbDoc)}>{t('actDownload')}</Button>

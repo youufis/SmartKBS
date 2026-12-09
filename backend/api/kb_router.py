@@ -7,6 +7,7 @@ import uuid
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
+from pydantic import BaseModel
 from starlette.datastructures import UploadFile
 
 from backend import local_kb
@@ -17,6 +18,11 @@ from backend.logger import logger
 router = APIRouter()
 
 _MAX_PER_REQUEST = 20
+
+
+class KbAiSummaryUpdate(BaseModel):
+    summary: str = ""
+    tags: list[str] = []
 
 
 def _user(request: Request) -> dict:
@@ -588,3 +594,84 @@ async def kb_search_test(request: Request):
     top_k = max(1, min(20, top_k))
     hits, stat = local_kb.search(q, top_k=top_k)
     return {"items": hits, "stat": stat, "embed": local_kb.stats().get("embed")}
+
+
+# ═══════════════════════════════════════════════════════════
+# 文档级 AI 摘要 + 标签建议（只读生成；教师复核后保存）
+# ═══════════════════════════════════════════════════════════
+
+@router.get("/docs/{doc_id}/ai-summary", summary="读取文档 AI 摘要")
+async def kb_ai_summary_get(request: Request, doc_id: int):
+    user = _user(request)
+    _need_editor(user)
+    _guard_enabled()
+    doc = local_kb.doc_detail(doc_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="文档不存在")
+    from backend import kb_ai_service
+    return kb_ai_service.get_summary(doc_id)
+
+
+@router.post("/docs/{doc_id}/ai-summary", summary="AI 生成文档摘要与标签")
+async def kb_ai_summary_generate(request: Request, doc_id: int):
+    user = _user(request)
+    _need_editor(user)
+    _guard_enabled()
+    doc = local_kb.doc_detail(doc_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="文档不存在")
+    if _role(user) != 0 and str(doc.get("owner") or "") != str(user.get("username") or ""):
+        raise HTTPException(status_code=403, detail="仅文档上传者或管理员可生成摘要")
+    if not (doc.get("chunks_total") or 0) > 0:
+        raise HTTPException(status_code=409, detail="文档还没有可读切片，请先完成索引")
+
+    from backend.api.chat_router import get_api_keys
+    api_key, _ = get_api_keys("")
+    if not api_key:
+        raise HTTPException(status_code=400, detail="AI 功能不可用：请管理员在系统配置中填写 API Key")
+
+    from backend import kb_ai_service
+    from backend.ai_budget import budget
+    from backend.api.ai_service import call_ai_async
+    from backend.prompts import build_ai_role
+    from backend.prompts.kb_summary import KB_SUMMARY_PROMPT
+
+    snap = kb_ai_service.build_doc_snapshot(doc_id)
+    ai_role = build_ai_role(role_type="assistant", style="善于整理教学资料的")
+    prompt = f"{ai_role}\n\n" + KB_SUMMARY_PROMPT.format(
+        name=snap["name"],
+        chunk_count=snap["chunk_count"],
+        used_chunks=snap["used_chunks"],
+        text=snap["text"],
+    )
+    text = await call_ai_async(
+        prompt, api_key, use_kb=False, json_mode=True,
+        max_tokens=budget("kb_summary"), temperature=0.3,
+    )
+    summary, tags = kb_ai_service.parse_ai_summary(text)
+    if not summary:
+        raise HTTPException(status_code=502, detail="AI 没有返回有效摘要，请重试")
+    return {"summary": summary, "tags": tags}
+
+
+@router.put("/docs/{doc_id}/ai-summary", summary="保存教师复核后的文档摘要")
+def kb_ai_summary_save(request: Request, doc_id: int, body: KbAiSummaryUpdate):
+    user = _user(request)
+    _need_editor(user)
+    _guard_enabled()
+    doc = local_kb.doc_detail(doc_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="文档不存在")
+    if _role(user) != 0 and str(doc.get("owner") or "") != str(user.get("username") or ""):
+        raise HTTPException(status_code=403, detail="仅文档上传者或管理员可保存摘要")
+
+    summary = str(body.summary or "").strip()
+    if len(summary) > 1000:
+        raise HTTPException(status_code=400, detail="摘要不能超过 1000 字")
+    tags = [str(t).strip() for t in (body.tags or []) if str(t).strip()][:8]
+
+    from backend import kb_ai_service
+    saved = kb_ai_service.save_summary(
+        doc_id, summary, tags, user.get("username", ""), model="current",
+    )
+    return saved

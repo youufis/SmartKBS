@@ -50,6 +50,16 @@ export async function getUnreadCount(): Promise<number> {
   return data.unread_count
 }
 
+/** AI 通知摘要（只读，不改变已读状态） */
+export async function aiSummary(params: {
+  days: number
+  unread_only: number
+  refresh?: number
+}): Promise<any> {
+  const { data } = await apiClient.get('/api/notifications/ai-summary', { params, timeout: 120000 })
+  return data
+}
+
 /** 标记通知为已读 */
 export async function markAsRead(id: number): Promise<void> {
   const resp = await apiClient.put(`/api/notifications/${id}/read`)

@@ -809,5 +809,14 @@
   "removeQuestionConfirm": "从本次结果中移除这道题？",
   "goWrongBook": "去错题本巩固",
   "moreActions": "更多",
-  "bankSkippedN": "已跳过 {{count}} 道不支持的题型（测验只收单选/多选/判断）"
+  "bankSkippedN": "已跳过 {{count}} 道不支持的题型（测验只收单选/多选/判断）",
+  "aiReportBtn": "AI 参与周报",
+  "aiReportTitle": "{{cls}} 课堂参与周报",
+  "aiReportNeedScope": "请先选择年级和班级",
+  "aiReportGenerating": "AI 正在分析登录与参与数据…",
+  "aiReportEmpty": "该范围暂无可分析的数据",
+  "aiReportFailed": "生成失败，请稍后重试",
+  "aiReportStillRunning": "后台仍在生成，稍后重新打开即可查看",
+  "aiReportRegenerate": "重新生成",
+  "aiReportExport": "导出 Word"
 }

@@ -176,5 +176,16 @@
   "vecChanDocs": "{{n}} doc(s)",
   "statChunksSub": "Up to {{n}} chars injected per query",
   "pagesUnit": "pages",
-  "pageSub": "Keep textbooks, handouts and quizzes in one library for retrieval, Q&A and AI Classroom"
+  "pageSub": "Keep textbooks, handouts and quizzes in one library for retrieval, Q&A and AI Classroom",
+  "aiSummaryTitle": "AI summary",
+  "aiSummaryGenerate": "Generate summary",
+  "aiSummaryRegenerate": "Regenerate",
+  "aiSummaryEdit": "Edit",
+  "aiSummarySave": "Save",
+  "aiSummaryCancel": "Cancel",
+  "aiSummarySaved": "Summary saved",
+  "aiSummaryFailed": "Generation failed, please retry later",
+  "aiSummaryNone": "No summary yet",
+  "aiSummaryPlaceholder": "Edit the summary here (max 1000 characters)",
+  "aiSummaryTagsLabel": "Tags (press Enter to add)"
 }

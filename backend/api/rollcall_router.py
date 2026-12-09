@@ -4,9 +4,9 @@
 import json, os, re, time
 from typing import Any
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Body, Request, HTTPException
+from fastapi import APIRouter, Body, Query, Request, HTTPException
 
 from backend.config import DATA_DIR, ROOT_DIR, STU_DIR
 from backend.api.dependencies import get_current_user
@@ -1904,3 +1904,206 @@ def _reset_rollcall(teacher: str, grade: str, cls: str) -> int:
     except Exception as e:
         logger.warning(f"[点名] 清理抽人台账失败 {grade}/{cls}: {e}")
     return len(names)
+
+
+# ════════════════════════════════════════════════════════════
+# AI 课堂参与周报（只读生成；统计口径与点名/抽人台账一致）
+# ════════════════════════════════════════════════════════════
+
+def _ai_report_window(from_: str, to_: str, days: int,
+                      default_days: int = 7, max_days: int = 31) -> tuple[str, str]:
+    """解析报告时间窗；缺省为截止日往前 N 天（含当天）。"""
+    today = datetime.now().date()
+    end = today
+    if to_:
+        try:
+            end = datetime.strptime(to_[:10], "%Y-%m-%d").date()
+        except ValueError:
+            raise HTTPException(status_code=400, detail="结束日期格式应为 YYYY-MM-DD")
+    if from_:
+        try:
+            start = datetime.strptime(from_[:10], "%Y-%m-%d").date()
+        except ValueError:
+            raise HTTPException(status_code=400, detail="开始日期格式应为 YYYY-MM-DD")
+    else:
+        span = days or default_days
+        span = max(1, min(int(span), max_days))
+        start = end - timedelta(days=span - 1)
+    if end < start:
+        raise HTTPException(status_code=400, detail="结束日期不能早于开始日期")
+    if (end - start).days + 1 > max_days:
+        raise HTTPException(status_code=400, detail=f"统计跨度不能超过 {max_days} 天")
+    return start.isoformat(), end.isoformat()
+
+
+def _rate_text(value) -> str:
+    return "暂无" if value is None else f"{value}%"
+
+
+@router.get("/ai/participation-report", summary="AI 生成课堂参与周报")
+async def ai_participation_report(
+    request: Request,
+    grade: str = Query("", description="年级"),
+    cls: str = Query("", alias="class", description="班级"),
+    from_: str = Query("", alias="from", description="开始日期 YYYY-MM-DD"),
+    to: str = Query("", description="结束日期 YYYY-MM-DD"),
+    days: int = Query(0, ge=0, le=31, description="未给起止日期时的天数"),
+    refresh: int = Query(0, ge=0, le=1, description="1=强制重新生成"),
+):
+    user = get_current_user(request)
+    role = int(user.get("role", 2))
+    if role == ROLE_STUDENT:
+        raise HTTPException(status_code=403, detail="仅教师和管理员可查看")
+
+    from backend.analytics_service import assert_class_access, resolve_class_scope
+    scope = resolve_class_scope(grade, cls)
+    assert_class_access(user, scope)
+
+    from_date, to_date = _ai_report_window(from_, to, days)
+    span_days = (datetime.strptime(to_date, "%Y-%m-%d").date()
+                 - datetime.strptime(from_date, "%Y-%m-%d").date()).days + 1
+    display = str(scope.get("display_name") or cls)
+    scope_key = f"part:v1:{user['username']}:{grade}:{display}:{from_date}:{to_date}"
+
+    from backend.ai_task_util import cached_report
+    if not refresh:
+        cached = cached_report("participation_report", scope_key, max_age_hours=6)
+        if cached:
+            meta = cached.get("meta") or {}
+            return {
+                "cached": True,
+                "report": cached.get("content") or "",
+                "report_id": cached.get("id"),
+                "generated_at": cached.get("created_at") or "",
+                "scope": meta.get("scope") or {
+                    "grade": grade, "cls": scope.get("cls"), "display": display,
+                    "from": from_date, "to": to_date, "days": span_days,
+                },
+                "summary": meta.get("summary") or {},
+                "sources": meta.get("sources") or [],
+            }
+
+    from backend.participation_service import build_participation_snapshot
+    snap = build_participation_snapshot(scope, from_date, to_date)
+    if int(snap.get("total_students") or 0) <= 0:
+        return {"empty": True, "message": "该班级暂无学生数据"}
+
+    summary = {
+        "total_students": snap["total_students"],
+        "active_students": snap["active_students"],
+        "login_rate": snap["login_rate"],
+        "never_login_count": snap["never_login_count"],
+        "pick_total": snap["pick_total"],
+        "picked_students": snap.get("picked_students", 0),
+        "never_picked_count": snap["never_picked_count"],
+        "rollcall_rate": snap["rollcall_rate"],
+    }
+
+    activity_lines = "\n".join(
+        f"{a['name']}｜{a['count']}｜{a['students']}"
+        for a in snap["activities"]
+    ) or "（无记录）"
+    student_lines = "\n".join(
+        f"{s['name']}｜{s['login_days']}天｜{s['picks']}次｜"
+        f"{_rate_text(s['rate'])}｜{s['activities']}项｜{s['reason']}"
+        for s in snap["focus_students"]
+    ) or "（无）"
+    absent_names = "、".join(snap["absent_names"]) or "无"
+
+    from backend.ai_budget import budget
+    from backend.prompts import build_ai_role
+    from backend.prompts.participation import PARTICIPATION_REPORT_PROMPT
+
+    ai_role = build_ai_role(grade=grade, style="善于做课堂观察的")
+    prompt = f"{ai_role}\n\n" + PARTICIPATION_REPORT_PROMPT.format(
+        display=display,
+        period=f"{from_date} 至 {to_date}",
+        days=span_days,
+        total_students=snap["total_students"],
+        active_students=snap["active_students"],
+        login_rate=snap["login_rate"],
+        never_login_count=snap["never_login_count"],
+        pick_total=snap["pick_total"],
+        picked_students=snap.get("picked_students", 0),
+        never_picked_count=snap["never_picked_count"],
+        rollcall_answered=snap["rollcall_answered"],
+        rollcall_rate=_rate_text(snap["rollcall_rate"]),
+        activity_lines=activity_lines,
+        student_lines=student_lines,
+        absent_names=absent_names,
+    )
+
+    from backend.ai_task_util import submit_report_task
+    task_id = await submit_report_task(
+        description="AI 课堂参与周报",
+        prompt=prompt,
+        dedupe_key=scope_key,
+        cache_kind="participation_report",
+        cache_scope=scope_key,
+        created_by=user["username"],
+        max_concurrent=2,
+        max_tokens=budget("participation_report"),
+        temperature=0.2,
+        reuse_completed=not bool(refresh),
+        cache_meta={
+            "scope": {
+                "grade": grade, "cls": scope.get("cls"), "display": display,
+                "from": from_date, "to": to_date, "days": span_days,
+            },
+            "summary": summary,
+            "sources": snap["sources"],
+            "tables": snap["tables"],
+        },
+    )
+    return {
+        "cached": False,
+        "task_id": task_id,
+        "scope": {
+            "grade": grade, "cls": scope.get("cls"), "display": display,
+            "from": from_date, "to": to_date, "days": span_days,
+        },
+        "summary": summary,
+        "sources": snap["sources"],
+    }
+
+
+@router.get("/ai/participation-report/export", summary="导出课堂参与周报为 Word")
+async def export_ai_participation_report(
+    request: Request,
+    grade: str = Query("", description="年级"),
+    cls: str = Query("", alias="class", description="班级"),
+    from_: str = Query("", alias="from", description="开始日期"),
+    to: str = Query("", description="结束日期"),
+    days: int = Query(0, ge=0, le=31),
+    report_id: int = Query(0, ge=0, description="页面生成的报告 ID"),
+):
+    user = get_current_user(request)
+    role = int(user.get("role", 2))
+    if role == ROLE_STUDENT:
+        raise HTTPException(status_code=403, detail="仅教师和管理员可导出")
+
+    from backend.analytics_service import assert_class_access, resolve_class_scope
+    scope = resolve_class_scope(grade, cls)
+    assert_class_access(user, scope)
+
+    from_date, to_date = _ai_report_window(from_, to, days)
+    display = str(scope.get("display_name") or cls)
+    scope_key = f"part:v1:{user['username']}:{grade}:{display}:{from_date}:{to_date}"
+
+    from backend.ai_report_cache import docx_response, get_latest_report, get_report
+    if report_id:
+        report = get_report(report_id, user["username"], role, kind="participation_report")
+    else:
+        report = get_latest_report("participation_report", scope_key, max_age_hours=24)
+    if not report:
+        raise HTTPException(status_code=409, detail="请先在页面生成 AI 周报，再导出")
+
+    meta = report.get("meta") or {}
+    title = f"{meta.get('scope', {}).get('display') or display} 课堂参与周报"
+    subtitle = (f"统计周期：{meta.get('scope', {}).get('from') or from_date} 至 "
+                f"{meta.get('scope', {}).get('to') or to_date} · AI 生成，仅供教学参考")
+    filename = f"课堂参与周报_{display}_{from_date}_{to_date}.docx"
+    return docx_response(
+        title, subtitle, report.get("content") or "", filename,
+        tables=meta.get("tables") or [],
+    )

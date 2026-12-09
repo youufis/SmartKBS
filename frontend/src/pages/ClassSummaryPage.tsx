@@ -30,6 +30,12 @@ interface SummaryStats {
   poll_count?: number
   question_count?: number
   discussion_count?: number
+  pick_total?: number
+  drill_total?: number
+  ladder_runs?: number
+  quick_quiz_rooms?: number
+  whiteboard_rooms?: number
+  code_submissions?: number
   student_count?: number
   class_student_count?: number
   participation_rate?: number
@@ -135,6 +141,9 @@ const ClassSummaryPage: React.FC = () => {
     setWindowLabel('')
   }, [selectedGrade, selectedClass, subject, rangeKey, user?.username])
 
+  const startText = range?.[0]?.format('YYYY-MM-DD 00:00:00') || ''
+  const endText = range?.[1]?.format('YYYY-MM-DD 23:59:59') || ''
+
   const snapshotSeq = useRef(0)
   const loadSnapshot = async () => {
     if (!selectedGrade || !selectedClass) return
@@ -168,9 +177,6 @@ const ClassSummaryPage: React.FC = () => {
     void loadSnapshot()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedGrade, selectedClass, subject, rangeKey])
-
-  const startText = range?.[0]?.format('YYYY-MM-DD 00:00:00') || ''
-  const endText = range?.[1]?.format('YYYY-MM-DD 23:59:59') || ''
 
   const handleClassSummary = async () => {
     if (!selectedGrade || !selectedClass) {
@@ -260,6 +266,12 @@ const ClassSummaryPage: React.FC = () => {
     poll: t('classSummarySourcePoll'),
     question: t('classSummarySourceQuestion'),
     discussion: t('classSummarySourceDiscussion'),
+    pick: t('classSummarySourcePick'),
+    drill: t('classSummarySourceDrill'),
+    ladder: t('classSummarySourceLadder'),
+    quick_quiz: t('classSummarySourceQuickQuiz'),
+    whiteboard: t('classSummarySourceWhiteboard'),
+    code: t('classSummarySourceCode'),
   }
 
   return (
@@ -355,6 +367,17 @@ const ClassSummaryPage: React.FC = () => {
             <Col xs={12} sm={8} md={6} lg={4}>
               <Statistic title={t('classSummaryParticipationRate')} value={stats.participation_rate || 0} suffix="%" />
             </Col>
+          </Row>
+        )}
+
+        {stats && (
+          <Row gutter={[12, 12]} style={{ marginBottom: 16 }}>
+            <Col xs={12} sm={8} md={6} lg={4}><Statistic title={t('classSummaryPickCount')} value={stats.pick_total || 0} /></Col>
+            <Col xs={12} sm={8} md={6} lg={4}><Statistic title={t('classSummaryDrillCount')} value={stats.drill_total || 0} /></Col>
+            <Col xs={12} sm={8} md={6} lg={4}><Statistic title={t('classSummaryLadderCount')} value={stats.ladder_runs || 0} /></Col>
+            <Col xs={12} sm={8} md={6} lg={4}><Statistic title={t('classSummaryQuickQuizCount')} value={stats.quick_quiz_rooms || 0} /></Col>
+            <Col xs={12} sm={8} md={6} lg={4}><Statistic title={t('classSummaryWhiteboardCount')} value={stats.whiteboard_rooms || 0} /></Col>
+            <Col xs={12} sm={8} md={6} lg={4}><Statistic title={t('classSummaryCodeCount')} value={stats.code_submissions || 0} /></Col>
           </Row>
         )}
 
