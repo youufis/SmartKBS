@@ -6,6 +6,8 @@
 import json
 import re
 import time
+import hashlib
+from datetime import datetime, timedelta
 from typing import Optional, Dict, List, Any, Tuple
 
 from fastapi import APIRouter, HTTPException, Request, Query
@@ -25,6 +27,20 @@ router = APIRouter()
 # P2: 整班学习进度短 TTL 缓存（监控页频繁刷新, 避免每次重算全班）
 _PROGRESS_CACHE: dict = {}
 _PROGRESS_CACHE_TTL = 60.0
+
+SUPERVISION_STATUS_LABELS = {
+    "published": "已发布",
+    "active": "进行中",
+    "available": "可参与",
+    "in_progress": "进行中",
+    "open": "进行中",
+    "completed": "已结束",
+    "ended": "已结束",
+    "pending": "待开始",
+    "closed": "已关闭",
+    "archived": "已归档",
+    "draft": "草稿",
+}
 
 ACTIVITY_TYPE_LABELS = {
     "exam": "考试",
@@ -1380,3 +1396,374 @@ def get_learning_progress(
         for k in [k for k, (ts, _) in _PROGRESS_CACHE.items() if _now - ts >= _PROGRESS_CACHE_TTL]:
             _PROGRESS_CACHE.pop(k, None)
     return _result
+
+
+# ════════════════════════════════════════════════════════════
+# AI 活动督导简报（只读生成；完成口径与列表/详情完全一致）
+# ════════════════════════════════════════════════════════════
+
+def _sup_scope_text(grade_id: int, class_id: int, admin_view: bool) -> str:
+    try:
+        if class_id:
+            rows = db_query_dict("SELECT display_name FROM classes WHERE id=?", (class_id,))
+            if rows:
+                return str(rows[0].get("display_name") or f"班级#{class_id}")
+        if grade_id:
+            rows = db_query_dict("SELECT name FROM grades WHERE id=?", (grade_id,))
+            if rows:
+                return f"{rows[0].get('name') or grade_id}（全部班级）"
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[督导简报] 解析范围失败: %s", e)
+    return "全校" if admin_view else "我任教范围内全部班级"
+
+
+def _sup_short(text: Any, limit: int = 40) -> str:
+    s = str(text or "").strip()
+    return s if len(s) <= limit else s[:limit] + "…"
+
+
+def _build_supervision_snapshot(user: Dict[str, Any], grade_id: Optional[int],
+                                class_id: Optional[int], activity_type: str,
+                                keyword: str, days: int) -> Dict[str, Any]:
+    username = str(user.get("username") or "")
+    role = int(user.get("role", 2))
+    admin_view = is_admin(username)
+
+    if admin_view:
+        creators = [r[0] for r in db_execute("SELECT username FROM users WHERE role IN (0,1)")]
+        creators = [c for c in creators if c]
+        acts = _get_teacher_activities(username, creators=creators, admin_view=True)
+        seen: set[tuple[str, int]] = set()
+        deduped = []
+        for a in acts:
+            key = (str(a.get("activity_type") or ""), str(a.get("id") or ""))
+            if key in seen:
+                continue
+            seen.add(key)
+            deduped.append(a)
+        acts = deduped
+    else:
+        acts = _get_teacher_activities(username)
+
+    cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+    acts = [a for a in acts if str(a.get("created_at") or "")[:19] >= cutoff]
+    acts = [a for a in acts if str(a.get("status") or "").lower() != "draft"]
+    if activity_type and activity_type != "all":
+        acts = [a for a in acts if a.get("activity_type") == activity_type]
+    kw = (keyword or "").strip().lower()
+    if kw:
+        acts = [a for a in acts if kw in str(a.get("title") or "").lower()]
+    acts.sort(key=lambda a: str(a.get("created_at") or ""), reverse=True)
+
+    matched_count = len(acts)
+    sampled = acts[:20]
+    scope_text = _sup_scope_text(grade_id or 0, class_id or 0, admin_view)
+
+    roster_cache: Dict[Tuple[str, Any, Any], List[Dict[str, Any]]] = {}
+    student_set: set[str] = set()
+    incomplete_counter: Dict[str, Dict[str, Any]] = {}
+    rows: List[Dict[str, Any]] = []
+    anomalies: List[str] = []
+
+    for act in sampled:
+        title = _sup_short(act.get("title") or f"活动#{act.get('id')}")
+        type_key = str(act.get("activity_type") or "")
+        type_label = ACTIVITY_TYPE_LABELS.get(type_key, type_key or "其他")
+        try:
+            roster = _activity_roster(act, username, role, grade_id, class_id, roster_cache)
+            done, missing = _get_students_with_completion(
+                type_key, act.get("id") or 0,
+                grade_id=grade_id, class_id=class_id,
+                teacher_username=username, all_students=roster,
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[督导简报] 活动 %s#%s 统计失败: %s", type_key, act.get("id"), e)
+            anomalies.append(f"《{title}》统计失败，已跳过")
+            continue
+
+        total = len(roster)
+        done_n = len(done)
+        rate = round(done_n * 100.0 / total, 1) if total else 0.0
+        for s in roster:
+            u = str(s.get("username") or "")
+            if not u:
+                continue
+            student_set.add(u)
+            item = incomplete_counter.setdefault(
+                u, {"name": str(s.get("name") or u), "missing": 0,
+                    "eligible": 0, "titles": []},
+            )
+            item["eligible"] += 1
+        for s in missing:
+            u = str(s.get("username") or "")
+            if not u:
+                continue
+            item = incomplete_counter.setdefault(
+                u, {"name": str(s.get("name") or u), "missing": 0,
+                    "eligible": 0, "titles": []},
+            )
+            item["missing"] += 1
+            if len(item["titles"]) < 4:
+                item["titles"].append(title)
+
+        rows.append({
+            "title": title,
+            "type_key": type_key,
+            "type": type_label,
+            "student_count": total,
+            "completed_count": done_n,
+            "rate": rate,
+            "status": str(act.get("status") or ""),
+            "status_label": SUPERVISION_STATUS_LABELS.get(
+                str(act.get("status") or "").lower(), str(act.get("status") or "") or "-"
+            ),
+            "created_at": str(act.get("created_at") or ""),
+        })
+
+        if total <= 0:
+            anomalies.append(f"《{title}》应完成名册为 0，活动范围可能未设置")
+        elif done_n <= 0:
+            anomalies.append(f"《{title}》0 人完成")
+
+    risk = sorted(
+        [r for r in rows if r["student_count"] > 0],
+        key=lambda r: (r["rate"], -r["student_count"]),
+    )[:8]
+    for x in incomplete_counter.values():
+        eligible = int(x.get("eligible") or 0)
+        x["missing_rate"] = round(x["missing"] * 100.0 / eligible, 1) if eligible else 0.0
+    incomplete_top = sorted(
+        [x for x in incomplete_counter.values() if x["missing"] > 0],
+        key=lambda x: (-x["missing_rate"], -x["missing"], x["name"]),
+    )[:10]
+
+    total_roster = sum(int(r["student_count"]) for r in rows)
+    avg_rate = round(
+        sum(float(r["rate"]) * int(r["student_count"]) for r in rows) / total_roster, 1,
+    ) if total_roster else 0.0
+    low_count = sum(1 for r in rows if r["student_count"] > 0 and r["rate"] < 60)
+    zero_rows = sum(1 for r in rows if r["student_count"] > 0 and r["completed_count"] == 0)
+    quality_note = ""
+    if rows and zero_rows * 3 >= len(rows):
+        quality_note = (
+            f"{zero_rows}/{len(rows)} 个活动完成人数为 0，可能为测试数据、"
+            "活动刚发布或范围设置异常；结论仅供参考。"
+        )
+
+    return {
+        "scope_text": scope_text,
+        "days": days,
+        "activity_count": matched_count,
+        "sampled_count": len(rows),
+        "student_count": len(student_set) or max(
+            (int(r["student_count"]) for r in rows), default=0
+        ),
+        "avg_rate": avg_rate,
+        "low_count": low_count,
+        "quality_note": quality_note,
+        "activities": rows,
+        "risk": risk,
+        "incomplete_top": incomplete_top,
+        "anomalies": anomalies[:8],
+        "sources": [
+            {"name": "命中活动", "count": matched_count},
+            {"name": "本次统计", "count": len(rows)},
+            {"name": "覆盖学生", "count": len(student_set)},
+        ],
+        "tables": [
+            {
+                "heading": "风险活动",
+                "columns": ["活动", "类型", "应完成", "已完成", "完成率", "状态"],
+                "rows": [
+                    [r["title"], r["type"], r["student_count"], r["completed_count"],
+                     f"{r['rate']}%", r["status_label"]]
+                    for r in risk
+                ],
+            },
+            {
+                "heading": "未完成集中学生",
+                "columns": ["姓名", "未完成/应完成", "未完成率", "涉及活动"],
+                "rows": [
+                    [x["name"], f"{x['missing']}/{x.get('eligible', 0)}",
+                     f"{x.get('missing_rate', 0)}%", "、".join(x["titles"])]
+                    for x in incomplete_top
+                ],
+            },
+        ],
+    }
+
+
+@router.get("/activity-monitor/ai/supervision-report", summary="AI 生成活动督导简报")
+async def ai_supervision_report(
+    request: Request,
+    grade_id: int = Query(0, ge=0, description="年级 ID，0=全部"),
+    class_id: int = Query(0, ge=0, description="班级 ID，0=全部"),
+    activity_type: str = Query("all", description="活动类型"),
+    keyword: str = Query("", description="活动名关键词"),
+    days: int = Query(30, ge=7, le=90, description="统计天数"),
+    refresh: int = Query(0, ge=0, le=1, description="1=强制重新生成"),
+):
+    user = get_current_user(request)
+    role = int(user.get("role", 2))
+    if role not in (0, 1):
+        raise HTTPException(status_code=403, detail="仅教师和管理员可查看")
+
+    gid = grade_id or None
+    cid = class_id or None
+    kw = (keyword or "").strip()
+    kw_hash = hashlib.md5(kw.encode("utf-8")).hexdigest()[:8] if kw else "-"
+    scope_key = (
+        f"sup:v1:{user['username']}:{gid or '-'}:{cid or '-'}:"
+        f"{activity_type or 'all'}:{days}:{kw_hash}"
+    )
+
+    from backend.ai_task_util import cached_report
+    if not refresh:
+        cached = cached_report("supervision_report", scope_key, max_age_hours=2)
+        if cached:
+            meta = cached.get("meta") or {}
+            return {
+                "cached": True,
+                "report": cached.get("content") or "",
+                "report_id": cached.get("id"),
+                "generated_at": cached.get("created_at") or "",
+                "scope": meta.get("scope") or {},
+                "summary": meta.get("summary") or {},
+                "sources": meta.get("sources") or [],
+            }
+
+    snap = _build_supervision_snapshot(user, gid, cid, activity_type, kw, days)
+    if int(snap["sampled_count"]) <= 0:
+        return {
+            "empty": True,
+            "message": "该筛选范围内没有可统计的活动",
+            "scope": {"scope_text": snap["scope_text"], "days": days},
+        }
+
+    activity_lines = "\n".join(
+        f"{r['title']}｜{r['type']}｜{r['student_count']}｜{r['completed_count']}｜"
+        f"{r['rate']}%｜{r['status_label']}"
+        for r in snap["activities"]
+    ) or "（无）"
+    risk_lines = "\n".join(
+        f"{r['title']}｜{r['type']}｜{r['rate']}%｜{r['completed_count']}/{r['student_count']}"
+        for r in snap["risk"]
+    ) or "（无）"
+    incomplete_lines = "\n".join(
+        f"{x['name']}｜{x['missing']}/{x.get('eligible', 0)}｜"
+        f"{x.get('missing_rate', 0)}%｜{'、'.join(x['titles'])}"
+        for x in snap["incomplete_top"]
+    ) or "（无）"
+    anomaly_lines = "\n".join(snap["anomalies"]) or "无"
+
+    summary = {
+        "activity_count": snap["activity_count"],
+        "sampled_count": snap["sampled_count"],
+        "student_count": snap["student_count"],
+        "avg_rate": snap["avg_rate"],
+        "low_count": snap["low_count"],
+    }
+
+    from backend.ai_budget import budget
+    from backend.prompts import build_ai_role
+    from backend.prompts.supervision import SUPERVISION_REPORT_PROMPT
+
+    ai_role = build_ai_role(style="熟悉教学督导的")
+    prompt = f"{ai_role}\n\n" + SUPERVISION_REPORT_PROMPT.format(
+        scope_text=snap["scope_text"],
+        days=days,
+        activity_count=snap["activity_count"],
+        sampled_count=snap["sampled_count"],
+        student_count=snap["student_count"],
+        avg_rate=snap["avg_rate"],
+        low_count=snap["low_count"],
+        activity_lines=activity_lines,
+        risk_lines=risk_lines,
+        incomplete_lines=incomplete_lines,
+        anomaly_lines=anomaly_lines,
+        quality_note=snap.get("quality_note") or "无",
+    )
+
+    from backend.ai_task_util import submit_report_task
+    task_id = await submit_report_task(
+        description="AI 活动督导简报",
+        prompt=prompt,
+        dedupe_key=scope_key,
+        cache_kind="supervision_report",
+        cache_scope=scope_key,
+        created_by=user["username"],
+        max_concurrent=2,
+        max_tokens=budget("supervision_report"),
+        temperature=0.2,
+        reuse_completed=not bool(refresh),
+        cache_meta={
+            "scope": {
+                "scope_text": snap["scope_text"],
+                "grade_id": gid,
+                "class_id": cid,
+                "activity_type": activity_type,
+                "keyword": kw,
+                "days": days,
+            },
+            "summary": summary,
+            "sources": snap["sources"],
+            "tables": snap["tables"],
+        },
+    )
+    return {
+        "cached": False,
+        "task_id": task_id,
+        "scope": {
+            "scope_text": snap["scope_text"],
+            "grade_id": gid,
+            "class_id": cid,
+            "activity_type": activity_type,
+            "keyword": kw,
+            "days": days,
+        },
+        "summary": summary,
+        "sources": snap["sources"],
+    }
+
+
+@router.get("/activity-monitor/ai/supervision-report/export", summary="导出活动督导简报为 Word")
+async def export_ai_supervision_report(
+    request: Request,
+    grade_id: int = Query(0, ge=0),
+    class_id: int = Query(0, ge=0),
+    activity_type: str = Query("all"),
+    keyword: str = Query(""),
+    days: int = Query(30, ge=7, le=90),
+    report_id: int = Query(0, ge=0),
+):
+    user = get_current_user(request)
+    role = int(user.get("role", 2))
+    if role not in (0, 1):
+        raise HTTPException(status_code=403, detail="仅教师和管理员可导出")
+
+    gid = grade_id or None
+    cid = class_id or None
+    kw = (keyword or "").strip()
+    kw_hash = hashlib.md5(kw.encode("utf-8")).hexdigest()[:8] if kw else "-"
+    scope_key = (
+        f"sup:v1:{user['username']}:{gid or '-'}:{cid or '-'}:"
+        f"{activity_type or 'all'}:{days}:{kw_hash}"
+    )
+
+    from backend.ai_report_cache import docx_response, get_latest_report, get_report
+    if report_id:
+        report = get_report(report_id, user["username"], role, kind="supervision_report")
+    else:
+        report = get_latest_report("supervision_report", scope_key, max_age_hours=24)
+    if not report:
+        raise HTTPException(status_code=409, detail="请先在页面生成 AI 督导简报，再导出")
+
+    meta = report.get("meta") or {}
+    scope_text = str((meta.get("scope") or {}).get("scope_text") or "活动督导")
+    title = f"{scope_text} 活动督导简报"
+    subtitle = f"统计周期：近 {days} 天 · AI 生成，仅供教学参考"
+    filename = f"活动督导简报_{scope_text}_{days}天.docx"
+    return docx_response(
+        title, subtitle, report.get("content") or "", filename,
+        tables=meta.get("tables") or [],
+    )

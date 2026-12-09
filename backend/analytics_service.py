@@ -20,6 +20,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from backend.database import execute_query, execute_query_dict
+from backend.logger import logger
 from backend.question_db import execute_query as q_execute_query
 from backend.permission_service import (
     _resolve_class_id_flexible,
@@ -626,11 +627,178 @@ def build_class_activity_snapshot(
         discussion_sources.append({"type": "discussion", "id": d["id"], "title": d.get("title") or "",
                                    "created_at": d.get("created_at") or "", "participants": len(members)})
 
+    # ── 点名 / 抽人台账（智能点名、课堂抽问、课堂闯关共用）──
+    pick_total = 0
+    pick_students: set[str] = set()
+    pick_correct = pick_wrong = pick_pending = 0
+    variants = scope.get("variants") or []
+    if variants:
+        vph = ",".join("?" for _ in variants)
+        try:
+            rows = execute_query_dict(
+                f"""SELECT activity, result, student_username, student_name
+                    FROM pick_ledger
+                    WHERE grade=? AND class_name IN ({vph})
+                      AND created_at>=? AND created_at<=?""",
+                tuple([scope["grade"], *variants, window["start"], window["end"]]),
+            )
+            for r in rows:
+                # 这里只统计智能点名；课堂抽问/闯关在下面各自单独统计，
+                # 否则三者在 pick_ledger 里共用台账会被重复计入。
+                if str(r.get("activity") or "") != "rollcall":
+                    continue
+                uname = str(r.get("student_username") or "")
+                if not uname:
+                    uname = next((u for u, n in students.items() if n == str(r.get("student_name") or "")), "")
+                if uname and uname in student_set:
+                    pick_students.add(uname)
+                pick_total += 1
+                res = str(r.get("result") or "")
+                if res == "correct":
+                    pick_correct += 1
+                elif res in ("incorrect", "lost", "timeout"):
+                    pick_wrong += 1
+                elif res == "pending":
+                    pick_pending += 1
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[课堂总结] 点名台账查询失败: %s", e)
+
+    # ── 课堂抽问 ──
+    drill_total = drill_correct = drill_wrong = drill_skip = 0
+    drill_students: set[str] = set()
+    if variants:
+        vph = ",".join("?" for _ in variants)
+        try:
+            rows = execute_query_dict(
+                f"""SELECT result, student_username
+                    FROM class_drill_records
+                    WHERE grade=? AND class_name IN ({vph})
+                      AND created_at>=? AND created_at<=?""",
+                tuple([scope["grade"], *variants, window["start"], window["end"]]),
+            )
+            for r in rows:
+                uname = str(r.get("student_username") or "")
+                if uname and uname in student_set:
+                    drill_students.add(uname)
+                drill_total += 1
+                res = str(r.get("result") or "")
+                if res == "correct":
+                    drill_correct += 1
+                elif res == "incorrect":
+                    drill_wrong += 1
+                else:
+                    drill_skip += 1
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[课堂总结] 课堂抽问查询失败: %s", e)
+
+    # ── 课堂闯关 ──
+    ladder_runs = ladder_points = 0
+    ladder_set: set[str] = set()
+    ladder_levels: list[int] = []
+    if variants:
+        vph = ",".join("?" for _ in variants)
+        try:
+            rows = execute_query_dict(
+                f"""SELECT r.student_username, r.reached_level, r.points_awarded
+                    FROM class_ladder_runs r
+                    JOIN class_ladder_sessions s ON s.id=r.session_id
+                    WHERE s.grade=? AND s.class_name IN ({vph})
+                      AND r.created_at>=? AND r.created_at<=?""",
+                tuple([scope["grade"], *variants, window["start"], window["end"]]),
+            )
+            for r in rows:
+                uname = str(r.get("student_username") or "")
+                if uname and uname in student_set:
+                    ladder_set.add(uname)
+                ladder_runs += 1
+                ladder_levels.append(int(r.get("reached_level") or 0))
+                ladder_points += int(r.get("points_awarded") or 0)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[课堂总结] 课堂闯关查询失败: %s", e)
+
+    # ── 知识抢答 ──
+    quick_quiz_rooms = quick_quiz_students = 0
+    quick_quiz_scores: list[float] = []
+    quick_quiz_set: set[str] = set()
+    if variants:
+        vph = ",".join("?" for _ in variants)
+        try:
+            rows = execute_query_dict(
+                f"""SELECT p.room_id, p.student_username, p.total_score
+                    FROM quick_quiz_players p
+                    JOIN quick_quiz_rooms r ON r.id=p.room_id
+                    WHERE p.grade=? AND p.class_name IN ({vph})
+                      AND r.created_at>=? AND r.created_at<=?""",
+                tuple([scope["grade"], *variants, window["start"], window["end"]]),
+            )
+            room_set: set[int] = set()
+            student_set_qq: set[str] = set()
+            for r in rows:
+                room_set.add(int(r.get("room_id") or 0))
+                uname = str(r.get("student_username") or "")
+                if uname and uname in student_set:
+                    student_set_qq.add(uname)
+                    quick_quiz_set.add(uname)
+                    quick_quiz_scores.append(float(r.get("total_score") or 0))
+            quick_quiz_rooms = len(room_set)
+            quick_quiz_students = len(student_set_qq)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[课堂总结] 知识抢答查询失败: %s", e)
+
+    # ── 协作白板 ──
+    whiteboard_rooms = whiteboard_students = 0
+    whiteboard_set: set[str] = set()
+    if variants:
+        vph = ",".join("?" for _ in variants)
+        try:
+            rows = execute_query_dict(
+                f"""SELECT r.id AS room_id, m.username
+                    FROM whiteboard_rooms r
+                    LEFT JOIN whiteboard_room_members m ON m.room_id=r.id
+                    WHERE r.grade=? AND r.class_name IN ({vph})
+                      AND r.created_at>=? AND r.created_at<=?""",
+                tuple([scope["grade"], *variants, window["start"], window["end"]]),
+            )
+            room_set = {int(r.get("room_id") or 0) for r in rows}
+            wb_students = {str(r.get("username") or "") for r in rows} & student_set
+            whiteboard_set = wb_students
+            whiteboard_rooms = len(room_set)
+            whiteboard_students = len(wb_students)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[课堂总结] 白板查询失败: %s", e)
+
+    # ── 代码练习 ──
+    code_submissions = code_students = code_accepted = 0
+    code_scores: list[float] = []
+    code_set: set[str] = set()
+    if student_set:
+        unames = list(student_set)[:900]
+        uph = ",".join("?" for _ in unames)
+        try:
+            rows = q_execute_query(
+                f"""SELECT student_username, status, score
+                    FROM code_submissions
+                    WHERE student_username IN ({uph})
+                      AND created_at>=? AND created_at<=?""",
+                tuple([*unames, window["start"], window["end"]]),
+            )
+            code_set = {str(r.get("student_username") or "") for r in rows if r.get("student_username")}
+            code_students = len(code_set)
+            code_submissions = len(rows)
+            code_accepted = sum(1 for r in rows if str(r.get("status")) == "accepted")
+            code_scores = [float(r.get("score") or 0) for r in rows if r.get("score") is not None]
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[课堂总结] 代码练习查询失败: %s", e)
+
     asked_students = {
         q["student_username"] for q in questions
         if q["student_username"] and q["student_username"] in student_set
     }
-    all_participants = quiz_participants | poll_participants | asked_students | discussion_participants
+    all_participants = (
+        quiz_participants | poll_participants | asked_students | discussion_participants
+        | pick_students | drill_students | ladder_set | quick_quiz_set
+        | whiteboard_set | code_set
+    )
 
     total_students = scope["total_students"]
     data = {
@@ -645,6 +813,30 @@ def build_class_activity_snapshot(
             sum(q["avg_score"] for q in quizzes) / len([q for q in quizzes if q["participants"] > 0]), 1
         ) if any(q["participants"] > 0 for q in quizzes) else 0,
         "pending_question_count": question_pending,
+        "pick_total": pick_total,
+        "pick_students": len(pick_students),
+        "pick_correct": pick_correct,
+        "pick_wrong": pick_wrong,
+        "pick_pending": pick_pending,
+        "drill_total": drill_total,
+        "drill_students": len(drill_students),
+        "drill_correct": drill_correct,
+        "drill_wrong": drill_wrong,
+        "drill_skip": drill_skip,
+        "ladder_runs": ladder_runs,
+        "ladder_students": len(ladder_set),
+        "ladder_avg_level": round(sum(ladder_levels) / len(ladder_levels), 1) if ladder_levels else 0,
+        "ladder_max_level": max(ladder_levels) if ladder_levels else 0,
+        "ladder_points": ladder_points,
+        "quick_quiz_rooms": quick_quiz_rooms,
+        "quick_quiz_students": quick_quiz_students,
+        "quick_quiz_avg_score": round(sum(quick_quiz_scores) / len(quick_quiz_scores), 1) if quick_quiz_scores else 0,
+        "whiteboard_rooms": whiteboard_rooms,
+        "whiteboard_students": whiteboard_students,
+        "code_submissions": code_submissions,
+        "code_students": code_students,
+        "code_accepted": code_accepted,
+        "code_avg_score": round(sum(code_scores) / len(code_scores), 1) if code_scores else 0,
     }
 
     quiz_lines_list = []
@@ -673,6 +865,37 @@ def build_class_activity_snapshot(
         f"- 《{d['title']}》: 本班{d['members']}人参与, {d['messages']}条消息 ({d['status']})"
         for d in discussions
     ) or "暂无本班分组讨论数据"
+
+    pick_lines = (
+        f"- 点名/抽人合计 {pick_total} 次, {len(pick_students)} 名学生被抽到; "
+        f"答对 {pick_correct} 次, 答错/失败 {pick_wrong} 次, 待判定 {pick_pending} 次"
+        if pick_total else "暂无点名/抽人数据"
+    )
+    drill_lines = (
+        f"- 课堂抽问 {drill_total} 次, {len(drill_students)} 名学生参与; "
+        f"答对 {drill_correct} 次, 答错 {drill_wrong} 次, 跳过 {drill_skip} 次"
+        if drill_total else "暂无课堂抽问数据"
+    )
+    ladder_lines = (
+        f"- 课堂闯关 {ladder_runs} 局, {len(ladder_set)} 名学生参与; "
+        f"平均到达第 {round(sum(ladder_levels) / len(ladder_levels), 1) if ladder_levels else 0} 关, "
+        f"最高第 {max(ladder_levels) if ladder_levels else 0} 关, 发放 {ladder_points} 积分"
+        if ladder_runs else "暂无课堂闯关数据"
+    )
+    quick_quiz_lines = (
+        f"- 知识抢答 {quick_quiz_rooms} 场, {quick_quiz_students} 名学生参与; "
+        f"平均得分 {round(sum(quick_quiz_scores) / len(quick_quiz_scores), 1) if quick_quiz_scores else 0}"
+        if quick_quiz_rooms else "暂无知识抢答数据"
+    )
+    whiteboard_lines = (
+        f"- 协作白板 {whiteboard_rooms} 场, {whiteboard_students} 名学生进入"
+        if whiteboard_rooms else "暂无协作白板数据"
+    )
+    code_lines = (
+        f"- 代码练习 {code_submissions} 次提交, {code_students} 名学生参与; "
+        f"通过 {code_accepted} 次, 平均得分 {round(sum(code_scores) / len(code_scores), 1) if code_scores else 0}"
+        if code_submissions else "暂无代码练习数据"
+    )
     return {
         "scope": scope,
         "window": window,
@@ -681,9 +904,29 @@ def build_class_activity_snapshot(
         "polls": polls,
         "questions": questions,
         "discussions": discussions,
-        "sources": quiz_sources + poll_sources + question_sources + discussion_sources,
+        "sources": (
+            quiz_sources + poll_sources + question_sources + discussion_sources
+            + ([{"type": "pick", "id": 0, "title": "点名/抽人",
+                 "created_at": "", "participants": len(pick_students)}] if pick_total else [])
+            + ([{"type": "drill", "id": 0, "title": "课堂抽问",
+                 "created_at": "", "participants": len(drill_students)}] if drill_total else [])
+            + ([{"type": "ladder", "id": 0, "title": "课堂闯关",
+                 "created_at": "", "participants": len(ladder_set)}] if ladder_runs else [])
+            + ([{"type": "quick_quiz", "id": 0, "title": "知识抢答",
+                 "created_at": "", "participants": quick_quiz_students}] if quick_quiz_rooms else [])
+            + ([{"type": "whiteboard", "id": 0, "title": "协作白板",
+                 "created_at": "", "participants": whiteboard_students}] if whiteboard_rooms else [])
+            + ([{"type": "code", "id": 0, "title": "代码练习",
+                 "created_at": "", "participants": code_students}] if code_submissions else [])
+        ),
         "quiz_lines": quiz_lines,
         "poll_lines": poll_lines,
         "question_lines": question_lines,
         "discussion_lines": discussion_lines,
+        "pick_lines": pick_lines,
+        "drill_lines": drill_lines,
+        "ladder_lines": ladder_lines,
+        "quick_quiz_lines": quick_quiz_lines,
+        "whiteboard_lines": whiteboard_lines,
+        "code_lines": code_lines,
     }

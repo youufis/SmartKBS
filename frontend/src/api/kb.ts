@@ -134,4 +134,10 @@ export const kbApi = {
   batchRemove: (ids: number[]) => apiClient.post('/api/kb/docs/batch-remove', { ids }).then(r => r.data),
   download: (id: number) =>
     apiClient.get(`/api/kb/docs/${id}/file`, { responseType: 'blob' }).then(r => r.data as Blob),
+  aiSummary: (id: number) =>
+    apiClient.get(`/api/kb/docs/${id}/ai-summary`).then(r => r.data),
+  generateAiSummary: (id: number) =>
+    apiClient.post(`/api/kb/docs/${id}/ai-summary`, null, { timeout: 120000 }).then(r => r.data),
+  saveAiSummary: (id: number, summary: string, tags: string[]) =>
+    apiClient.put(`/api/kb/docs/${id}/ai-summary`, { summary, tags }).then(r => r.data),
 }

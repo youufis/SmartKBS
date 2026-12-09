@@ -6,6 +6,7 @@
 - login_logs       180 天
 - resource_view_logs 365 天
 - notifications     90 天(仅已读, 未读永不清理)
+- ai_reports        90 天(AI 只读报告正文与导出元数据)
 """
 import re as _re
 import threading
@@ -60,6 +61,9 @@ _ITEMS = [
     ("login_logs", ("login_time",), 180, ""),
     ("resource_view_logs", ("viewed_at",), 365, ""),
     ("notifications", ("created_at",), 90, "is_read=1"),
+    # AI 只读报告：表由 ai_report_cache 首次生成时懒创建，不存在时 _pick_col 自动跳过
+    ("ai_reports", ("created_at",), 90,
+     "kind IN ('participation_report','supervision_report','resource_usage_report','notification_summary')"),
 ]
 
 

@@ -250,6 +250,16 @@
         "student": "学生",
         "username": "用户名",
         "viewCount": "查看次数"
+      },
+      "aiReport": {
+        "btn": "AI 使用诊断",
+        "title": "{{scope}} 资源使用诊断",
+        "defaultScope": "当前范围",
+        "period": "统计周期：近 {{days}} 天",
+        "generating": "AI 正在分析资源浏览数据…",
+        "empty": "该范围内没有可统计的共享资源",
+        "failed": "生成失败，请稍后重试",
+        "stillRunning": "后台仍在生成，稍后重新打开即可查看"
       }
     },
     "studentSearchPh": "搜索学生姓名 / 学号 / 班级",
@@ -366,7 +376,17 @@
       },
       "failed": "请求失败，请稍后重试"
     },
-    "tabExplore": "探索画布"
+    "tabExplore": "探索画布",
+    "aiReport": {
+      "btn": "AI 督导简报",
+      "title": "{{scope}} 活动督导简报",
+      "defaultScope": "当前范围",
+      "period": "统计周期：近 {{days}} 天",
+      "generating": "AI 正在分析活动完成情况…",
+      "empty": "该筛选范围内没有可统计的活动",
+      "failed": "生成失败，请稍后重试",
+      "stillRunning": "后台仍在生成，稍后重新打开即可查看"
+    }
   },
   "analytics": {
     "title": "AI 学情分析",
@@ -930,5 +950,14 @@
   "quote": {
     "title": "每日一句",
     "swap": "换一句"
-  }
+  },
+  "scAiCitation": "AI 颁奖词",
+  "scAiCitationGenerate": "AI 生成颁奖词",
+  "scAiCitationRegenerate": "重新生成",
+  "scAiCitationEdit": "编辑",
+  "scAiCitationSave": "保存",
+  "scAiCitationCancel": "取消",
+  "scAiCitationSaved": "颁奖词已保存",
+  "scAiCitationFailed": "生成失败，请稍后重试",
+  "scAiCitationPlaceholder": "在此修改颁奖词（最多 200 字）"
 }

@@ -7,11 +7,11 @@
 > It covers the five tracks **teach · learn · practise · assess · manage**, with one chapter per track across the 54 feature areas and 60+ capabilities:
 >
 > - 🏠 **Entry · Home and To-Dos** — role-aware dashboard, student task list (multi-facet filters · views · focus mode), always-visible lesson checklist, global platform guide (Kai · find features · how-to · one-click jump)
-> - 🧑‍🏫 **Teach · Teaching and Resources** — course syllabus (five-level tree · three view modes), AI lesson cast, AI podcast, AI interactive classroom (OpenMAIC cloud engine · multi-agent lessons · lesson materials · cloud import), AI teaching assistant (teaching snapshot), smart question bank (generate / extract / manual entry / id link · cross-subject formula and chemical-equation rendering), deterministic figure rendering (function graphs / charts / geometry) with tag maintenance, online exams (AI exam creation · pre-publish checklist · zero-attempt unpublish · per-student question & option shuffling), paper composing with Word export (native formulas, no dropped questions), AI resource recommendations, AI-generated HTML resources (2D canvas / 3D interactive scenes), resource centre and management (tree table · filters · bulk delete), file centre (bulk delete), local library (standalone knowledge base)
+> - 🧑‍🏫 **Teach · Teaching and Resources** — course syllabus (five-level tree · three view modes), AI lesson cast, AI podcast, AI interactive classroom (OpenMAIC cloud engine · multi-agent lessons · lesson materials · cloud import), AI teaching assistant (teaching snapshot), smart question bank (generate / extract / manual entry / id link · cross-subject formula and chemical-equation rendering), deterministic figure rendering (function graphs / charts / geometry) with tag maintenance, online exams (AI exam creation · pre-publish checklist · zero-attempt unpublish · per-student question & option shuffling), paper composing with Word export (native formulas, no dropped questions), AI resource recommendations, AI-generated HTML resources (2D canvas / 3D interactive scenes), resource centre and management (tree table · filters · bulk delete), file centre (bulk delete), local library (standalone knowledge base · AI summary & tags)
 > - 🎓 **Learn · Learning and Practice** — AI knowledge Q&A, AI learning companion (profile · memory · care), explore canvas (AI-powered infinite canvas), course exercises, targeted practice (AI-graded subjective answers · roster reminders), wrong-answer review, daily picks and trending news, code practice
 > - 🎪 **Practise · Classroom Activities** — class quiz (AI-graded subjective answers · manual re-grading · pick from question bank), classroom voting, question management, class drill, class ladder, buzzer rounds, group discussions, collaborative whiteboard, smart roll call and attendance, knowledge quests, assignments (chat / files, AI grading, expected roster & reminders), lesson checklist (four states · modal editor · evidence-based completion · AI checkpoints · scores · progress matrix)
-> - 📊 **Assess · Analytics and Motivation** — AI learning analytics, AI class summary, teaching briefing, progress and activity monitoring, data export, growth portfolio and the AI portrait, plus 12-level titles, achievement badges and the automatic points engine
-> - ⚙️ **Manage · System Management** — users and permissions (CSV import in seconds · grade promotion & graduation archive by class of), announcements, notification centre, AI skill management, system configuration (cloud/local dual engine + briefing policy + log rotation), online incremental upgrade, multi-theme appearance
+> - 📊 **Assess · Analytics and Motivation** — AI learning analytics, AI class summary (all activities), AI class reports (participation / supervision / resources), teaching briefing, progress and activity monitoring, data export, growth portfolio and the AI portrait, hall of glory (AI citations), plus 12-level titles, achievement badges and the automatic points engine
+> - ⚙️ **Manage · System Management** — users and permissions (CSV import in seconds · grade promotion & graduation archive by class of), announcements, notification centre (AI summary), AI skill management, system configuration (cloud/local dual engine + briefing policy + log rotation), online incremental upgrade, multi-theme appearance
 >
 > SSE streaming and WebSocket channels carry classroom concurrency. AI runs on Alibaba Cloud DashScope (Qwen / Wanxiang), DeepSeek or a local Ollama engine, switchable across cloud / hybrid / local tiers; every byte of data stays in local SQLite files and local directories, so the platform can run fully offline.
 
@@ -34,6 +34,9 @@
 > 📌 **Highlights of V9.4.0** (outline · grouped by feature)
 >
 > - 🤖 **AI exam creation & composing**: build an editable template from subject and knowledge points, generate requirements with AI, preview then create and compose in one go; templates carry into the wizard, with settings aligned to manual creation and clearer type quotas, difficulty and bank relevance
+> - 📊 **AI class reports**: participation report, supervision brief and resource usage diagnosis; read-only generation, cache and Word export
+> - 🧠 **AI class summary expanded**: covers roll call, class questioning, ladder, quick quiz, whiteboard and code practice
+> - 🔔 **Content assistance**: notification summary, library document summary & tags, hall-of-glory AI citations
 > - 📌 **Four-state checklists**: draft → prepared → teaching → ended; ending archives automatically with a 30-day make-up window; reopening keeps records or starts fresh (reset)
 > - 🧩 **Authoring & just-in-time prep**: stage-based planning, centered modal, drag and multi-select; knowledge-point tools generate courseware / practice in place, with subject templates and audit
 > - ✅ **Evidence-based completion**: HTML / files judged by active time, reading depth and media progress; notes and links need 15 seconds of dwell / open time
@@ -140,11 +143,11 @@ The six chapters map one-to-one onto the tracks listed in the preface (🏠 Entr
 | Track | Chapter | Covers | Areas |
 | --- | --- | --- | :---: |
 | 🏠 Entry | [Home and To-Dos](#ch-home) | Role-aware dashboard, aggregated student to-dos | 2 |
-| 🧑‍🏫 Teach | [Teaching and Resources](#ch-teach) | Course syllabus (drag-to-order subjects and courses), AI lesson cast, AI interactive classroom (OpenMAIC cloud engine · materials · cloud import · archive export), AI podcast, AI teaching assistant (teaching snapshot · structured output), question bank management (generate / extract / manual entry / id link · cross-subject formulas · figure management) and tag maintenance (with recycle bin), exam publishing (AI exam creation · per-student shuffling · pre-publish checklist), smart paper generation and Word export (with figures), AI teaching resource recommendations, AI-generated HTML resources (2D / 3D scenes), resource centre, resource management (tree table · filters · bulk delete · in-app preview), file centre (bulk delete · in-app preview), local library | 14 |
+| 🧑‍🏫 Teach | [Teaching and Resources](#ch-teach) | Course syllabus (drag-to-order subjects and courses), AI lesson cast, AI interactive classroom (OpenMAIC cloud engine · materials · cloud import · archive export), AI podcast, AI teaching assistant (teaching snapshot · structured output), question bank management (generate / extract / manual entry / id link · cross-subject formulas · figure management) and tag maintenance (with recycle bin), exam publishing (AI exam creation · per-student shuffling · pre-publish checklist), smart paper generation and Word export (with figures), AI teaching resource recommendations, AI-generated HTML resources (2D / 3D scenes), resource centre, resource management (tree table · filters · bulk delete · in-app preview), file centre (bulk delete · in-app preview), local library (AI summary & tags) | 14 |
 | 🎓 Learn | [Learning and Practice](#ch-learn) | AI chat, AI companion (profile · long-term memory · care), explore canvas, course exercises, targeted practice, wrong-answer review, daily picks and news, code practice | 8 |
 | 🎪 Practise | [Classroom Activities](#ch-practice) | Class quiz, voting, questions, class drill, class ladder, buzzer rounds, discussions, whiteboard, attendance and roll call, assignments (chat / files), knowledge quests, lesson checklist (four states · modal editor · evidence-based completion · AI checkpoints · scores · progress) | 10 |
-| 📊 Assess | [Analytics and Motivation](#ch-assess) | Learning analytics, class summary, teaching briefing, progress, activity monitoring, view tracking, exports, points, classroom points, hall of glory, growth portfolio, My portrait | 12 |
-| ⚙️ Manage | [System Management](#ch-manage) | Users (incl. grade promotion & graduation archive by class of), announcements, configuration (cloud/local dual engine · external engine plugins), skills, notifications, upgrade, about, other services | 8 |
+| 📊 Assess | [Analytics and Motivation](#ch-assess) | Learning analytics, class summary (all activities), AI class reports (participation / supervision / resources), teaching briefing, progress, activity monitoring, view tracking, exports, points, classroom points, hall of glory (AI citations), growth portfolio, My portrait | 12 |
+| ⚙️ Manage | [System Management](#ch-manage) | Users (incl. grade promotion & graduation archive by class of), announcements, configuration (cloud/local dual engine · external engine plugins), skills, notifications (AI summary), upgrade, about, other services | 8 |
 
 > The **permission note** at the end of each section states which roles can reach that feature; the full matrix is in the [Permissions Overview](#permissions).
 
@@ -490,6 +493,7 @@ A knowledge-base module fully independent from the File Center / Resource Center
 - Position in the chain: cloud Bailian KB → local library → direct LLM
 - Backup: originals and index are part of full backups; vectors can be rebuilt from the originals
 - Visible state: the shared status chips show which chain and model are active
+- **🤖 AI summary & tags**: generate a 150–250 character summary and 3–6 tags from document chunks; teachers review and save; originals and retrieval index are untouched
 
 ## Learning and Practice
 
@@ -788,8 +792,11 @@ Integrated smart roll call + attendance statistics management:
 - **📝 Attendance Records**: Automatically records each login time, IP, browser information
 - **📅 History Tracking**: Complete login history records
 - **👁️ Permission Control**: Teachers view only their own class, Admin can view all
+- **🤖 AI participation report**: summarise platform logins, pick records and roll-call results for a class and time window; regenerate and export to Word
 
 > **Available to Admin and Teacher**
+>
+> ℹ️ The report measures platform login/participation, not classroom attendance; it always says "not logged in / logged in less", never "absent".
 
 ---
 
@@ -967,6 +974,7 @@ Teachers view completion status of various teaching activities:
 - **📊 Score Overview**: Brief scores and statistics
 - **🔍 Multi-Dimensional Filtering**: Filter by activity name, grade, class
 - **📥 Data Export**
+- **🤖 AI supervision brief**: summarise completion rates, risk activities and students with concentrated missing work for the current filter; regenerate and export to Word
 
 > **Available to Teacher and Admin**
 
@@ -997,6 +1005,7 @@ Tracks student viewing of HTML and download resources:
 - **👤 Student Details**: Resource viewing details per student
 - **📚 Knowledge Point Binding**: View resource access by course knowledge point
 - **🏆 Points Reward**: First viewing of shared resources automatically rewards 1 point
+- **🤖 AI usage diagnosis**: generate a resource usage report for the selected period and course/knowledge point, listing cold resources, low-reach resources, stale resources and knowledge-point gaps; regenerate and export to Word
 
 > **Available to Teacher and Admin**
 
@@ -1099,6 +1108,7 @@ Integrated student achievement display page, bringing together points, titles, b
 - **🔍 Multi-Dimensional Filtering**: Search by grade/class/name, supports multi-dimension sorting (points/title level/likes/views)
 - **👨‍🏫 Teacher Management**: Permission control by teaching grade/class, supports batch generate/refresh/delete
 - **🔄 Auto Sync**: Each generation automatically pulls latest points, title, and badge data
+- **🤖 AI citation**: teachers can generate a citation for one card, review/edit and save it; shown on the card and detail view
 
 > **All users can view; Teacher/Admin can manage**
 
@@ -1245,6 +1255,7 @@ Real-time message notification system:
   - Version update notifications
   - Submission grading completed
 - ⚙️ Notification types can be enabled/disabled in System Configuration
+- **🤖 AI summary**: summarise the last 7/30 days into "today / worth knowing / ignorable"; read-only and does not change read state
 
 > **Available to all logged-in users**
 
@@ -1289,6 +1300,14 @@ Git-based online incremental upgrade system:
 ## Changelog
 
 Current version **9.4.0**. Only changes a reader can notice are listed; per-commit detail lives in the git history. Everything up to v9.2.0 is merged into one section below.
+
+### 2026-12-09 · AI assistance & generation
+
+**📊 Reports and content**
+
+- 📊 **AI class reports**: participation report, supervision brief and resource usage diagnosis; read-only generation, cache and Word export
+- 🧠 **AI class summary**: now covers roll call, class questioning, ladder, quick quiz, whiteboard and code practice; the UI label remains "AI class summary"
+- 🔔 **Content assistance**: notification summary, library document summary & tags, hall-of-glory AI citations, all reviewed by teachers
 
 ### v9.4.0
 

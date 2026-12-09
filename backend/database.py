@@ -2885,6 +2885,12 @@ def init_db():
             except sqlite3.OperationalError:
                 pass
 
+            # AI 颁奖词（教师生成后复核保存；空串=未生成）
+            try:
+                c.execute("ALTER TABLE student_showcase ADD COLUMN ai_citation TEXT DEFAULT ''")
+            except sqlite3.OperationalError:
+                pass
+
             # ── 展示卡点赞表 ──
             c.execute("""CREATE TABLE IF NOT EXISTS showcase_likes (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,

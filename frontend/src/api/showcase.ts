@@ -80,6 +80,8 @@ export interface ShowcaseCard {
   school_total?: number | null;
   /** S2: 服务端按"名次展示策略"算好的开关 —— 低分保护只在这一处决定 */
   rank_show?: boolean;
+  /** AI 颁奖词（教师生成并复核保存后展示） */
+  ai_citation?: string;
 }
 
 export interface ShowcaseListResponse {
@@ -165,4 +167,15 @@ export async function getThemes(): Promise<ThemesResponse> {
 /** 更新展示卡主题 */
 export async function updateShowcaseTheme(id: number, theme: string): Promise<void> {
   await apiClient.put(`/api/showcase/${id}/theme`, { theme });
+}
+
+/** AI 生成颁奖词（不保存，返回文本供教师复核） */
+export async function generateShowcaseCitation(id: number): Promise<{ citation: string }> {
+  const { data } = await apiClient.post(`/api/showcase/${id}/ai-citation`, null, { timeout: 120000 })
+  return data
+}
+
+/** 保存教师复核后的颁奖词 */
+export async function saveShowcaseCitation(id: number, citation: string): Promise<void> {
+  await apiClient.put(`/api/showcase/${id}/citation`, { citation })
 }

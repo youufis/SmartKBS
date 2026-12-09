@@ -250,6 +250,16 @@
         "student": "Student",
         "username": "Username",
         "viewCount": "View Count"
+      },
+      "aiReport": {
+        "btn": "AI usage diagnosis",
+        "title": "{{scope}} resource usage diagnosis",
+        "defaultScope": "Current scope",
+        "period": "Period: last {{days}} days",
+        "generating": "AI is analyzing resource views…",
+        "empty": "No shared resources to analyze in this range",
+        "failed": "Generation failed, please retry later",
+        "stillRunning": "Still running in the background; reopen later to view it"
       }
     },
     "studentSearchPh": "Search student name / ID / class",
@@ -366,7 +376,17 @@
       },
       "failed": "Request failed, please try again later"
     },
-    "tabExplore": "Explore Canvas"
+    "tabExplore": "Explore Canvas",
+    "aiReport": {
+      "btn": "AI supervision brief",
+      "title": "{{scope}} activity supervision brief",
+      "defaultScope": "Current scope",
+      "period": "Period: last {{days}} days",
+      "generating": "AI is analyzing activity completion…",
+      "empty": "No activities to analyze in this filter",
+      "failed": "Generation failed, please retry later",
+      "stillRunning": "Still running in the background; reopen later to view it"
+    }
   },
   "analytics": {
     "title": "AI Learning Analytics",
@@ -930,5 +950,14 @@
   "quote": {
     "title": "Quote of the Day",
     "swap": "Shuffle"
-  }
+  },
+  "scAiCitation": "AI citation",
+  "scAiCitationGenerate": "Generate citation",
+  "scAiCitationRegenerate": "Regenerate",
+  "scAiCitationEdit": "Edit",
+  "scAiCitationSave": "Save",
+  "scAiCitationCancel": "Cancel",
+  "scAiCitationSaved": "Citation saved",
+  "scAiCitationFailed": "Generation failed, please retry later",
+  "scAiCitationPlaceholder": "Edit the citation here (max 200 characters)"
 }

@@ -1,7 +1,10 @@
 import { useTranslation } from 'react-i18next'
-import React from 'react'
-import { Modal, Tag, Typography, Divider, Descriptions } from 'antd'
-import { EyeOutlined } from '@ant-design/icons'
+import React, { useEffect, useState } from 'react'
+import { Button, Descriptions, Divider, Input, Modal, Space, Tag, Typography } from 'antd'
+import { EditOutlined, EyeOutlined, ReloadOutlined, RobotOutlined, SaveOutlined } from '@ant-design/icons'
+import { message } from '../../utils/feedback'
+import { useAuthStore } from '../../stores/authStore'
+import { generateShowcaseCitation, saveShowcaseCitation } from '../../api/showcase'
 import type { ShowcaseCard } from '../../api/showcase'
 import LikeButton from './LikeButton'
 
@@ -19,10 +22,56 @@ interface Props {
   open: boolean;
   onClose: () => void;
   onLikeChange: (id: number, liked: boolean, count: number) => void;
+  onCitationChange?: (id: number, citation: string) => void;
 }
 
-const ShowcasePreviewModal: React.FC<Props> = ({ card, open, onClose, onLikeChange }) => {
+const ShowcasePreviewModal: React.FC<Props> = ({ card, open, onClose, onLikeChange, onCitationChange }) => {
   const { t } = useTranslation('dashboard')
+  const user = useAuthStore((s) => s.user)
+  const isTeacher = user?.role === 'admin' || user?.role === 'teacher'
+  const [citation, setCitation] = useState(card?.ai_citation || '')
+  const [draft, setDraft] = useState(card?.ai_citation || '')
+  const [editing, setEditing] = useState(false)
+  const [genLoading, setGenLoading] = useState(false)
+  const [saveLoading, setSaveLoading] = useState(false)
+
+  useEffect(() => {
+    setCitation(card?.ai_citation || '')
+    setDraft(card?.ai_citation || '')
+    setEditing(false)
+  }, [card?.id, card?.ai_citation])
+
+  const handleGenerate = async () => {
+    if (!card) return
+    setGenLoading(true)
+    try {
+      const res = await generateShowcaseCitation(card.id)
+      setDraft(res.citation || '')
+      setEditing(true)
+    } catch (e: any) {
+      message.error(String(e?.response?.data?.detail || t('scAiCitationFailed')))
+    } finally {
+      setGenLoading(false)
+    }
+  }
+
+  const handleSave = async () => {
+    if (!card) return
+    setSaveLoading(true)
+    try {
+      await saveShowcaseCitation(card.id, draft)
+      const text = draft.trim()
+      setCitation(text)
+      onCitationChange?.(card.id, text)
+      setEditing(false)
+      message.success(t('scAiCitationSaved'))
+    } catch (e: any) {
+      message.error(String(e?.response?.data?.detail || t('scAiCitationFailed')))
+    } finally {
+      setSaveLoading(false)
+    }
+  }
+
   if (!card) return null
   const { snapshot_data } = card
   if (!snapshot_data) return null
@@ -52,6 +101,51 @@ const ShowcasePreviewModal: React.FC<Props> = ({ card, open, onClose, onLikeChan
           {card.grade} · {card.class_name || card.snapshot_data?.student_info?.class}
         </div>
       </div>
+
+      {(citation || isTeacher) && (
+        <div style={{ marginBottom: 14, padding: '10px 12px', borderRadius: 10, background: 'rgba(250,173,20,0.08)', border: '1px dashed rgba(250,173,20,0.45)' }}>
+          <div style={{ fontSize: 12, fontWeight: 600, color: '#ad6800', marginBottom: 6 }}>
+            🏅 {t('scAiCitation')}
+          </div>
+          {editing ? (
+            <>
+              <Input.TextArea
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                maxLength={200}
+                autoSize={{ minRows: 2, maxRows: 5 }}
+                placeholder={t('scAiCitationPlaceholder')}
+              />
+              <Space style={{ marginTop: 8 }}>
+                <Button type="primary" size="small" icon={<SaveOutlined />} loading={saveLoading} onClick={handleSave}>
+                  {t('scAiCitationSave')}
+                </Button>
+                <Button size="small" onClick={() => { setDraft(citation); setEditing(false) }}>
+                  {t('scAiCitationCancel')}
+                </Button>
+              </Space>
+            </>
+          ) : citation ? (
+            <>
+              <div style={{ fontSize: 14, lineHeight: 1.7, color: '#614700' }}>“{citation}”</div>
+              {isTeacher && (
+                <Space style={{ marginTop: 6 }}>
+                  <Button size="small" icon={<EditOutlined />} onClick={() => { setDraft(citation); setEditing(true) }}>
+                    {t('scAiCitationEdit')}
+                  </Button>
+                  <Button size="small" icon={<ReloadOutlined />} loading={genLoading} onClick={handleGenerate}>
+                    {t('scAiCitationRegenerate')}
+                  </Button>
+                </Space>
+              )}
+            </>
+          ) : (
+            <Button size="small" icon={<RobotOutlined />} loading={genLoading} onClick={handleGenerate}>
+              {t('scAiCitationGenerate')}
+            </Button>
+          )}
+        </div>
+      )}
 
       <Descriptions column={2} size="small" bordered>
         <Descriptions.Item label={t('scTotalPoints')} span={2}>

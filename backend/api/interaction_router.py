@@ -3823,7 +3823,11 @@ async def ai_class_summary(
     )
     stats = snapshot["data"]
     student_count = stats["student_count"]
-    if not any(stats[k] for k in ("quiz_count", "poll_count", "question_count", "discussion_count")):
+    if not any(stats[k] for k in (
+        "quiz_count", "poll_count", "question_count", "discussion_count",
+        "pick_total", "drill_total", "ladder_runs", "quick_quiz_rooms",
+        "whiteboard_rooms", "code_submissions",
+    )):
         return {
             "task_id": None,
             "empty": True,
@@ -3851,6 +3855,12 @@ async def ai_class_summary(
     _poll_data = snapshot["poll_lines"]
     _question_data = snapshot["question_lines"]
     _discussion_data = snapshot["discussion_lines"]
+    _pick_data = snapshot["pick_lines"]
+    _drill_data = snapshot["drill_lines"]
+    _ladder_data = snapshot["ladder_lines"]
+    _quick_quiz_data = snapshot["quick_quiz_lines"]
+    _whiteboard_data = snapshot["whiteboard_lines"]
+    _code_data = snapshot["code_lines"]
     _scope_key = (
         f"cs:{query_teacher}:{grade}:{cls}:{subject}:"
         f"{snapshot['window']['start']}:{snapshot['window']['end']}"
@@ -3879,6 +3889,12 @@ async def ai_class_summary(
             poll_data=_safe(_poll_data),
             question_data=_safe(_question_data),
             discussion_data=_safe(_discussion_data),
+            pick_data=_safe(_pick_data),
+            drill_data=_safe(_drill_data),
+            ladder_data=_safe(_ladder_data),
+            quick_quiz_data=_safe(_quick_quiz_data),
+            whiteboard_data=_safe(_whiteboard_data),
+            code_data=_safe(_code_data),
         )
         prompt = apply_skills(prompt, "quiz")
 

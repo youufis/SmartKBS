@@ -224,6 +224,10 @@ const ShowcaseCard: React.FC<Props> = ({ card, onLikeChange, onClick, onThemeCha
           <div className="student-class">{card.grade} · {card.class_name || card.snapshot_data?.student_info?.class}</div>
         </div>
 
+        {card.ai_citation && (
+          <div className="showcase-citation-card">“{card.ai_citation}”</div>
+        )}
+
         {/* 积分星级 */}
         <div className="showcase-points">
           <div className="stars">

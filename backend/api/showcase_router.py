@@ -82,6 +82,10 @@ class ThemeUpdateRequest(BaseModel):
     theme: str  # theme key
 
 
+class CitationUpdateRequest(BaseModel):
+    citation: str
+
+
 # ── 手动刷新频控（与新闻手动抓取同一套路，防止刷接口）──
 
 MANUAL_REFRESH_MIN_INTERVAL = 5      # 秒：同一用户点「刷新」的最小间隔
@@ -371,6 +375,8 @@ def _format_showcase_row(row: tuple) -> dict[str, Any]:
         "batch_id": row[9],
         "generated_at": row[10],
         "updated_at": row[11],
+        "ai_citation": (row[13] if len(row) > 13
+                         else (row[12] if len(row) > 12 else "")) or "",
         # 补充字段
         "student_name": snapshot.get("student_info", {}).get("name", row[1]),
         "grade": snapshot.get("student_info", {}).get("grade", ""),
@@ -536,7 +542,8 @@ async def list_showcase(
         SELECT sc.id, sc.student_username, sc.generated_by,
                sc.snapshot_data, sc.theme_style, sc.like_count, sc.view_count,
                sc.is_active, sc.sort_order, sc.batch_id, sc.generated_at, sc.updated_at,
-               COALESCE(stp.total_points, 0)
+               COALESCE(stp.total_points, 0),
+               COALESCE(sc.ai_citation, '')
         FROM student_showcase sc
         JOIN users u ON sc.student_username = u.username
         LEFT JOIN student_total_points stp ON stp.student_username = sc.student_username
@@ -571,7 +578,7 @@ async def get_showcase_detail(
     rows = execute_query(
         """SELECT id, student_username, generated_by, snapshot_data, theme_style,
                   like_count, view_count, is_active, sort_order, batch_id,
-                  generated_at, updated_at
+                  generated_at, updated_at, COALESCE(ai_citation, '')
            FROM student_showcase WHERE id=?""",
         (showcase_id,),
     )
@@ -784,3 +791,115 @@ async def update_theme(showcase_id: int, request: Request, body: ThemeUpdateRequ
 
     logger.info(f"展示卡主题更新: id={showcase_id}, theme={theme}, operator={username}")
     return {"message": f"主题已更新为「{PRESET_THEMES[theme]['name']}」"}
+
+
+# ═══════════════════════════════════════════════════════════
+# AI 颁奖词（教师生成 → 可编辑 → 保存后展示）
+# ═══════════════════════════════════════════════════════════
+
+@router.post("/showcase/{showcase_id}/ai-citation", summary="AI 生成颁奖词（教师复核）")
+async def generate_showcase_citation(showcase_id: int, request: Request):
+    user = get_current_user(request)
+    role = int(user.get("role", 2))
+    if role not in (0, 1):
+        raise HTTPException(status_code=403, detail="仅教师和管理员可生成颁奖词")
+
+    scoped = _card_rows_with_scope([showcase_id]).get(showcase_id)
+    if not scoped:
+        raise HTTPException(status_code=404, detail="展示卡不存在")
+    _assert_can_manage_card(user, scoped)
+
+    rows = execute_query(
+        "SELECT snapshot_data, student_username FROM student_showcase WHERE id=?",
+        (showcase_id,),
+    )
+    if not rows:
+        raise HTTPException(status_code=404, detail="展示卡不存在")
+    try:
+        snap = json.loads(rows[0][0]) if isinstance(rows[0][0], str) else {}
+    except Exception:
+        snap = {}
+    if not isinstance(snap, dict):
+        snap = {}
+    student_username = str(rows[0][1] or scoped.get("student_username") or "")
+
+    meta = _batch_card_meta([student_username]).get(student_username, {}) if student_username else {}
+    grade = str(meta.get("grade") or scoped.get("grade") or "")
+    cls = str(meta.get("class") or scoped.get("class") or "")
+
+    try:
+        live_points = int(get_student_total(student_username) or 0)
+    except Exception:
+        live_points = int(snap.get("total_points") or 0)
+    try:
+        honor = _live_honor_block(student_username, live_points)
+    except Exception:
+        honor = {}
+    main = honor.get("main_title") or snap.get("main_title") or {}
+    subjects = honor.get("subject_titles") or snap.get("subject_titles") or []
+    badges = [b for b in (honor.get("badges") or snap.get("badges") or []) if b.get("unlocked")][:4]
+    subject_text = "、".join(
+        f"{s.get('subject') or ''}{s.get('name') or ''}".strip() for s in subjects[:3]
+    ) or "无"
+    badge_text = "、".join(str(b.get("name") or "") for b in badges if b.get("name")) or "无"
+    week_gain = int(meta.get("week_gain") or 0)
+    class_rank = meta.get("class_rank") if meta.get("rank_show") else None
+    rank_line = f"- 本班名次：第 {class_rank} 名" if class_rank else "- 本班名次：不展示"
+
+    from backend.api.chat_router import get_api_keys
+    api_key, _ = get_api_keys("")
+    if not api_key:
+        raise HTTPException(status_code=400, detail="AI 功能不可用：请管理员在系统配置中填写 API Key")
+
+    from backend.ai_budget import budget
+    from backend.api.ai_service import call_ai_async
+    from backend.prompts import build_ai_role
+    from backend.prompts.showcase_citation import SHOWCASE_CITATION_PROMPT
+
+    ai_role = build_ai_role(grade=grade, style="擅长写颁奖词的")
+    prompt = f"{ai_role}\n\n" + SHOWCASE_CITATION_PROMPT.format(
+        name=str(meta.get("name") or snap.get("student_info", {}).get("name") or student_username),
+        grade=grade,
+        cls=cls,
+        points=int(honor.get("total_points") or live_points or 0),
+        title_level=int(main.get("level") or 0),
+        title_name=str(main.get("name") or ""),
+        subject_titles=subject_text,
+        badges=badge_text,
+        week_gain=week_gain,
+        class_rank_line=rank_line,
+    )
+    text = await call_ai_async(
+        prompt, api_key, use_kb=False,
+        max_tokens=budget("showcase_citation"), temperature=0.7,
+    )
+    citation = " ".join(str(text or "").split()).strip().strip('"“”')
+    if not citation:
+        raise HTTPException(status_code=502, detail="AI 没有返回有效颁奖词，请重试")
+    if len(citation) > 200:
+        citation = citation[:200]
+    return {"citation": citation, "model": "current"}
+
+
+@router.put("/showcase/{showcase_id}/citation", summary="保存/修改颁奖词")
+def save_showcase_citation(showcase_id: int, request: Request, body: CitationUpdateRequest):
+    user = get_current_user(request)
+    role = int(user.get("role", 2))
+    if role not in (0, 1):
+        raise HTTPException(status_code=403, detail="仅教师和管理员可保存颁奖词")
+
+    scoped = _card_rows_with_scope([showcase_id]).get(showcase_id)
+    if not scoped:
+        raise HTTPException(status_code=404, detail="展示卡不存在")
+    _assert_can_manage_card(user, scoped)
+
+    citation = " ".join(str(body.citation or "").split()).strip()
+    if len(citation) > 200:
+        raise HTTPException(status_code=400, detail="颁奖词不能超过 200 字")
+
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    execute_insert_update(
+        "UPDATE student_showcase SET ai_citation=?, updated_at=? WHERE id=?",
+        (citation, now_str, showcase_id),
+    )
+    return {"citation": citation}

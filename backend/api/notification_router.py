@@ -936,3 +936,90 @@ async def announcement_read_users(announcement_id: int, request: Request):
             for r in rows
         ],
     }
+
+
+# ═══════════════════════════════════════════════════════════
+# AI 通知摘要（只读；不改变已读状态）
+# ═══════════════════════════════════════════════════════════
+
+@router.get("/ai-summary", summary="AI 生成通知摘要")
+async def ai_notification_summary(
+    request: Request,
+    days: int = Query(7, ge=1, le=30, description="统计天数"),
+    unread_only: bool = Query(False, description="仅未读"),
+    refresh: int = Query(0, ge=0, le=1, description="1=强制重新生成"),
+):
+    user = get_current_user(request)
+    username = user["username"]
+    if not username:
+        raise HTTPException(status_code=401, detail="未登录")
+
+    scope_key = f"notif:v1:{username}:{days}:{1 if unread_only else 0}"
+
+    from backend.ai_task_util import cached_report
+    if not refresh:
+        cached = cached_report("notification_summary", scope_key, max_age_hours=0.5)
+        if cached:
+            meta = cached.get("meta") or {}
+            return {
+                "cached": True,
+                "report": cached.get("content") or "",
+                "report_id": cached.get("id"),
+                "generated_at": cached.get("created_at") or "",
+                "summary": meta.get("summary") or {},
+                "sources": meta.get("sources") or [],
+            }
+
+    from backend.notification_summary_service import build_notification_snapshot
+    snap = build_notification_snapshot(username, days, unread_only)
+    if int(snap["total"]) <= 0:
+        return {
+            "empty": True,
+            "message": "这段时间没有符合条件的通知",
+            "summary": {"total": 0, "unread": 0},
+        }
+
+    type_lines = "\n".join(
+        f"{x['label']}：{x['count']} 条（未读 {x['unread']}）" for x in snap["by_type"]
+    ) or "（无）"
+    item_lines = "\n".join(
+        f"{x['created_at'][:16]}｜{x['type_label']}｜{'未读' if not x['is_read'] else '已读'}｜"
+        f"{x['title']}｜{x['content']}"
+        for x in snap["items"]
+    ) or "（无）"
+
+    summary = {"total": snap["total"], "unread": snap["unread"]}
+
+    from backend.ai_budget import budget
+    from backend.prompts import build_ai_role
+    from backend.prompts.notification_summary import NOTIFICATION_SUMMARY_PROMPT
+
+    ai_role = build_ai_role(role_type="assistant", style="善于做信息归纳的")
+    prompt = f"{ai_role}\n\n" + NOTIFICATION_SUMMARY_PROMPT.format(
+        days=days,
+        total=snap["total"],
+        unread=snap["unread"],
+        type_lines=type_lines,
+        item_lines=item_lines,
+    )
+
+    from backend.ai_task_util import submit_report_task
+    task_id = await submit_report_task(
+        description="AI 通知摘要",
+        prompt=prompt,
+        dedupe_key=scope_key,
+        cache_kind="notification_summary",
+        cache_scope=scope_key,
+        created_by=username,
+        max_concurrent=2,
+        max_tokens=budget("notification_summary"),
+        temperature=0.2,
+        reuse_completed=not bool(refresh),
+        cache_meta={"summary": summary, "sources": snap["sources"]},
+    )
+    return {
+        "cached": False,
+        "task_id": task_id,
+        "summary": summary,
+        "sources": snap["sources"],
+    }

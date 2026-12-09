@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import PageHeader from '../components/PageHeader'
-import { Card, Tag, Typography, Button, Space, Empty, Spin, Pagination, Popconfirm, Segmented, Tabs, Checkbox, theme, Tooltip } from 'antd'
+import { Card, Tag, Typography, Button, Space, Empty, Spin, Pagination, Popconfirm, Segmented, Tabs, Checkbox, theme, Tooltip, Select } from 'antd'
 import { message } from '../utils/feedback'
 import {
   CheckOutlined, DeleteOutlined, ReloadOutlined,
   FileAddOutlined, TrophyOutlined, CheckCircleOutlined,
-  AuditOutlined, InfoCircleOutlined, CustomerServiceOutlined, LikeOutlined, BellOutlined,
+  AuditOutlined, InfoCircleOutlined, CustomerServiceOutlined, LikeOutlined, BellOutlined, RobotOutlined,
 } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
 import { useAuthStore } from '../stores/authStore'
@@ -18,6 +18,8 @@ import type { PushMessage } from '../api/companion'
 import { useNoticeText } from '../utils/notificationText'
 import { RowList, RowItem, RowMeta } from '../components/RowList'
 import { relativeTime, fullTime } from '../utils/relativeTime'
+import AiReportModal from '../components/AiReportModal'
+import { pollAiTaskWithProgress } from '../api/aiTask'
 
 const { Text } = Typography
 
@@ -67,6 +69,57 @@ const NotificationsPage: React.FC = () => {
   const [pushPageSize, setPushPageSize] = useState(20)
   const [pushFilter, setPushFilter] = useState('all')
   const [selectedPushIds, setSelectedPushIds] = useState<Set<number>>(new Set())
+
+  // ── AI 通知摘要 ──
+  const [aiOpen, setAiOpen] = useState(false)
+  const [aiLoading, setAiLoading] = useState(false)
+  const [aiReport, setAiReport] = useState('')
+  const [aiSources, setAiSources] = useState<{ name: string; count?: number }[]>([])
+  const [aiEmpty, setAiEmpty] = useState('')
+  const [aiDays, setAiDays] = useState(7)
+
+  const openAiSummary = async (refresh = false) => {
+    const params = { days: aiDays, unread_only: 0, refresh: refresh ? 1 : 0 }
+    setAiOpen(true)
+    setAiLoading(true)
+    setAiReport('')
+    setAiSources([])
+    setAiEmpty('')
+    try {
+      const data = await notificationsApi.aiSummary(params)
+      if (data.empty) {
+        setAiEmpty(String(data.message || t('notifAiSummaryEmpty')))
+        return
+      }
+      if (data.cached) {
+        setAiReport(String(data.report || ''))
+        setAiSources(Array.isArray(data.sources) ? data.sources : [])
+        return
+      }
+      const state = await pollAiTaskWithProgress(data.task_id, undefined, 180000)
+      const result: any = state.result || {}
+      if (result.error) {
+        setAiEmpty(String(result.error))
+        return
+      }
+      setAiReport(String(result.result || ''))
+      setAiSources(Array.isArray(data.sources) ? data.sources : [])
+    } catch (e: any) {
+      const status = e?.response?.status
+      if (status === 401) {
+        setAiEmpty(t('notifAiSummarySessionExpired'))
+        message.warning(t('notifAiSummarySessionExpired'))
+      } else if (e?.aiTaskTimeout) {
+        message.warning(t('notifAiSummaryStillRunning'))
+        setAiEmpty(t('notifAiSummaryStillRunning'))
+      } else {
+        message.error(String(e?.response?.data?.detail || e?.message || t('notifAiSummaryFailed')))
+        setAiEmpty(String(e?.response?.data?.detail || t('notifAiSummaryFailed')))
+      }
+    } finally {
+      setAiLoading(false)
+    }
+  }
 
   const fetchNotifications = async () => {
     setLoading(true)
@@ -195,8 +248,27 @@ const NotificationsPage: React.FC = () => {
         title={t('notifications')}
         subtitle={t('notificationsSubtitle')}
         extra={(
-          <Button icon={<ReloadOutlined />} onClick={() => { fetchNotifications(); fetchPushes() }}
-            aria-label={t('refresh')} />
+          <Space>
+            {activeTab === 'system' && (
+              <>
+                <Select
+                  size="small"
+                  value={aiDays}
+                  onChange={setAiDays}
+                  style={{ width: 104 }}
+                  options={[
+                    { value: 7, label: t('notifAiSummaryDays7') },
+                    { value: 30, label: t('notifAiSummaryDays30') },
+                  ]}
+                />
+                <Button icon={<RobotOutlined />} onClick={() => openAiSummary(false)}>
+                  {t('notifAiSummaryBtn')}
+                </Button>
+              </>
+            )}
+            <Button icon={<ReloadOutlined />} onClick={() => { fetchNotifications(); fetchPushes() }}
+              aria-label={t('refresh')} />
+          </Space>
         )}
       />
 
@@ -280,6 +352,19 @@ const NotificationsPage: React.FC = () => {
         ]}
       />
       </Card>
+
+      <AiReportModal
+        open={aiOpen}
+        onClose={() => setAiOpen(false)}
+        title={t('notifAiSummaryTitle')}
+        subtitle={t('notifAiSummaryPeriod', { days: aiDays })}
+        loading={aiLoading}
+        loadingText={t('notifAiSummaryGenerating')}
+        emptyText={aiEmpty || t('notifAiSummaryEmpty')}
+        content={aiReport}
+        sources={aiSources}
+        onRegenerate={() => openAiSummary(true)}
+      />
     </div>
   )
 }

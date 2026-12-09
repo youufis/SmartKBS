@@ -534,3 +534,17 @@
   color: var(--text-secondary, #595959);
 }
 .showcase-manage-btn:hover { color: var(--color-error, #ff4d4f); }
+
+
+/* AI 颁奖词：卡片上两行摘要 + 弹窗内可编辑块 */
+.showcase-citation-card {
+  margin: 6px 12px 2px;
+  font-size: 12px;
+  line-height: 1.55;
+  opacity: 0.78;
+  text-align: center;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}

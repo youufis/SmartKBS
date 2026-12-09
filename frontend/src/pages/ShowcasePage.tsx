@@ -58,7 +58,7 @@ const ShowcasePage: React.FC = () => {
   const pageRef = useRef(1)
   const totalRef = useRef(0)
   const filtersRef = useRef(filters)
-  filtersRef.current = filters
+  useEffect(() => { filtersRef.current = filters }, [filters])
 
   // S3: 大屏「荣誉墙」模式（全屏放大 + 自动翻页，投影/典礼用）
   const [wallMode, setWallMode] = useState(false)
@@ -277,6 +277,11 @@ const ShowcasePage: React.FC = () => {
     ))
   }, [])
 
+  const handleCitationChange = useCallback((id: number, citation: string) => {
+    setCards((prev) => prev.map((c) => (c.id === id ? { ...c, ai_citation: citation } : c)))
+    setPreviewCard((prev) => (prev && prev.id === id ? { ...prev, ai_citation: citation } : prev))
+  }, [])
+
   // ── 筛选变更入口 ──
   const updateFilter = useCallback((key: string, value: string) => {
     setFilters((prev) => ({ ...prev, [key]: value }))
@@ -379,6 +384,7 @@ const ShowcasePage: React.FC = () => {
         open={previewOpen}
         onClose={() => setPreviewOpen(false)}
         onLikeChange={handlePreviewLike}
+        onCitationChange={handleCitationChange}
       />
 
       {/* S3: 大屏荣誉墙 —— 全屏放大 + 12 秒自动翻页（投影/典礼用），Esc 或点右上角退出 */}

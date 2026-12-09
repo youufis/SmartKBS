@@ -809,5 +809,14 @@
   "removeQuestionConfirm": "Remove this question from the result?",
   "goWrongBook": "Review in wrong-book",
   "moreActions": "More",
-  "bankSkippedN": "Skipped {{count}} unsupported question type(s) — quizzes accept single/multiple/true-false only"
+  "bankSkippedN": "Skipped {{count}} unsupported question type(s) — quizzes accept single/multiple/true-false only",
+  "aiReportBtn": "AI report",
+  "aiReportTitle": "{{cls}} participation report",
+  "aiReportNeedScope": "Select a grade and class first",
+  "aiReportGenerating": "AI is analyzing login and participation data…",
+  "aiReportEmpty": "No data to analyze in this range",
+  "aiReportFailed": "Generation failed, please retry later",
+  "aiReportStillRunning": "Still running in the background; reopen later to view it",
+  "aiReportRegenerate": "Regenerate",
+  "aiReportExport": "Export Word"
 }
