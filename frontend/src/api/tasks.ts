@@ -79,6 +79,8 @@ export async function getUserTasks(): Promise<{ tasks: TaskInfo[] }> {
 export interface TaskSubmission {
   username: string;
   name: string;
+  /** 最近一次提交时间（详情里的补批按钮用它判断是否重交） */
+  submitted_at?: string;
 }
 
 export async function getTaskSubmissions(task_id: string, student?: string): Promise<{
@@ -320,6 +322,7 @@ export interface HomeworkOptions {
   total_score?: number;
   rubric?: string;
   grading_policy?: string;
+  auto_grade_mode?: 'off' | 'on_submit' | 'on_deadline';
 }
 
 export async function getTaskFiles(task_id: string, student?: string): Promise<HomeworkOverview> {
@@ -358,11 +361,14 @@ export async function reextractTaskFiles(task_id: string, student?: string): Pro
 }
 
 /** 后台批改任务 id，交给 pollAiTaskWithProgress 轮询（进度走通用的 ai-task 端点） */
-export async function startFileGradingJob(task_id: string, student?: string): Promise<{
+export async function startFileGradingJob(task_id: string, student?: string,
+                                           force = false): Promise<{
   task_id: string; poll_url: string; message: string
 }> {
-  const { data } = await apiClient.post(`/api/tasks/grading-job/${encodeURIComponent(task_id)}`,
-    student ? { student } : {});
+  const body: Record<string, unknown> = {}
+  if (student) body.student = student
+  if (force) body.force = true
+  const { data } = await apiClient.post(`/api/tasks/grading-job/${encodeURIComponent(task_id)}`, body);
   return data;
 }
 

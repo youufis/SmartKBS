@@ -8,6 +8,7 @@ import {
   CheckCircleOutlined, EyeOutlined, UndoOutlined,
   RobotOutlined, BarChartOutlined, QuestionCircleOutlined, BulbOutlined, ExpandAltOutlined,
   EditOutlined, MoreOutlined, DownloadOutlined, CopyOutlined, NotificationOutlined,
+  WarningOutlined,
 } from '@ant-design/icons'
 import * as tasksApi from '../api/tasks'
 import ListFilterBar from '../components/ListFilterBar'
@@ -94,6 +95,8 @@ const TaskPage: React.FC = () => {
   }
 
   const [tasks, setTasks] = useState<TaskInfo[]>([])
+  // 行内重置按钮收进「更多」后，用受控弹窗承接（ResetActivityButton 自带三段式确认）
+  const [resetTask, setResetTask] = useState<TaskInfo | null>(null)
   // 首页「待批改任务」带 ?grading=pending 直达：只列还有未批改提交的任务
   const [searchParams, setSearchParams] = useSearchParams()
   const [pendingOnly, setPendingOnly] = useState(() => searchParams.get('grading') === 'pending')
@@ -350,6 +353,19 @@ const TaskPage: React.FC = () => {
       void downloadAuthedFile('/api/export/tasks?task_id=' + encodeURIComponent(record.id), 'tasks.xlsx')
       return
     }
+    if (key === 'reset') {
+      setResetTask(record)
+      return
+    }
+    if (key === 'force-regrade') {
+      modalApi.confirm({
+        title: t('hwForceRegradeConfirmTitle', { name: record.name }),
+        content: t('hwForceRegradeConfirm'),
+        okText: t('hwForceRegradeOk'), cancelText: t('cancel'),
+        onOk: () => runGradeJob(record, undefined, undefined, true),
+      })
+      return
+    }
     if (key === 'end') {
       modalApi.confirm({
         title: t('confirmEndTitle', { name: record.name }),
@@ -439,14 +455,15 @@ const TaskPage: React.FC = () => {
    * 抽屉里对话作业走同步长请求（一个班几十段对话很容易超过请求等待上限，中途断连还得
    * 整个重烧一遍 token）、批改台才是后台任务。现在统一一条：起任务 → 轮询进度 → 重取成绩与名单。
    */
-  const runGradeJob = async (task: TaskInfo, student?: string, label?: string) => {
+  const runGradeJob = async (task: TaskInfo, student?: string, label?: string,
+                             force = false) => {
     setGradingJobKey(student ? `${task.id}:${student}` : task.id)
     // 同一条 toast 反复更新（antd 的 key 语义），批完全班不会刷出一屏提示
     const key = 'task-grading-job'
     message.loading({ content: t('hwJobStarted'), key, duration: 0 })
     try {
       const res = await startAndPollFileGrading(task.id, student,
-        (phase) => message.loading({ content: phase, key, duration: 0 }))
+        (phase) => message.loading({ content: phase, key, duration: 0 }), force)
       message.destroy(key)
       message.success(res.message || (student
         ? t('aiGradeStudentSuccess', { name: label || student })
@@ -720,7 +737,7 @@ const TaskPage: React.FC = () => {
 
   const columns = [
     {
-      title: t('taskName'), dataIndex: 'name', key: 'name', width: 210,
+      title: t('taskName'), dataIndex: 'name', key: 'name', width: 180,
       render: (name: string, r: TaskInfo) => (
         <Space size={4} wrap>
           <span>{name}</span>
@@ -735,36 +752,50 @@ const TaskPage: React.FC = () => {
         </Space>
       ),
     },
-    // 学科：创建作业时选的（tasks.subject），列表以前没展示
-    { title: t('subject'), dataIndex: 'subject', key: 'subject', width: 90,
-      render: (v: string) => v || '-' },
+    // 学科：窄列 + 不折行；"信息科技"被挤成两行会显得整张表变形
+    { title: t('subject'), dataIndex: 'subject', key: 'subject', width: 68,
+      ellipsis: true,
+      render: (v: string) => (
+        <span style={{ fontSize: 12, whiteSpace: 'nowrap' }} title={v || ''}>
+          {v ? v.slice(0, 16) : '-'}
+        </span>
+      ) },
     {
-      title: t('taskDescription'), dataIndex: 'description', key: 'description', width: 230,
+      title: t('taskDescription'), dataIndex: 'description', key: 'description', width: 170,
       render: (d: string) => d ? (
-        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 2 }}>
-          <Typography.Paragraph
-            ellipsis={{ rows: 2 }}
-            style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)', flex: 1, minWidth: 0 }}
-            title={d.length > 60 ? undefined : d}
-          >
-            {d}
-          </Typography.Paragraph>
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 4, minWidth: 0 }}>
+          {/* 短提示用独立 Tooltip：不再用 ellipsis.tooltip 塞全文，避免长文本反复闪动 */}
+          <Tooltip title={t('hwReqHoverHint')} mouseEnterDelay={0.4}>
+            <Typography.Paragraph
+              ellipsis={{ rows: 2 }}
+              style={{ margin: 0, fontSize: 12, color: 'var(--text-secondary)', flex: 1, minWidth: 0 }}
+            >
+              {d}
+            </Typography.Paragraph>
+          </Tooltip>
           <Tooltip title={t('viewRequirement')}>
             <Button size="small" type="text" icon={<ExpandAltOutlined />}
-              style={{ flex: 'none' }} onClick={() => setReqModal(d)}
-            />
+              style={{ flex: 'none', marginTop: -4 }} onClick={() => setReqModal(d)} />
           </Tooltip>
         </div>
       ) : <Typography.Text type="secondary" style={{ fontSize: 12 }}>--</Typography.Text>,
     },
-    { title: t('taskCreator'), dataIndex: 'creator', key: 'creator', width: 80 },
-    { title: t('gradeClass'), key: 'scope', width: 160,
-      render: (_: any, r: any) => (
-        <ScopeTag scope={r.target_scope} grade={r.target_grade} classes={r.target_class} users={r.target_users} />
+    // 创建者与范围合并成一列：原来 80 + 160 两列，名字和标签都读不全；合并后一行两段
+    {
+      title: t('hwCreatorScope'), key: 'creatorScope', width: 128,
+      render: (_: any, r: TaskInfo) => (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+          <Typography.Text style={{ fontSize: 12 }} ellipsis={{ tooltip: r.creator }}>
+            {r.creator || '-'}
+          </Typography.Text>
+          <div style={{ whiteSpace: 'nowrap' }}>
+            <ScopeTag scope={r.target_scope} grade={r.target_grade} classes={r.target_class} users={r.target_users} />
+          </div>
+        </div>
       ),
     },
     {
-      title: t('status'), dataIndex: 'status', key: 'status', width: 90,
+      title: t('status'), dataIndex: 'status', key: 'status', width: 120,
       render: (_s: string, r: TaskInfo) => {
         // 以前只看 status，过了截止时间仍显示"进行中"，而旁边的截止时间列自己算出
         // 一个红色"已截止" —— 同一行两列口径打架。现在统一由后端算、这里只渲染。
@@ -772,15 +803,25 @@ const TaskPage: React.FC = () => {
         const color = st === 'active' ? 'green' : st === 'expired' ? 'orange' : 'default'
         const label = st === 'active' ? t('inProgress')
           : st === 'expired' ? t('hwStatusExpired') : t('ended')
-        return <Tag color={color}>{label}</Tag>
+        return (
+          <Space size={4} wrap={false}>
+            <Tag color={color} style={{ fontSize: 11, lineHeight: '16px', padding: '0 4px' }}>{label}</Tag>
+            {r.auto_grade_mode && r.auto_grade_mode !== 'off' && (
+              <Tooltip title={t('hwAutoTagHint')}>
+                <Tag color="blue" style={{ marginInlineEnd: 0, fontSize: 11, lineHeight: '16px', padding: '0 4px' }}>{t('hwAutoTag')}</Tag>
+              </Tooltip>
+            )}
+          </Space>
+        )
       },
     },
-    // 三列可排序：教师最常问的是"哪份快截止了"和"哪份交的人最少"
-    { title: t('createdTime'), dataIndex: 'created_time', key: 'created_time', width: 160,
+    // 创建/截止两列都强制单行：日期被挤成两行是这张表最明显的"变形"
+    { title: t('createdTime'), dataIndex: 'created_time', key: 'created_time', width: 126,
       sorter: (a: TaskInfo, b: TaskInfo) => String(a.created_time || '').localeCompare(String(b.created_time || '')),
-      defaultSortOrder: 'descend' as const },
+      defaultSortOrder: 'descend' as const,
+      render: (v: string) => <span style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{v || '-'}</span> },
     {
-      title: t('hwDeadline'), key: 'deadline', width: 150,
+      title: t('hwDeadline'), key: 'deadline', width: 120,
       // 没填截止的排最后（升序时"快截止的"就顶在最前面，不限期的不会插进来）
       sorter: (a: TaskInfo, b: TaskInfo) => {
         const x = String(a.deadline_at || ''), y = String(b.deadline_at || '')
@@ -796,9 +837,10 @@ const TaskPage: React.FC = () => {
         // 学生改本机时间还能让这里显示得和后端不一致。
         const passed = taskStatusOf(r) === 'expired'
         return (
-          <Space size={4}>
-            <Typography.Text style={{ fontSize: 12 }} type={passed ? 'danger' : undefined}>{r.deadline_at}</Typography.Text>
-            {passed && <Tag color="red">{t('hwClosed')}</Tag>}
+          <Space size={4} wrap={false}>
+            <Typography.Text style={{ fontSize: 12, whiteSpace: 'nowrap' }} title={r.deadline_at}
+              type={passed ? 'danger' : undefined}>{r.deadline_at.slice(0, 16)}</Typography.Text>
+            {passed && <Tag color="red" style={{ marginInlineEnd: 0 }}>{t('hwClosed')}</Tag>}
           </Space>
         )
       },
@@ -806,7 +848,7 @@ const TaskPage: React.FC = () => {
     ...(isStudent
       ? [studentStatusColumn]
       : [{
-          title: t('submittedCount'), key: 'submissions', width: 210,
+          title: t('submittedCount'), key: 'submissions', width: 160,
           sorter: (a: TaskInfo, b: TaskInfo) => (a.submissions?.length || 0) - (b.submissions?.length || 0),
           render: (_: any, record: TaskInfo) => {
             const count = record.submissions?.length || 0
@@ -908,9 +950,9 @@ const TaskPage: React.FC = () => {
         }]
     ),
     {
-      title: t('actions'), key: 'action', width: 190,
+      title: t('actions'), key: 'action', width: 100,
       render: (_: any, record: TaskInfo) => (
-        <Space size="small" wrap>
+        <Space size={6} wrap={false}>
           {isStudent && record.status === 'active' && (
             <Tooltip title={t('submitAction')}>
               <Button size="small" type="primary" icon={<SendOutlined />}
@@ -944,25 +986,29 @@ const TaskPage: React.FC = () => {
               说清原因，而不是把按钮藏起来。两种形态一律走后台批改任务（P0-1 + P1-3），
               不再按形态挑端点 —— 以前文件作业打只读 summary 的 /ai-grade，点一下必然 404。
               注意 disabled 的按钮不响应 hover，所以 Tooltip 外面要再包一层 span。 */}
-          {isAdminOrTeacher && (
-            <Tooltip title={(record.submissions?.length ?? 0) > 0
-              ? t(isFileTask(record.submit_mode) ? 'aiGradeFileTooltip' : 'aiGradeTooltip')
-              : t('aiGradeNothingTooltip')}>
-              <span>
-                <Button size="small" icon={<RobotOutlined />}
-                  loading={gradingJobKey === record.id}
-                  disabled={(record.submissions?.length ?? 0) === 0
-                    || (!!gradingJobKey && gradingJobKey !== record.id)}
-                  onClick={() => runGradeJob(record)}
-                />
-              </span>
-            </Tooltip>
-          )}
+          {isAdminOrTeacher && (() => {
+            const submitted = record.submissions?.length ?? 0
+            const pending = record.auto_pending_count
+              ?? ((record.pending_grade_count ?? 0) + (record.stale_grade_count ?? 0))
+            const autoOn = (record.auto_grade_mode || 'on_submit') !== 'off'
+            const nothingPending = pending === 0
+            const tip = submitted === 0 ? t('aiGradeNothingTooltip')
+              : nothingPending ? (autoOn ? t('hwAutoNoPending') : t('hwNoPending'))
+              : t('hwGradePendingTooltip', { n: pending })
+            return (
+              <Tooltip title={tip}>
+                <span>
+                  <Button size="small" icon={<RobotOutlined />}
+                    loading={gradingJobKey === record.id}
+                    disabled={submitted === 0 || nothingPending
+                      || (!!gradingJobKey && gradingJobKey !== record.id)}
+                    onClick={() => runGradeJob(record)}
+                  />
+                </span>
+              </Tooltip>
+            )
+          })()}
 
-          {isAdminOrTeacher && (
-            <ResetActivityButton activityType="task" activityId={record.id}
-              iconOnly stopPropagation onSuccess={loadTasks} />
-          )}
           {/* 低频与高危动作收进「更多」：原来一行 6 个纯图标，删除还会被挤到换行，
               每个都要 hover 才知道是什么，误点一次就是删掉整份作业。
               详情 / 批改 / 重置 留在外面（前两个天天点，重置自带三段式确认）。
@@ -975,6 +1021,10 @@ const TaskPage: React.FC = () => {
                   { key: 'edit', icon: <EditOutlined />, label: t('edit') },
                   { key: 'export', icon: <DownloadOutlined />, label: t('hwExportReport') },
                   { key: 'copy', icon: <CopyOutlined />, label: t('hwDuplicate') },
+                  { key: 'force-regrade', icon: <WarningOutlined />, label: t('hwForceRegrade'),
+                    disabled: (record.submissions?.length ?? 0) === 0 },
+                  { type: 'divider' as const },
+                  { key: 'reset', icon: <UndoOutlined />, label: t('resetTaskAction'), danger: true },
                   ...(record.status === 'active'
                     ? [{ type: 'divider' as const },
                        { key: 'end', icon: <CheckCircleOutlined />, label: t('endAction') }] : []),
@@ -1091,6 +1141,8 @@ const TaskPage: React.FC = () => {
               dataSource={visibleTasks}
               columns={columns}
               rowKey="id"
+              tableLayout="fixed"
+              scroll={{ x: 1172 }}
               pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (total) => t('totalTasks', { count: total }), pageSizeOptions: ['10', '20', '50'] }}
               size="small"
               locale={{ emptyText: t('noActiveTasks') }}
@@ -1098,6 +1150,11 @@ const TaskPage: React.FC = () => {
           )}
         </Spin>
       </Card>
+
+      <ResetActivityButton activityType="task" activityId={resetTask?.id || ''}
+        iconOnly hideTrigger open={!!resetTask}
+        onOpenChange={(open) => { if (!open) setResetTask(null) }}
+        onSuccess={() => { setResetTask(null); loadTasks() }} />
 
       {/* 创建任务弹窗 */}
       <Modal mask={{ closable: false }}
@@ -1239,14 +1296,33 @@ const TaskPage: React.FC = () => {
                 {t('gradedCount', { graded: Object.keys(gradesMap).length, total: submissionsData.count })}
               </Tag>
             )}
-            {/* 同上：详情里这个按钮也不因为"还没人交"就消失，置灰 + 说明 */}
-            {viewTask && (
-              <Button size="small" icon={<RobotOutlined />}
-                loading={gradingJobKey === viewTask.id}
-                disabled={submissionsData.submissions.length === 0}
-                onClick={() => runGradeJob(viewTask)}
-              >{Object.keys(gradesMap).length > 0 ? t('regrade') : t('aiGradeAction')}</Button>
-            )}
+            {/* 对话作业的补批入口；文件作业用下面批改台自己的「立即补批」，不再放两颗一样的按钮 */}
+            {viewTask && !isFileTask(viewTask.submit_mode) && (() => {
+              // 与后端 _hw_pending_students 同口径；不再依赖列表里可能过期的 auto_pending_count
+              const pending = submissionsData.submissions.filter((s) => {
+                const g = gradesMap[s.username]
+                if (!g) return true
+                if (g.graded_by === 'teacher' || g.teacher_score != null) return false
+                const submittedAt = String(s.submitted_at || '')
+                const gradedAt = String(g.graded_at || '')
+                return !gradedAt || (!!submittedAt && gradedAt < submittedAt)
+              }).length
+              const autoOn = (viewTask.auto_grade_mode || 'on_submit') !== 'off'
+              const disabled = submissionsData.submissions.length === 0 || pending === 0
+              return (
+                <Tooltip title={disabled ? (autoOn ? t('hwAutoNoPending') : t('hwNoPending')) : undefined}>
+                  <span>
+                    <Button size="small" icon={<RobotOutlined />}
+                      loading={gradingJobKey === viewTask.id}
+                      disabled={disabled}
+                      onClick={() => runGradeJob(viewTask)}
+                    >{pending
+                      ? t('hwGradePending', { n: pending })
+                      : (autoOn ? t('hwAutoNoPending') : t('aiGradeAction'))}</Button>
+                  </span>
+                </Tooltip>
+              )
+            })()}
             {/* 拍板③把"发通知 + 发等级奖"统一成「通知成绩」，可这个动作以前只在文件作业的
                 批改台里有入口 —— 对话作业批完既没人收到通知，等级奖也永远轮不到它发。
                 分数本身批完就能看（可见性已统一），这里补的是"告诉学生去查"那一步。 */}

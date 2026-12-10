@@ -9,7 +9,7 @@
 > - 🏠 **Entry · Home and To-Dos** — role-aware dashboard, student task list (multi-facet filters · views · focus mode), always-visible lesson checklist, global platform guide (Kai · find features · how-to · one-click jump)
 > - 🧑‍🏫 **Teach · Teaching and Resources** — course syllabus (five-level tree · three view modes), AI lesson cast, AI podcast, AI interactive classroom (OpenMAIC cloud engine · multi-agent lessons · lesson materials · cloud import), AI teaching assistant (teaching snapshot), smart question bank (generate / extract / manual entry / id link · cross-subject formula and chemical-equation rendering), deterministic figure rendering (function graphs / charts / geometry) with tag maintenance, online exams (AI exam creation · pre-publish checklist · zero-attempt unpublish · per-student question & option shuffling), paper composing with Word export (native formulas, no dropped questions), AI resource recommendations, AI-generated HTML resources (2D canvas / 3D interactive scenes), resource centre and management (tree table · filters · bulk delete), file centre (bulk delete), local library (standalone knowledge base · AI summary & tags)
 > - 🎓 **Learn · Learning and Practice** — AI knowledge Q&A, AI learning companion (profile · memory · care), explore canvas (AI-powered infinite canvas), course exercises, targeted practice (AI-graded subjective answers · roster reminders), wrong-answer review, daily picks and trending news, code practice
-> - 🎪 **Practise · Classroom Activities** — class quiz (AI-graded subjective answers · manual re-grading · pick from question bank), classroom voting, question management, class drill, class ladder, buzzer rounds, group discussions, collaborative whiteboard, smart roll call and attendance, knowledge quests, assignments (chat / files, AI grading, expected roster & reminders), lesson checklist (four states · modal editor · evidence-based completion · AI checkpoints · scores · progress matrix)
+> - 🎪 **Practise · Classroom Activities** — class quiz (AI-graded subjective answers · manual re-grading · pick from question bank), classroom voting, question management, class drill, class ladder, buzzer rounds, group discussions, collaborative whiteboard, smart roll call and attendance, knowledge quests, assignments (chat / files · auto-grade on submission · top-up / forced regrade · expected roster & reminders), lesson checklist (four states · modal editor · evidence-based completion · AI checkpoints · scores · progress matrix)
 > - 📊 **Assess · Analytics and Motivation** — AI learning analytics, AI class summary (all activities), AI class reports (participation / supervision / resources), teaching briefing, progress and activity monitoring, data export, growth portfolio and the AI portrait, hall of glory (AI citations), plus 12-level titles, achievement badges and the automatic points engine
 > - ⚙️ **Manage · System Management** — users and permissions (CSV import in seconds · grade promotion & graduation archive by class of), announcements, notification centre (AI summary), AI skill management, system configuration (cloud/local dual engine + briefing policy + log rotation), online incremental upgrade, multi-theme appearance
 >
@@ -33,6 +33,8 @@
 
 > 📌 **Highlights of V9.4.0** (outline · grouped by feature)
 >
+> - 🤖 **Assignment auto-grading**: submissions enter a background queue, scores are visible when done, and teacher-edited grades are skipped; manual entries collapse to "grade pending" / "force regrade", with batching, fallback and queue recovery
+> - 🖥 **Assignment list & configuration**: reordered columns, single-line dates, reset under the ⋯ menu, short requirement tooltip; system configuration adds the auto-grade master switch, interval, batch size and retries
 > - 🤖 **AI exam creation & composing**: build an editable template from subject and knowledge points, generate requirements with AI, preview then create and compose in one go; templates carry into the wizard, with settings aligned to manual creation and clearer type quotas, difficulty and bank relevance
 > - 📊 **AI class reports**: participation report, supervision brief and resource usage diagnosis; read-only generation, cache and Word export
 > - 🧠 **AI class summary expanded**: covers roll call, class questioning, ladder, quick quiz, whiteboard and code practice
@@ -60,7 +62,7 @@
 
 **SmartKBS** is an AI-powered teaching platform for primary, junior secondary and senior secondary schools. Deploy it once and lesson preparation, classroom teaching, practice, exams, analytics and motivation all run on one data pipeline — no stitching five or six tools together, and no separate account for every role.
 
-**One account, one pipeline.** Teachers build a course in the syllabus, then use the lesson checklist to orchestrate resources and activities into every stage of a lesson; in class, roll-call, cold-call, quiz and whiteboard data land in the database in real time; after class, practice and exam results flow back, and learning analytics and student profiles update with them; by the next round of preparation, the system already knows which concept this class has not fully grasped. Teaching, learning, practice, assessment and administration are not five modules bolted together — they are five segments of the same pipeline. The global "Kai" guide (floating button / Ctrl+K / avatar menu) lets anyone search features, ask how to use them and jump straight there, so a new teacher does not need the manual first.
+**One account, one pipeline.** Teachers build a course in the syllabus, then use the lesson checklist to orchestrate resources and activities into every stage of a lesson; in class, roll-call, cold-call, quiz and whiteboard data land in the database in real time; after class, assignments are graded automatically on submission, practice and exam results flow back, and learning analytics and student profiles update with them; by the next round of preparation, the system already knows which concept this class has not fully grasped. Teaching, learning, practice, assessment and administration are not five modules bolted together — they are five segments of the same pipeline. The global "Kai" guide (floating button / Ctrl+K / avatar menu) lets anyone search features, ask how to use them and jump straight there, so a new teacher does not need the manual first.
 
 **Subject-agnostic by configuration, stages built in.** Subject lists, grades, classes, question types, titles, AI models and prompt templates all come from configuration; switching the course system means changing configuration, not code. Subject display order can also be dragged directly in the Curriculum sidebar (admins only, applies school-wide). The platform itself started from a single "Artificial Intelligence" course and was later generalised into a multi-subject layout — "zero subject hard-coding" is a delivered fact, not a slogan. Three stages are preset — primary, junior secondary and senior secondary — with 12 grades from Grade 1 to Senior 3. A teacher can hold a multi-grade teaching scope such as `高一|高二` (Senior 1 | Senior 2), and all reads and writes are confined to that scope; courses, exercise submission and resource sharing open on the grade intersection.
 
@@ -145,7 +147,7 @@ The six chapters map one-to-one onto the tracks listed in the preface (🏠 Entr
 | 🏠 Entry | [Home and To-Dos](#ch-home) | Role-aware dashboard, aggregated student to-dos | 2 |
 | 🧑‍🏫 Teach | [Teaching and Resources](#ch-teach) | Course syllabus (drag-to-order subjects and courses), AI lesson cast, AI interactive classroom (OpenMAIC cloud engine · materials · cloud import · archive export), AI podcast, AI teaching assistant (teaching snapshot · structured output), question bank management (generate / extract / manual entry / id link · cross-subject formulas · figure management) and tag maintenance (with recycle bin), exam publishing (AI exam creation · per-student shuffling · pre-publish checklist), smart paper generation and Word export (with figures), AI teaching resource recommendations, AI-generated HTML resources (2D / 3D scenes), resource centre, resource management (tree table · filters · bulk delete · in-app preview), file centre (bulk delete · in-app preview), local library (AI summary & tags) | 14 |
 | 🎓 Learn | [Learning and Practice](#ch-learn) | AI chat, AI companion (profile · long-term memory · care), explore canvas, course exercises, targeted practice, wrong-answer review, daily picks and news, code practice | 8 |
-| 🎪 Practise | [Classroom Activities](#ch-practice) | Class quiz, voting, questions, class drill, class ladder, buzzer rounds, discussions, whiteboard, attendance and roll call, assignments (chat / files), knowledge quests, lesson checklist (four states · modal editor · evidence-based completion · AI checkpoints · scores · progress) | 10 |
+| 🎪 Practise | [Classroom Activities](#ch-practice) | Class quiz, voting, questions, class drill, class ladder, buzzer rounds, discussions, whiteboard, attendance and roll call, assignments (chat / files · auto-grade on submission · top-up / forced regrade), knowledge quests, lesson checklist (four states · modal editor · evidence-based completion · AI checkpoints · scores · progress) | 10 |
 | 📊 Assess | [Analytics and Motivation](#ch-assess) | Learning analytics, class summary (all activities), AI class reports (participation / supervision / resources), teaching briefing, progress, activity monitoring, view tracking, exports, points, classroom points, hall of glory (AI citations), growth portfolio, My portrait | 12 |
 | ⚙️ Manage | [System Management](#ch-manage) | Users (incl. grade promotion & graduation archive by class of), announcements, configuration (cloud/local dual engine · external engine plugins), skills, notifications (AI summary), upgrade, about, other services | 8 |
 
@@ -863,8 +865,11 @@ One entry, two submission types: **chat transcript** (work it out with the AI, h
 
 - **Teacher side**:
   - Create: pick the submission type; set the deadline (tonight / tomorrow / this Sunday / next week presets), full score, attempt limit, late policy and grading policy; file assignments also set allowed types, file count/size and scoring dimensions
-  - Grading: AI splits the requirements into 3-5 checkpoints, finds evidence per checkpoint and aligns dimension scores with the total; chat homework is graded in one call, file homework reads images with a vision model first then grades the whole class from one package - both with live progress and a failure list
+  - Auto grading: submissions enter a background queue, scores are visible when done, teacher-edited grades are skipped; large classes are batched with per-student fallback, and the queue recovers after restarts
+  - Manual entries: "Grade pending" only covers ungraded / resubmitted work; "Force regrade" under ⋯ is for rubric or model changes; the grading console still supports per-student regrade
+  - Grading basis: AI splits the requirements into 3-5 checkpoints, finds evidence per checkpoint and aligns dimension scores with the total; chat homework is graded in one call, file homework reads images with a vision model first then grades the whole class from one package - both with live progress and a failure list
   - Detail dialog: student rows collapsed by default, status tabs, pagination; score distribution scaled to this assignment's full score; grade -> class two-level filter
+  - List: merged creator / scope, single-line dates, reset under ⋯, short requirement tooltip with ↗ to open the full text
   - Expected roster: computed from the activity scope, so students who have not submitted still appear; one-click reminders can be narrowed to a grade or a class
   - Review: edit scores and comments in place (the original AI score is kept); "Notify grades" sends the push and awards the grade bonus - safe to click again without double-awarding
   - Tools: similarity overview, re-extract, download all originals, export grade sheet, duplicate assignment, allow one more attempt
@@ -1300,6 +1305,18 @@ Git-based online incremental upgrade system:
 ## Changelog
 
 Current version **9.4.0**. Only changes a reader can notice are listed; per-commit detail lives in the git history. Everything up to v9.2.0 is merged into one section below.
+
+### 2026-12-10 · Assignment auto-grading
+
+**🤖 Auto grading**
+
+- Submissions enter the queue and scores are visible when done; teacher-edited grades are skipped
+- Large classes are batched and failures go to manual review; the queue recovers after restarts; teacher final scores and AI reference scores stay separate
+
+**🖥 List and configuration**
+
+- Assignment list columns reordered, single-line dates, reset under ⋯, short requirement tooltip
+- System configuration adds the auto-grade master switch, interval, batch size and retries; homework grading has its own output budget
 
 ### 2026-12-09 · AI assistance & generation
 

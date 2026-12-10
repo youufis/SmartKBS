@@ -10,6 +10,7 @@ import { message, modalApi } from '../../utils/feedback'
 import {
   CameraOutlined, CheckCircleOutlined, CloudUploadOutlined, DeleteOutlined, DownloadOutlined,
   FileTextOutlined, ReloadOutlined, RobotOutlined, SafetyCertificateOutlined, SendOutlined, UndoOutlined,
+  WarningOutlined,
 } from '@ant-design/icons'
 import dayjs, { type Dayjs } from 'dayjs'
 import { useTranslation } from 'react-i18next'
@@ -155,6 +156,19 @@ export const HomeworkForm: React.FC<FormProps> = ({ value, onChange, modeLocked,
                     { value: 'ai_then_review', label: t('hwPolicyReview') },
                     { value: 'manual_only', label: t('hwPolicyManual') },
                     { value: 'ai_auto_publish', label: t('hwPolicyAuto') },
+                  ]}
+                />
+              </Col>
+              <Col span={12}>
+                <Text type="secondary" style={{ fontSize: 12 }}>{t('hwAutoGrade')}</Text>
+                <Select
+                  style={{ width: '100%', marginTop: 4 }}
+                  value={value.auto_grade_mode}
+                  onChange={(v) => set('auto_grade_mode', v)}
+                  options={[
+                    { value: 'on_submit', label: t('hwAutoOnSubmit') },
+                    { value: 'on_deadline', label: t('hwAutoOnDeadline') },
+                    { value: 'off', label: t('hwAutoOff') },
                   ]}
                 />
               </Col>
@@ -684,12 +698,12 @@ export const HomeworkBoard: React.FC<BoardProps> = ({ task, roster, onChanged })
   }
 
   /** 全班批改：提交后台任务并轮询进度（文件多时这一步会跑几分钟） */
-  const runJob = async (student?: string) => {
+  const runJob = async (student?: string, force = false) => {
     setBusy(student ? `grade:${student}` : 'grade')
     setJob(t('hwJobStarted'))
     try {
       // 轮询逻辑与列表上的「AI 批改」按钮共用一份（startAndPollFileGrading），不再各写一遍
-      const r = await startAndPollFileGrading(task.id, student, (phase) => setJob(phase))
+      const r = await startAndPollFileGrading(task.id, student, (phase) => setJob(phase), force)
       message.success(r.message || t('hwJobDone'))
       // 单人重批完自动展开那一行：教师点的就是"看这个人批得怎么样"，
       // 还要他自己再拉一下折叠面板就多余了
@@ -763,6 +777,18 @@ export const HomeworkBoard: React.FC<BoardProps> = ({ task, roster, onChanged })
   const gradedOk = Object.values(grades).filter((g) => (g.teacher_score ?? g.ai_score) != null).length
   const unpublished = Object.values(grades).filter((g) => g.published === false && (g.teacher_score ?? g.ai_score) != null).length
   const needReview = Object.values(grades).filter((g) => g.needs_review).length
+  const autoOn = (task.auto_grade_mode || 'on_submit') !== 'off'
+  // 与后端 _hw_pending_students 同口径：未批 + 非教师改分的重交；教师改过的重交不算
+  const pendingCount = byClass.filter((p) => {
+    if (!p.submitted) return false
+    const g = grades[p.username]
+    if (!g) return true
+    if (g.graded_by === 'teacher' || g.teacher_score != null) return false
+    const submittedAt = String(p.submitted_at || '')
+    const gradedAt = String(g.graded_at || '')
+    return !gradedAt || (!!submittedAt && gradedAt < submittedAt)
+  }).length
+  const nothingPending = pendingCount === 0
 
   /** 分数分布：按这份作业的满分折算成百分位再分档，教师一眼看出"是不是普遍偏低" */
   const dist = useMemo(() => {
@@ -806,9 +832,21 @@ export const HomeworkBoard: React.FC<BoardProps> = ({ task, roster, onChanged })
         </Space>
         {job && <Tag color="processing">{job}</Tag>}
         <Space wrap style={{ marginTop: 8 }}>
-          <Button type="primary" icon={<RobotOutlined />} loading={busy === 'grade'}
-            disabled={!!job} onClick={() => runJob()}
-          >{t('hwAiGradeAll')}</Button>
+          <Tooltip title={nothingPending ? (autoOn ? t('hwAutoNoPending') : t('hwNoPending')) : undefined}>
+            <span>
+              <Button type="primary" icon={<RobotOutlined />} loading={busy === 'grade'}
+                disabled={!!job || nothingPending} onClick={() => runJob()}
+              >{pendingCount
+                ? t('hwGradePending', { n: pendingCount })
+                : (autoOn ? t('hwAutoNoPending') : t('hwAiGradeAll'))}</Button>
+            </span>
+          </Tooltip>
+          <Popconfirm title={t('hwForceRegradeConfirm')} okText={t('hwForceRegradeOk')}
+            cancelText={t('cancel')} onConfirm={() => runJob(undefined, true)}>
+            <Button type="text" icon={<WarningOutlined />} disabled={!!job || submittedCount === 0}>
+              {t('hwForceRegrade')}
+            </Button>
+          </Popconfirm>
           {/* 催交（P1-2）：应交名单里还有没交的人才给这个入口 */}
           {/* 按班级筛之后，"有没有未交"要按筛后的集合判断，催交也只催这个班 */}
           {filterCounts.missing > 0 && (

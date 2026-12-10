@@ -148,6 +148,8 @@ export interface TaskInfo {
   pending_grade_count?: number;
   /** 「批过之后学生又重交了」的份数（P0-3）：与待批改分开算，不混成一个数字 */
   stale_grade_count?: number;
+  /** 「立即补批」真正会批的份数：未批 + 非教师改分的重交（教师改过的重交不算） */
+  auto_pending_count?: number;
   /** 「绑定即授权」：false=他人创建但绑定到课程知识点的只读预览（提交/批改数据不透出） */
   is_owner?: boolean;
   /** 学生端：这份作业是否已有自己的有效分（决定"可查成绩"还是"批改中"） */
@@ -169,6 +171,8 @@ export interface TaskInfo {
   /** 评分维度 JSON 串 [{name,max}] */
   rubric?: string;
   grading_policy?: 'ai_then_review' | 'manual_only' | 'ai_auto_publish';
+  /** 自动批改触发方式：off=关闭 | on_submit=提交后自动 | on_deadline=截止后自动 */
+  auto_grade_mode?: 'off' | 'on_submit' | 'on_deadline';
   publish_status?: 'draft' | 'published';
 }
 

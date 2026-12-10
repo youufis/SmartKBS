@@ -208,6 +208,7 @@ RESET_SCOPES: dict[str, dict[str, Any]] = {
             Target("task_submissions", "task_id = :aid", "任务提交记录", student_col="student_username"),
             Target("homework_files", "task_id = :aid", "上传的作业文件记录",
                    student_col="student_username"),
+            Target("homework_grade_queue", "task_id = :aid", "自动批改队列"),
         ],
         keep=[("task_body", "任务标题、要求与截止时间")],
         reward_types=("task",), notify_type="task",

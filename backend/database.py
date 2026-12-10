@@ -734,6 +734,9 @@ def init_db():
                 ("rubric", "TEXT DEFAULT ''"),                    # 评分维度 JSON
                 ("grading_policy", "TEXT DEFAULT 'ai_then_review'"),  # ai_then_review|manual_only|ai_auto_publish
                 ("publish_status", "TEXT DEFAULT 'draft'"),       # draft|published
+                # 2026-12-10 拍板：像主观题一样，学生提交后自动批改。
+                # off=关闭 | on_submit=提交/重交后自动 | on_deadline=截止后统一补批
+                ("auto_grade_mode", "TEXT DEFAULT 'on_submit'"),
             ]:
                 try:
                     c.execute(f"ALTER TABLE tasks ADD COLUMN {col_def[0]} {col_def[1]}")
@@ -1092,6 +1095,32 @@ def init_db():
                 ("idx_hwf_task", "CREATE INDEX IF NOT EXISTS idx_hwf_task ON homework_files(task_id, student_username)"),
                 ("idx_hwf_sha", "CREATE INDEX IF NOT EXISTS idx_hwf_sha ON homework_files(sha256)"),
                 ("idx_hwf_student", "CREATE INDEX IF NOT EXISTS idx_hwf_student ON homework_files(student_username, created_at)"),
+            ]:
+                try:
+                    c.execute(_ddl)
+                except sqlite3.OperationalError:
+                    pass
+
+            # ── 作业自动批改队列（2026-12-10）──
+            # 为什么不用 ai_task_manager：它是内存字典，完成 5 分钟后清理、进程重启即丢；
+            # 自动批改必须能扛住重启与重交，队列状态落库才谈得上"提交后一定会批"。
+            c.execute("""CREATE TABLE IF NOT EXISTS homework_grade_queue (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_id TEXT NOT NULL,
+                student_username TEXT NOT NULL,
+                submission_seq INTEGER DEFAULT 0,
+                submitted_at TEXT DEFAULT '',
+                state TEXT DEFAULT 'queued',
+                attempts INTEGER DEFAULT 0,
+                next_at TEXT DEFAULT '',
+                last_error TEXT DEFAULT '',
+                created_at TEXT DEFAULT (datetime('now','localtime')),
+                updated_at TEXT DEFAULT (datetime('now','localtime')),
+                UNIQUE(task_id, student_username)
+            )""")
+            for _ddl in [
+                "CREATE INDEX IF NOT EXISTS idx_hgq_pick ON homework_grade_queue(state, next_at)",
+                "CREATE INDEX IF NOT EXISTS idx_hgq_task ON homework_grade_queue(task_id)",
             ]:
                 try:
                     c.execute(_ddl)

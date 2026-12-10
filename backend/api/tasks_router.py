@@ -8,7 +8,7 @@ import os
 import re
 import time
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Optional
 
 import httpx
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
@@ -47,17 +47,20 @@ SUBMIT_CONTENT_MAX = 200_000        # K3: 单次提交内容上限(约 200KB)
 TASK_TARGET_SCOPES = {"all", "teacher_classes", "grade", "class", "individual"}
 TASK_SUBMIT_MODES = {"conversation", "file", "mixed"}
 TASK_GRADING_POLICIES = {"ai_then_review", "manual_only", "ai_auto_publish"}
+# 自动批改触发方式（2026-12-10 拍板：像主观题一样，提交后自动批）
+TASK_AUTO_GRADE_MODES = {"off", "on_submit", "on_deadline"}
 FILE_NOTE_MAX = 5000                  # mixed 模式的文字说明上限
 RUBRIC_MAX_DIMS = 8
 _HW_EDITABLE = {"submit_mode", "allowed_exts", "max_files", "max_file_mb", "deadline_at",
-                "resubmit_limit", "allow_late", "total_score", "rubric", "grading_policy"}
+                "resubmit_limit", "allow_late", "total_score", "rubric", "grading_policy",
+                "auto_grade_mode"}
 
 # 文件作业用到的列很多，逐处手写 SELECT 清单迟早和 _task_row_to_dict 的位置索引漂移，
 # 所以统一用这一份常量：新增列只能往末尾加（老查询只取前几列时靠 len(row) 兜底）。
 _TASK_COLS = ("id, creator_username, name, description, status, created_at, target_scope, "
               "target_grade, target_class, target_users, subject, submit_mode, allowed_exts, "
               "max_files, max_file_mb, deadline_at, resubmit_limit, allow_late, total_score, "
-              "rubric, grading_policy, publish_status")
+              "rubric, grading_policy, publish_status, auto_grade_mode")
 
 
 def _safe_task_filename(task_name, task_id: str = "") -> str:
@@ -246,6 +249,9 @@ def _norm_hw_fields(req: Any) -> dict[str, Any]:
     policy = str(getattr(req, "grading_policy", "ai_then_review") or "ai_then_review").strip()
     if policy not in TASK_GRADING_POLICIES:
         raise HTTPException(status_code=400, detail="批改策略无效")
+    auto_mode = str(getattr(req, "auto_grade_mode", "on_submit") or "on_submit").strip()
+    if auto_mode not in TASK_AUTO_GRADE_MODES:
+        raise HTTPException(status_code=400, detail="自动批改方式无效")
     try:
         total = float(getattr(req, "total_score", 100) or 100)
     except (TypeError, ValueError):
@@ -278,6 +284,7 @@ def _norm_hw_fields(req: Any) -> dict[str, Any]:
         "total_score": total,
         "rubric": _norm_rubric(getattr(req, "rubric", ""), total) if mode != "conversation" else "",
         "grading_policy": policy,
+        "auto_grade_mode": auto_mode,
     }
 
 
@@ -305,6 +312,7 @@ class CreateTaskRequest(BaseModel):
     total_score: float = 100
     rubric: str = ""                     # 评分维度 JSON，空=用默认四维
     grading_policy: str = "ai_then_review"
+    auto_grade_mode: str = "on_submit"   # off|on_submit|on_deadline
 
 
 class GradeReviewRequest(BaseModel):
@@ -317,6 +325,29 @@ class GradeReviewRequest(BaseModel):
 
 
 # ── 辅助函数（数据库版）──
+
+def _auto_enqueue(task: dict[str, Any], student: str, seq: int = 0) -> None:
+    """提交成功后把这份提交放进自动批改队列。
+
+    绝不在这里同步调模型：文件作业一次批改 30–120 秒，塞进提交请求只会让
+    学生以为没交上、超时重试再烧一遍 token。入队失败也只记日志，不影响提交本身。
+    """
+    try:
+        mode = str(task.get("auto_grade_mode") or "on_submit")
+        if mode in ("off", "on_deadline"):
+            # on_deadline 由 worker 在截止后统一补批；提交时不入队，否则等于立即批
+            return
+        if str(task.get("grading_policy") or "") == "manual_only":
+            return
+        task_id = str(task.get("id") or task.get("task_id") or "").strip()
+        if not task_id or not student:
+            return
+        from backend.homework_autograde import enqueue
+        enqueue(task_id, student, seq)
+        logger.info(f"[作业自动批改] 已入队 task={task_id} student={student} seq={seq}")
+    except Exception as e:
+        logger.warning(f"[作业自动批改] 入队失败 task={task.get('id')} student={student}: {e}")
+
 
 def _task_row_to_dict(row, submissions: list[str] | None = None) -> dict[str, Any]:
     """将 tasks 表行转换为前端期望的 dict 格式"""
@@ -353,6 +384,9 @@ def _task_row_to_dict(row, submissions: list[str] | None = None) -> dict[str, An
             "rubric": row[19] or "",
             "grading_policy": row[20] or "ai_then_review",
             "publish_status": row[21] or "draft",
+            # 2026-12-10：提交后自动批改（off|on_submit|on_deadline）。老查询没取到列时按开处理，
+            # 与建表默认值一致；真正的关闭要显式落库为 off。
+            "auto_grade_mode": (row[22] if len(row) > 22 else "on_submit") or "on_submit",
         })
     else:
         task["submit_mode"] = "conversation"
@@ -551,6 +585,7 @@ async def get_active_tasks(request: Request):
             graded_map[r[0]] = r[1]
     # 重交后待重批（P0-3）：一次批量算完，不在逐任务循环里发查询
     stale_map: dict[str, int] = {}
+    auto_pending_map: dict[str, int] = {}
     if task_ids:
         ph = ",".join("?" for _ in task_ids)
         for r in execute_query(
@@ -562,6 +597,26 @@ async def get_active_tasks(request: Request):
             tuple(task_ids),
         ):
             stale_map[r[0]] = r[1]
+        # 「立即补批」真正会批的份数：未批 + 重交未批；教师改过分的、以及文件被撤空的
+        # 都不算（否则按钮说有 N 份、点下去 409）。一次批量算，不在循环里发查询。
+        for r in execute_query(
+            f"""SELECT ts.task_id, COUNT(*) FROM task_submissions ts
+                JOIN tasks t ON t.id = ts.task_id
+                LEFT JOIN task_grades tg
+                  ON tg.task_id = ts.task_id AND tg.student_username = ts.student_username
+                WHERE ts.task_id IN ({ph})
+                  AND IFNULL(tg.graded_by, '') <> 'teacher'
+                  AND tg.teacher_score IS NULL
+                  AND (tg.id IS NULL OR tg.ai_graded_at IS NULL OR tg.ai_graded_at = ''
+                       OR tg.ai_graded_at < ts.submitted_at)
+                  AND (IFNULL(t.submit_mode, 'conversation') = 'conversation'
+                       OR EXISTS (SELECT 1 FROM homework_files hf
+                                  WHERE hf.task_id = ts.task_id
+                                    AND hf.student_username = ts.student_username))
+                GROUP BY ts.task_id""",
+            tuple(task_ids),
+        ):
+            auto_pending_map[r[0]] = r[1]
     for task in tasks:
         graded = graded_map.get(task["id"], 0)
         # 只读预览的绑定作业不下发提交/批改统计
@@ -571,6 +626,8 @@ async def get_active_tasks(request: Request):
         task["pending_grade_count"] = max(0, len(task.get("submissions") or []) - graded)
         # 待批改只算"从没批过"的人；"批过又重交"是另一件事，单独下发，两者不混成一个数字
         task["stale_grade_count"] = stale_map.get(task["id"], 0)
+        # 「立即补批」按钮的 N：与后端 _hw_pending_students 同口径
+        task["auto_pending_count"] = auto_pending_map.get(task["id"], 0)
 
     # 这里曾经下发过 scope_classes 供列表按班级筛选；列表筛选价值不足已移除。
     # 批改台的班级筛选用的是 /roster 的真实名单，不需要这份预解析，
@@ -608,11 +665,13 @@ async def create_task(req: CreateTaskRequest, request: Request):
         """INSERT INTO tasks (id, creator_username, name, description, subject, status, created_at, updated_at,
                               target_scope, target_grade, target_class, target_users,
                               submit_mode, allowed_exts, max_files, max_file_mb, deadline_at,
-                              resubmit_limit, allow_late, total_score, rubric, grading_policy, publish_status)
+                              resubmit_limit, allow_late, total_score, rubric, grading_policy,
+                              auto_grade_mode, publish_status)
            VALUES (:id, :creator, :name, :description, :subject, 'active', :now, :now,
                    :target_scope, :target_grade, :target_class, :target_users,
                    :submit_mode, :allowed_exts, :max_files, :max_file_mb, :deadline_at,
-                   :resubmit_limit, :allow_late, :total_score, :rubric, :grading_policy, 'draft')""",
+                   :resubmit_limit, :allow_late, :total_score, :rubric, :grading_policy,
+                   :auto_grade_mode, 'draft')""",
         {"id": task_id, "creator": username, "name": task_name,
          "description": req.description.strip(), "subject": (req.subject or "").strip(), "now": now,
          "target_scope": req.target_scope, "target_grade": req.target_grade,
@@ -661,6 +720,7 @@ class UpdateTaskRequest(BaseModel):
     total_score: float | None = None
     rubric: str | None = None
     grading_policy: str | None = None
+    auto_grade_mode: str | None = None
 
 
 @router.put("/update")
@@ -803,7 +863,8 @@ async def duplicate_task(req: DuplicateTaskRequest, request: Request):
     from types import SimpleNamespace
     hw = _norm_hw_fields(SimpleNamespace(**{k: src.get(k) for k in (
         "submit_mode", "allowed_exts", "max_files", "max_file_mb", "deadline_at",
-        "resubmit_limit", "allow_late", "total_score", "rubric", "grading_policy")}))
+        "resubmit_limit", "allow_late", "total_score", "rubric", "grading_policy",
+        "auto_grade_mode")}))
 
     # 源作业的截止时间大概率已经过了（复制的典型用途是"发给另一个班再写一遍"）。
     # 原样带过去，副本一创建就显示"已截止"、还顺手挡掉提交 —— 那不是复用，是埋雷。
@@ -822,11 +883,12 @@ async def duplicate_task(req: DuplicateTaskRequest, request: Request):
                               target_scope, target_grade, target_class, target_users,
                               submit_mode, allowed_exts, max_files, max_file_mb, deadline_at,
                               resubmit_limit, allow_late, total_score, rubric, grading_policy,
-                              publish_status)
+                              auto_grade_mode, publish_status)
            VALUES (:id, :creator, :name, :description, :subject, 'active', :now, :now,
                    :target_scope, :target_grade, :target_class, :target_users,
                    :submit_mode, :allowed_exts, :max_files, :max_file_mb, :deadline_at,
-                   :resubmit_limit, :allow_late, :total_score, :rubric, :grading_policy, 'draft')""",
+                   :resubmit_limit, :allow_late, :total_score, :rubric, :grading_policy,
+                   :auto_grade_mode, 'draft')""",
         {"id": task_id, "creator": username, "name": new_name,
          "description": src.get("description") or "", "subject": src.get("subject") or "",
          "now": now, "target_scope": req.target_scope, "target_grade": req.target_grade,
@@ -1041,6 +1103,9 @@ async def submit_task(req: SubmitTaskRequest, request: Request):
         except Exception:
             pass
 
+    # 像主观题一样：提交即入队，后台自动批改（批完即可见；教师改过分的由 worker 跳过）
+    _auto_enqueue(task_info, username, 0)
+
     # late 在上面已经按同一判据算过，这里不再重算一遍（重算就是多一个会漂的地方）
     logger.info(f"任务已提交: {task_info['name']}, student={username}, late={late}")
     return {"message": f"已提交到任务 '{task_info['name']}'"
@@ -1117,6 +1182,7 @@ async def delete_task(request: Request):
         c = conn.cursor()
         c.execute("DELETE FROM task_submissions WHERE task_id=?", (task_id,))
         c.execute("DELETE FROM task_grades WHERE task_id=?", (task_id,))
+        c.execute("DELETE FROM homework_grade_queue WHERE task_id=?", (task_id,))
         c.execute("DELETE FROM activity_rewards WHERE activity_type='task' AND activity_id=?", (task_id,))
         c.execute("DELETE FROM notifications WHERE source_type='task' AND source_id=?", (task_id,))
         c.execute("DELETE FROM homework_files WHERE task_id=?", (task_id,))
@@ -1194,7 +1260,15 @@ async def get_task_submissions(task_id: str, request: Request):
         for r in execute_query(
             f"SELECT username, name FROM users WHERE username IN ({ph})", tuple(submissions)):
             name_map[r[0]] = r[1] or r[0]
-    result = [{"username": u, "name": name_map.get(u, u)} for u in submissions]
+    # 提交时间一并下发：详情里的「立即补批」要用它判断“批过之后又重交”
+    sub_at = {
+        r["student_username"]: (r["submitted_at"] or "")
+        for r in execute_query_dict(
+            "SELECT student_username, submitted_at FROM task_submissions WHERE task_id=?",
+            (task_id,)) or []
+    }
+    result = [{"username": u, "name": name_map.get(u, u),
+               "submitted_at": sub_at.get(u, "")} for u in submissions]
 
     # 如果有具体某学生的查询参数，返回该学生的提交内容
     student = request.query_params.get("student", "")
@@ -1314,6 +1388,11 @@ async def revert_submission(request: Request):
     )
     execute_insert_update(
         "DELETE FROM task_grades WHERE task_id=? AND student_username=?",
+        (task_id, student),
+    )
+    # 自动批改队列里也不能再留着这个人，否则回退后 worker 还会拿旧提交去批
+    execute_insert_update(
+        "DELETE FROM homework_grade_queue WHERE task_id=? AND student_username=?",
         (task_id, student),
     )
 
@@ -1473,6 +1552,15 @@ async def _conversation_grade_class(task_id: str, username: str) -> dict[str, An
     api_base = ai_api_base()
     model = get_config_value("MODEL_LONG_NAME", DEFAULT_LONG_MODEL)
 
+    # 一份对话作业几十人，按人数给输出预算；不给 max_tokens 时整班 JSON 会被截断
+    try:
+        with open(summary_path, "r", encoding="utf-8") as f:
+            _summary_text = f.read().replace("\r\n", "\n")
+        _student_count = _summary_text.count("\n## 学生 ") + (
+            1 if _summary_text.startswith("## 学生 ") else 0)
+    except Exception:
+        _student_count = 1
+
     # 4. 上传 summary 文件到 DashScope
     try:
         file_id = await upload_file_to_dashscope(summary_path, api_key)
@@ -1502,6 +1590,7 @@ async def _conversation_grade_class(task_id: str, username: str) -> dict[str, An
                 "stream": False,
                 # 批改结果必须是 JSON：网关层强制合法格式，杜绝「AI 返回格式异常」
                 "response_format": {"type": "json_object"},
+                "max_tokens": budget("grading_homework", units=max(1, _student_count)),
             }
             resp = await client.post(
                 f"{api_base}/chat/completions",
@@ -1555,6 +1644,7 @@ async def _conversation_grade_class(task_id: str, username: str) -> dict[str, An
     # 直接回写就会留下没有提交、没有归属的孤儿成绩（列表与统计都会读到）。
     saved = []
     skipped_gone: list[str] = []
+    skipped_teacher: list[str] = []
     total = _task_total(task_id)
     for g in grades_list:
         student = g.get("student", "")
@@ -1571,6 +1661,9 @@ async def _conversation_grade_class(task_id: str, username: str) -> dict[str, An
         criteria = _normalize_criteria(g.get("criteria"))
         if not student or score is None:
             continue
+        if _teacher_graded_set(task_id, [student]):
+            skipped_teacher.append(student)
+            continue
 
         if not execute_query(
             "SELECT 1 FROM task_submissions WHERE task_id=? AND student_username=?",
@@ -1578,20 +1671,13 @@ async def _conversation_grade_class(task_id: str, username: str) -> dict[str, An
         ):
             skipped_gone.append(student)
             continue
-        execute_insert_update(
-            # SELECT ... WHERE EXISTS 由数据库保证"提交还在才写"，
-            # 覆盖上面检查与写入之间的竞态窗口（VALUES 写法做不到这一点）
-            """INSERT OR REPLACE INTO task_grades
-               (task_id, student_username, ai_score, ai_comment, ai_feedback,
-                ai_strengths, ai_weaknesses, ai_criteria, ai_graded_at)
-               SELECT ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime')
-               WHERE EXISTS (SELECT 1 FROM task_submissions
-                             WHERE task_id=? AND student_username=?)""",
-            (task_id, student, score, comment, feedback,
-             json.dumps(strengths, ensure_ascii=False),
-             json.dumps(weaknesses, ensure_ascii=False),
-             json.dumps(criteria, ensure_ascii=False),
-             task_id, student),
+        # 只更新 AI 字段：教师改过的分/评语/graded_by 不能被一次重批冲掉
+        _save_ai_grade(
+            task_id, student, ai_score=score, ai_comment=comment, ai_feedback=feedback,
+            ai_strengths=json.dumps(strengths, ensure_ascii=False),
+            ai_weaknesses=json.dumps(weaknesses, ensure_ascii=False),
+            ai_criteria=json.dumps(criteria, ensure_ascii=False),
+            published=0,
         )
         saved.append({
             "student": student,
@@ -1615,14 +1701,17 @@ async def _conversation_grade_class(task_id: str, username: str) -> dict[str, An
             f"AI 批改回写被跳过 {len(skipped_gone)} 人（提交在批改期间已被删除或重置）: "
             f"task={task_id} {skipped_gone[:5]}"
         )
-    logger.info(f"AI 批改完成: task={task_name}, 批改人数={len(saved)}, by={username}")
+    logger.info(f"AI 批改完成: task={task_name}, 批改人数={len(saved)}, "
+                f"教师改分跳过={len(skipped_teacher)}, by={username}")
     return {
         "summary": class_summary,
         "grades": saved,
         "graded_count": len(saved),
         "skipped_count": len(skipped_gone),
+        "skipped_teacher_count": len(skipped_teacher),
         "message": (f"AI 批改完成，共批改 {len(saved)} 位学生"
-                    + (f"；{len(skipped_gone)} 人的提交已不存在，未写入成绩" if skipped_gone else "")),
+                    + (f"；{len(skipped_gone)} 人的提交已不存在，未写入成绩" if skipped_gone else "")
+                    + (f"；{len(skipped_teacher)} 人已由教师改分，已跳过" if skipped_teacher else "")),
     }
 
 
@@ -1828,6 +1917,7 @@ async def _conversation_grade_one(task_id: str, username: str, student: str) -> 
                     "stream": False,
                     # 与全班批改一致：网关层强制 JSON，杜绝「AI 返回格式异常」
                     "response_format": {"type": "json_object"},
+                    "max_tokens": budget("grading_homework", units=1),
                 }
                 resp = await client.post(
                     f"{api_base}/chat/completions",
@@ -1893,19 +1983,13 @@ async def _conversation_grade_one(task_id: str, username: str, student: str) -> 
     weaknesses = _as_str_list(one.get("weaknesses"))[:6]
     criteria = _normalize_criteria(one.get("criteria"))
 
-    execute_insert_update(
-        # 与全班批改同一写法：提交在批改期间被回退时不写孤儿成绩
-        """INSERT OR REPLACE INTO task_grades
-           (task_id, student_username, ai_score, ai_comment, ai_feedback,
-            ai_strengths, ai_weaknesses, ai_criteria, ai_graded_at)
-           SELECT ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime')
-           WHERE EXISTS (SELECT 1 FROM task_submissions
-                         WHERE task_id=? AND student_username=?)""",
-        (task_id, student, score, comment, feedback,
-         json.dumps(strengths, ensure_ascii=False),
-         json.dumps(weaknesses, ensure_ascii=False),
-         json.dumps(criteria, ensure_ascii=False),
-         task_id, student),
+    # 与全班批改同一口径：只更新 AI 字段，教师分永远保留
+    _save_ai_grade(
+        task_id, student, ai_score=score, ai_comment=comment, ai_feedback=feedback,
+        ai_strengths=json.dumps(strengths, ensure_ascii=False),
+        ai_weaknesses=json.dumps(weaknesses, ensure_ascii=False),
+        ai_criteria=json.dumps(criteria, ensure_ascii=False),
+        published=0,
     )
 
     grade = _get_task_grade_row(task_id, student)
@@ -1919,6 +2003,29 @@ async def _conversation_grade_one(task_id: str, username: str, student: str) -> 
         "summary": summary,
         "message": f"已完成 {student} 的 AI 批改",
     }
+
+async def _conversation_grade_students(task_id: str, username: str,
+                                       students: list[str]) -> dict[str, Any]:
+    """只补批指定的几位学生；某人失败不阻断其他人。"""
+    graded: list[str] = []
+    failed: list[dict[str, str]] = []
+    for stu in students:
+        try:
+            await _conversation_grade_one(task_id, username, stu)
+            graded.append(stu)
+        except HTTPException as e:
+            failed.append({"student": stu, "error": str(e.detail)})
+        except Exception as e:
+            failed.append({"student": stu, "error": str(e)[:160]})
+    return {
+        "graded_count": len(graded),
+        # 与文件批改保持同一类型：名单是字符串数组；失败原因另放 failures
+        "needs_review_students": [f["student"] for f in failed],
+        "failures": failed,
+        "message": (f"已补批 {len(graded)} 人"
+                    + (f"；{len(failed)} 人失败，已转教师人工" if failed else "")),
+    }
+
 
 @router.get("/grades/{task_id}")
 async def get_task_grades(task_id: str, request: Request):
@@ -2468,6 +2575,9 @@ async def submit_task_files(task_id: str, request: Request,
         except Exception:
             pass
 
+    # 提交即入队：后台 worker 会补做图片 VL 与 AI 评分，学生端“批改中”不再是死状态
+    _auto_enqueue(task, username, seq)
+
     late = _hw_is_late(task, now)
     logger.info(f"作业文件已提交: task={task.get('name')}, student={username}, "
                 f"seq={seq}, files={len(saved)}, late={late}")
@@ -2900,9 +3010,16 @@ def _hw_latest_files(task_id: str, student: str = "") -> dict[str, list[dict]]:
 
 
 async def _hw_ensure_images(task_id: str, api_key: str, only_student: str = "",
-                            on_done: Any = None) -> dict[str, int]:
-    """给最新一次提交里还没预解读的图片补 VL，结果缓存进库（重批不重抽）"""
+                            on_done: Any = None,
+                            only_students: set[str] | None = None) -> dict[str, int]:
+    """给最新一次提交里还没预解读的图片补 VL，结果缓存进库（重批不重抽）
+
+    only_students：自动批改按 12 人一批跑时只识图这一批，不能一批 40 人先把全校图片
+    全识别一遍（慢且贵）。
+    """
     grouped = _hw_latest_files(task_id, only_student)
+    if only_students is not None:
+        grouped = {k: v for k, v in grouped.items() if k in only_students}
     pending: list[dict] = []
     for files in grouped.values():
         for f in files:
@@ -3009,21 +3126,81 @@ def _hw_norm_dim_scores(raw: Any, dims: list[dict], score: float) -> dict[str, f
     return out
 
 
+def _ensure_grade_row(task_id: str, student: str) -> None:
+    """只在提交仍存在时建一行空成绩；已存在则不动。
+
+    2026-12-10 起所有 AI 写回都走「先确保行存在，再只更新 AI 字段」，
+    不再 INSERT OR REPLACE 整行 —— 整行替换会把教师改的分/评语/ graded_by 一起清掉。
+    """
+    execute_insert_update(
+        "INSERT OR IGNORE INTO task_grades (task_id, student_username, ai_graded_at) "
+        "SELECT ?, ?, datetime('now','localtime') "
+        "WHERE EXISTS (SELECT 1 FROM task_submissions WHERE task_id=? AND student_username=?)",
+        (task_id, student, task_id, student),
+    )
+
+
+def _save_ai_grade(task_id: str, student: str, *, ai_score: float,
+                   ai_comment: str = "", ai_feedback: str = "",
+                   ai_strengths: str = "", ai_weaknesses: str = "", ai_criteria: str = "",
+                   dim_scores: Optional[str] = None, needs_review: int = 0,
+                   published: int = 0) -> None:
+    """只写 AI 侧字段；教师分、教师评语、graded_by 永不覆盖。
+
+    拍板（2026-12-10）：教师改过分的，自动批改跳过；即使教师手动重批，
+    AI 参考分可以刷新，但教师终评必须原样保留。
+    """
+    _ensure_grade_row(task_id, student)
+    sets = [
+        "ai_score=?", "ai_comment=?", "ai_feedback=?", "ai_strengths=?",
+        "ai_weaknesses=?", "ai_criteria=?", "ai_graded_at=datetime('now','localtime')",
+        "needs_review=CASE WHEN graded_by='teacher' THEN needs_review ELSE ? END",
+        "graded_by=CASE WHEN graded_by='teacher' THEN 'teacher' ELSE 'ai' END",
+        "published=CASE WHEN graded_by='teacher' THEN published ELSE ? END",
+    ]
+    params: list[Any] = [ai_score, ai_comment, ai_feedback, ai_strengths, ai_weaknesses,
+                         ai_criteria, int(bool(needs_review)), int(published)]
+    if dim_scores is not None:
+        sets.append("dim_scores=?")
+        params.append(dim_scores)
+    params.extend([task_id, student, task_id, student])
+    execute_insert_update(
+        f"UPDATE task_grades SET {', '.join(sets)} "
+        "WHERE task_id=? AND student_username=? "
+        "AND EXISTS (SELECT 1 FROM task_submissions WHERE task_id=? AND student_username=?)",
+        tuple(params),
+    )
+
+
+def _save_ai_review_needed(task_id: str, student: str, comment: str) -> None:
+    """AI 没给出有效分数：转人工，绝不写 0 分；教师已改分的行保持原样。"""
+    _ensure_grade_row(task_id, student)
+    execute_insert_update(
+        "UPDATE task_grades SET "
+        "ai_score=CASE WHEN graded_by='teacher' THEN ai_score ELSE NULL END,"
+        "ai_comment=CASE WHEN graded_by='teacher' THEN ai_comment ELSE ? END,"
+        "ai_graded_at=datetime('now','localtime'),"
+        "needs_review=CASE WHEN graded_by='teacher' THEN needs_review ELSE 1 END,"
+        "graded_by=CASE WHEN graded_by='teacher' THEN 'teacher' ELSE 'none' END,"
+        "published=CASE WHEN graded_by='teacher' THEN published ELSE 0 END "
+        "WHERE task_id=? AND student_username=? "
+        "AND EXISTS (SELECT 1 FROM task_submissions WHERE task_id=? AND student_username=?)",
+        (str(comment or "")[:500], task_id, student, task_id, student),
+    )
+
+
 def _hw_write_grade(task_id: str, student: str, one: dict, task: dict,
                     needs_review: bool, published: int) -> bool:
-    """写一份批改结果。提交在批改期间被回退时不写孤儿成绩（沿用对话作业的 EXISTS 写法）"""
+    """写一份批改结果。提交在批改期间被回退时不写孤儿成绩（沿用对话作业的 EXISTS 写法）。
+
+    返回 True 表示「转人工」（没有有效分数），False 表示写入了有效 AI 分。
+    """
     total = float(task.get("total_score") or 100)
     score = _clamp_score_to_total(one.get("score"), total)
     if score is None:
-        execute_insert_update(
-            """INSERT INTO task_grades (task_id, student_username, ai_score, ai_comment, needs_review,
-                                       graded_by, published, ai_graded_at)
-               SELECT ?, ?, NULL, ?, 1, 'none', 0, datetime('now','localtime')
-               WHERE EXISTS (SELECT 1 FROM task_submissions WHERE task_id=? AND student_username=?)""",
-            (task_id, student,
-             str(one.get("comment") or "AI 未能给出有效分数，请教师查看原件批改"),
-             task_id, student),
-        )
+        _save_ai_review_needed(
+            task_id, student,
+            str(one.get("comment") or "AI 未能给出有效分数，请教师查看原件批改"))
         return True
     dims = homework.rubric_of(task)
     comment = str(one.get("comment") or "")[:500]
@@ -3033,25 +3210,26 @@ def _hw_write_grade(task_id: str, student: str, one: dict, task: dict,
     criteria = _normalize_criteria(one.get("criteria"))
     dim_scores = _hw_norm_dim_scores(one.get("dim_scores"), dims, score)
     review = 1 if needs_review or bool(one.get("needs_review")) else 0
-    execute_insert_update(
-        """INSERT OR REPLACE INTO task_grades
-           (task_id, student_username, ai_score, ai_comment, ai_feedback, ai_strengths, ai_weaknesses,
-            ai_criteria, ai_graded_at, dim_scores, needs_review, graded_by, published, teacher_score,
-            teacher_comment)
-           SELECT ?, ?, ?, ?, ?, ?, ?, ?, datetime('now','localtime'), ?, ?, 'ai', ?, NULL, ''
-           WHERE EXISTS (SELECT 1 FROM task_submissions WHERE task_id=? AND student_username=?)""",
-        (task_id, student, score, comment, feedback,
-         json.dumps(strengths, ensure_ascii=False), json.dumps(weaknesses, ensure_ascii=False),
-         json.dumps(criteria, ensure_ascii=False),
-         json.dumps(dim_scores, ensure_ascii=False), review, published, task_id, student),
+    _save_ai_grade(
+        task_id, student, ai_score=score, ai_comment=comment, ai_feedback=feedback,
+        ai_strengths=json.dumps(strengths, ensure_ascii=False),
+        ai_weaknesses=json.dumps(weaknesses, ensure_ascii=False),
+        ai_criteria=json.dumps(criteria, ensure_ascii=False),
+        dim_scores=json.dumps(dim_scores, ensure_ascii=False),
+        needs_review=review, published=published,
     )
     return False
 
 
 # ── AI 调用与批改编排 ──
 
-async def _hw_call_long(prompt: str, package_md: str, api_key: str, system_tail: str) -> str:
-    """批改包落临时文件 → 上传换 fileid → qwen-long 评分（与对话作业同一条通道）"""
+async def _hw_call_long(prompt: str, package_md: str, api_key: str, system_tail: str,
+                         max_tokens: int | None = None) -> str:
+    """批改包落临时文件 → 上传换 fileid → qwen-long 评分（与对话作业同一条通道）
+
+    max_tokens 必须显式给：qwen-long 的默认输出上限不大，40 人一份 JSON 很容易被
+    截断成半截，ai_json 解不开 → 整批 502 → 一个人都没写进去。
+    """
     import tempfile
     fd, tmp_path = tempfile.mkstemp(prefix="hw_package_", suffix=".md")
     with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -3074,6 +3252,8 @@ async def _hw_call_long(prompt: str, package_md: str, api_key: str, system_tail:
             "stream": False,
             "response_format": {"type": "json_object"},
         }
+        if max_tokens:
+            payload["max_tokens"] = int(max_tokens)
         async with httpx.AsyncClient() as client:
             try:
                 resp = await client.post(
@@ -3106,25 +3286,70 @@ def _hw_parse(ai_text: str) -> dict | None:
     return ai_json.try_parse(_strip_json_fence(ai_text or ""))
 
 
-async def _hw_grade_class(task_id: str, teacher: str, on_progress: Any = None) -> dict[str, Any]:
-    """全班文件作业 AI 批改：补图片 → 组包 → 一次调用 → 落库（默认待复核，不直接发布）"""
+def _teacher_graded_set(task_id: str, students: list[str]) -> set[str]:
+    """这批学生里已经被教师改过分的（拍板：自动批改一律跳过）。"""
+    students = [str(s) for s in students or [] if s]
+    if not students:
+        return set()
+    out: set[str] = set()
+    # IN 参数分块：整校作业可能上千人，SQLite 默认变量上限 999
+    for i in range(0, len(students), 500):
+        part = students[i:i + 500]
+        ph = ",".join("?" for _ in part)
+        rows = execute_query(
+            f"SELECT student_username FROM task_grades WHERE task_id=? "
+            f"AND (graded_by='teacher' OR teacher_score IS NOT NULL) "
+            f"AND student_username IN ({ph})",
+            tuple([task_id] + part),
+        ) or []
+        out.update(str(r[0]) for r in rows)
+    return out
+
+
+async def _hw_grade_class(task_id: str, teacher: str, on_progress: Any = None,
+                           students: list[str] | None = None,
+                           notify: bool = True) -> dict[str, Any]:
+    """文件作业 AI 批改：补图片 → 组包 → 调用 → 落库（默认待复核，不直接发布）。
+
+    students 为空 = 全班；自动批改按 12 人一批调用时传子集，只批这一批，
+    不再把全班重烧一遍（也就不会覆盖教师已经改过的分）。
+    notify=False：ai_auto_publish 的“通知 + 发奖”由调用方在整轮结束后统一做一次。
+    """
     task = _hw_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail="作业未找到")
-    if not _hw_latest_files(task_id):
+    grouped = _hw_latest_files(task_id)
+    if students is not None:
+        keep = {str(s) for s in students}
+        grouped = {k: v for k, v in grouped.items() if k in keep}
+    # 教师改过分的，AI 不再碰（自动与手动同一口径；要重批请用单人重批）
+    teacher_done = _teacher_graded_set(task_id, list(grouped))
+    skipped_teacher = sorted(teacher_done & set(grouped))
+    if teacher_done:
+        grouped = {k: v for k, v in grouped.items() if k not in teacher_done}
+    if not grouped:
+        if skipped_teacher:
+            return {
+                "summary": {}, "graded_count": 0, "needs_review_count": 0, "images": {},
+                "similarity_pairs": [], "published": 0, "auto_notified": 0,
+                "needs_review_students": [],
+                "message": f"这 {len(skipped_teacher)} 份成绩已由教师改过，已跳过；如需重批请用单人重批。",
+                "skipped_teacher_students": skipped_teacher,
+            }
         raise HTTPException(status_code=404, detail="还没有学生提交文件")
 
     api_key, _ = get_api_keys(teacher)
     if not api_key:
         raise HTTPException(status_code=400, detail="API Key 未配置，请在系统配置中设置")
 
-    grouped = _hw_latest_files(task_id)
     if on_progress:
         on_progress(phase="识别图片", done=0, total=sum(
             1 for fs in grouped.values() for f in fs
             if (f["kind"] or "") == "image" and not (f["vl_digest"] or "").strip()))
-    img = await _hw_ensure_images(task_id, api_key, "",
-                                  on_done=(lambda: on_progress(phase="识别图片", step=1)) if on_progress else None)
+    img = await _hw_ensure_images(
+        task_id, api_key, "",
+        on_done=(lambda: on_progress(phase="识别图片", step=1)) if on_progress else None,
+        only_students=set(grouped) if students is not None else None)
 
     package_md, review_map = _hw_build_package(task_id, list(grouped))
     if on_progress:
@@ -3133,10 +3358,13 @@ async def _hw_grade_class(task_id: str, teacher: str, on_progress: Any = None) -
     from backend.prompts.homework_grade import FILE_GRADING_PROMPT
     prompt = f"{build_ai_role()}\n" + FILE_GRADING_PROMPT.format(
         basis=_hw_basis(task), total_score=f"{float(task.get('total_score') or 100):g}")
-    ai_text = await _hw_call_long(prompt, package_md, api_key, "正在批改学生上传文件提交的作业。")
+    # 输出预算按份数给：不给 max_tokens 时 qwen-long 的默认上限会把整班 JSON 截断
+    ai_text = await _hw_call_long(
+        prompt, package_md, api_key, "正在批改学生上传文件提交的作业。",
+        max_tokens=budget("grading_homework", units=max(1, len(grouped))))
     parsed = _hw_parse(ai_text)
     if not isinstance(parsed, dict):
-        logger.error(f"[文件批改] 全班结果格式异常 task={task_id} raw={(ai_text or '')[:300]}")
+        logger.error(f"[文件批改] 结果格式异常 task={task_id} n={len(grouped)} raw={(ai_text or '')[:300]}")
         raise HTTPException(status_code=502, detail="AI 返回格式异常，请重试或改为逐个批改")
 
     total = float(task.get("total_score") or 100)
@@ -3169,22 +3397,17 @@ async def _hw_grade_class(task_id: str, teacher: str, on_progress: Any = None) -
         if on_progress:
             on_progress(phase="AI 评分", done=written)
 
-    # AI 漏批的学生：标记待人工，绝不留"看数字像批过了"的空洞
+    # AI 漏批的学生：标记待人工，绝不留"看数字像批过了"的空洞。
+    # 2026-12-10 起不再 INSERT OR REPLACE —— 教师改过分的行只保留教师结果。
     for student in grouped:
         if student in seen:
             continue
-        execute_insert_update(
-            """INSERT OR REPLACE INTO task_grades
-               (task_id, student_username, ai_score, ai_comment, needs_review, graded_by, published,
-                ai_graded_at, teacher_score, teacher_comment)
-               SELECT ?, ?, NULL, ?, 1, 'none', 0, datetime('now','localtime'), NULL, ''
-               WHERE NOT EXISTS (SELECT 1 FROM task_grades g WHERE g.task_id=? AND g.student_username=?
-                                 AND COALESCE(g.teacher_score, g.ai_score) IS NOT NULL)""",
-            (task_id, student, "AI 本次未覆盖到这份提交，请教师批改或单人重批", task_id, student),
-        )
+        _save_ai_review_needed(task_id, student,
+                               "AI 本次未覆盖到这份提交，请教师批改或单人重批")
         skipped.append(student)
 
-    sim = _hw_similarity(task_id, persist=True)
+    # 查重只对整班做：子集两两比出来的相似对会误导教师（A 和 B 相似，但 C 没进来）
+    sim = _hw_similarity(task_id, persist=True) if students is None else []
     # 教师看到的两个数字必须来自库里真实的行状态：材料看不见（扫描件/未识别图片）也算待人工
     state = execute_query(
         "SELECT COUNT(*), SUM(CASE WHEN needs_review=1 THEN 1 ELSE 0 END), "
@@ -3194,7 +3417,10 @@ async def _hw_grade_class(task_id: str, teacher: str, on_progress: Any = None) -
     scored = int(state[0][2] or 0) if state else 0
     summary = parsed.get("summary") if isinstance(parsed.get("summary"), dict) else {}
     summary = dict(summary or {})
-    summary["total_students"] = len(grouped)
+    # total_students 用“应交且已交”的人数，不用这一批的人数 —— 否则分批批改后
+    # 教师看到“应交 12 人”会以为全班只有 12 人。
+    sub_count = execute_query("SELECT COUNT(*) FROM task_submissions WHERE task_id=?", (task_id,))
+    summary["total_students"] = int(sub_count[0][0] or 0) if sub_count else len(grouped)
     summary["graded_ok"] = written
     summary["needs_review"] = flagged
     summary["images_vl"] = img
@@ -3206,14 +3432,15 @@ async def _hw_grade_class(task_id: str, teacher: str, on_progress: Any = None) -
     # 策略 ai_auto_publish：批完立刻补通知与等级奖（等价于教师批完就点「通知成绩」）。
     # 放在最后一步，是为了让"成绩已落库"先成立 —— 通知里说的分数得是学生真能看到的分数。
     notify_info: dict[str, Any] = {}
-    if policy == "ai_auto_publish":
+    if notify and policy == "ai_auto_publish":
         try:
             notify_info = _notify_grades(task_id, task, teacher)
         except Exception as e:
             logger.warning(f"[文件批改] 自动通知失败 task={task_id}: {e}")
             notify_info = {"notified": 0, "message": f"自动通知失败：{str(e)[:60]}"}
 
-    logger.info(f"[文件批改] 全班完成 task={task_id} 有效={written} 待人工={len(skipped)} by={teacher}")
+    scope = "全班" if students is None else f"子集 {len(grouped)} 人"
+    logger.info(f"[文件批改] {scope}完成 task={task_id} 有效={written} 待人工={len(skipped)} by={teacher}")
     return {
         "summary": summary,
         "graded_count": scored,
@@ -3225,7 +3452,9 @@ async def _hw_grade_class(task_id: str, teacher: str, on_progress: Any = None) -
         # 前端（批改台与列表）都读这个键来显示"AI 未覆盖 n"，以前压根没返回，
         # 那枚标签永远是 0 —— 数字看着像批完了，实际一批人还挂在待人工上。
         "needs_review_students": skipped,
+        "skipped_teacher_students": skipped_teacher,
         "message": (f"AI 批改完成：有效 {written} 份，待教师处理 {len(skipped)} 份。"
+                    + (f"已跳过教师改过分的 {len(skipped_teacher)} 份。" if skipped_teacher else "")
                     + (f"已自动通知 {notify_info.get('notified', 0)} 人。"
                        if notify_info.get("notified") else
                        "（成绩学生已可见；点「通知成绩」发推送与等级奖）")),
@@ -3251,7 +3480,9 @@ async def _hw_grade_one_student(task_id: str, teacher: str, student: str) -> dic
     prompt = f"{build_ai_role()}\n" + FILE_STUDENT_GRADING_PROMPT.format(
         basis=_hw_basis(task), student=student,
         total_score=f"{float(task.get('total_score') or 100):g}")
-    ai_text = await _hw_call_long(prompt, package_md, api_key, f"正在批改学生 {student} 上传的作业文件。")
+    ai_text = await _hw_call_long(
+        prompt, package_md, api_key, f"正在批改学生 {student} 上传的作业文件。",
+        max_tokens=budget("grading_homework", units=1))
     parsed = _hw_parse(ai_text)
     if not isinstance(parsed, dict):
         raise HTTPException(status_code=502, detail="AI 返回格式异常，请重试")
@@ -3268,6 +3499,104 @@ async def _hw_grade_one_student(task_id: str, teacher: str, student: str) -> dic
     return {"grade": grade, "needs_review": bool(bad),
             # 批完即可见（拍板口径③）：不再说"待复核后发布"，那会让人以为学生还看不到
             "message": f"已完成 {student} 的文件作业批改，学生已可见该分数"}
+
+
+def _hw_pending_students(task_id: str, mode: str = "") -> list[str]:
+    """仍需 AI 批改的学生：没批过，或批过之后又重交；教师改过分的永远不算。"""
+    task = _hw_task(task_id)
+    if not task:
+        return []
+    mode = mode or str(task.get("submit_mode") or "conversation")
+    rows = execute_query_dict(
+        """SELECT ts.student_username, ts.submitted_at,
+                  g.ai_graded_at, g.graded_by, g.teacher_score
+           FROM task_submissions ts
+           LEFT JOIN task_grades g
+             ON g.task_id = ts.task_id AND g.student_username = ts.student_username
+           WHERE ts.task_id = ?""",
+        (task_id,),
+    ) or []
+    latest = set(_hw_latest_files(task_id)) if mode in ("file", "mixed") else None
+    out: list[str] = []
+    for r in rows:
+        stu = str(r.get("student_username") or "")
+        if not stu:
+            continue
+        if latest is not None and stu not in latest:
+            continue          # 没有文件批次（理论上提交接口已拦住）
+        if str(r.get("graded_by") or "") == "teacher" or r.get("teacher_score") is not None:
+            continue
+        graded = str(r.get("ai_graded_at") or "").strip()
+        submitted = str(r.get("submitted_at") or "").strip()
+        if graded and (not submitted or graded >= submitted):
+            continue
+        out.append(stu)
+    return sorted(out)
+
+
+async def _hw_grade_all_chunked(task_id: str, teacher: str,
+                                on_progress: Any = None,
+                                students: list[str] | None = None,
+                                force: bool = False) -> dict[str, Any]:
+    """按 12 人一批批改；students 为空 = 全部，传子集 = 只补这批。
+
+    - 手动「立即补批」传 pending 子集，同样分批，避免 40 人一把梭 JSON 截断；
+    - 某一批失败时逐人降级，不让一个坏文件拖垮整轮；
+    - 教师改过分的由 _hw_grade_class 过滤掉。
+    """
+    grouped = _hw_latest_files(task_id)
+    if students is None:
+        targets = list(grouped)
+    else:
+        keep = {str(x) for x in students}
+        targets = [s for s in grouped if s in keep]
+    if not targets:
+        raise HTTPException(status_code=404, detail="没有可批改的提交")
+    size = max(1, int(get_config_value("HOMEWORK_AUTO_BATCH_SIZE", 12) or 12))
+    needs: list[str] = []
+    if on_progress:
+        on_progress(phase="AI 评分", total=len(targets), done=0)
+    for i in range(0, len(targets), size):
+        part = targets[i:i + size]
+        try:
+            res = await _hw_grade_class(task_id, teacher, students=part, notify=False)
+            for stu in (res.get("needs_review_students") or []):
+                if stu not in needs:
+                    needs.append(stu)
+        except Exception as e:
+            logger.warning(f"[文件批改] 分批失败，转逐人 task={task_id} part={len(part)}: {e}")
+            for stu in part:
+                try:
+                    await _hw_grade_one_student(task_id, teacher, stu)
+                except Exception as e2:
+                    logger.warning(f"[文件批改] 单人重批失败 task={task_id} stu={stu}: {e2}")
+                    if stu not in needs:
+                        needs.append(stu)
+        if on_progress:
+            on_progress(phase="AI 评分", done=min(len(targets), i + len(part)))
+    sim = _hw_similarity(task_id, persist=True)
+    state = execute_query(
+        "SELECT COUNT(*), SUM(CASE WHEN needs_review=1 THEN 1 ELSE 0 END), "
+        "SUM(CASE WHEN COALESCE(teacher_score, ai_score) IS NOT NULL THEN 1 ELSE 0 END) "
+        "FROM task_grades WHERE task_id=?", (task_id,))
+    flagged = int(state[0][1] or 0) if state else 0
+    scored = int(state[0][2] or 0) if state else 0
+    task = _hw_task(task_id) or {}
+    notify_info: dict[str, Any] = {}
+    if (task.get("grading_policy") or "") == "ai_auto_publish":
+        try:
+            notify_info = _notify_grades(task_id, task, teacher)
+        except Exception as e:
+            logger.warning(f"[文件批改] 强制重批后自动通知失败 task={task_id}: {e}")
+    return {
+        "summary": {}, "graded_count": scored, "needs_review_count": flagged,
+        "images": {}, "similarity_pairs": sim, "published": 0,
+        "auto_notified": int(notify_info.get("notified") or 0),
+        "needs_review_students": needs,
+        "message": (f"{'已强制重批' if force else '已补批'} {len(targets)} 份"
+                    f"（教师改过分的已跳过）；当前有效 {scored} 份，待人工 {flagged} 份"
+                    + (f"；本批有 {len(needs)} 份未成功，需人工处理" if needs else "") + "。"),
+    }
 
 
 def _hw_similarity(task_id: str, persist: bool = False) -> list[dict[str, Any]]:
@@ -3319,6 +3648,7 @@ async def create_file_grading_job(task_id: str, request: Request):
     except Exception:
         body = {}
     student = str(body.get("student") or "").strip()
+    force = bool(body.get("force"))
     if is_file:
         if student and not _hw_latest_files(task_id, student).get(student):
             raise HTTPException(status_code=404, detail=f"学生 {student} 没有提交文件")
@@ -3332,6 +3662,19 @@ async def create_file_grading_job(task_id: str, request: Request):
         if student and not _read_student_submission(
                 task["creator_username"], task.get("name") or "", student, task_id):
             raise HTTPException(status_code=404, detail=f"学生 {student} 还没有提交对话记录")
+
+    # 主按钮=立即补批：只批「未批 + 重交未批」；教师改过分的永远不算。
+    # force=True 才是「强制重批全班」，由「更多」菜单单独触发。
+    pending: list[str] = []
+    if not student:
+        pending = _hw_pending_students(task_id, mode)
+        if not pending and not force:
+            auto_on = str(task.get("auto_grade_mode") or "on_submit") != "off"
+            raise HTTPException(
+                status_code=409,
+                detail=("自动批改已开启，当前没有待批改/待重批的提交；如需重批请用「更多 → 强制重批全班」"
+                        if auto_on else
+                        "当前没有待批改的提交；如需重批请用「更多 → 强制重批全班」"))
 
     from backend.ai_task_manager import task_manager, report_progress
 
@@ -3351,17 +3694,23 @@ async def create_file_grading_job(task_id: str, request: Request):
             if is_file:
                 if student:
                     return await _hw_grade_one_student(task_id, username, student)
-                return await _hw_grade_class(task_id, username, on_progress=on_progress)
+                if force:
+                    return await _hw_grade_all_chunked(task_id, username, on_progress=on_progress,
+                                                       force=True)
+                return await _hw_grade_all_chunked(task_id, username, on_progress=on_progress,
+                                                   students=pending)
             if student:
                 return await _conversation_grade_one(task_id, username, student)
-            return await _conversation_grade_class(task_id, username)
+            if force:
+                return await _conversation_grade_class(task_id, username)
+            return await _conversation_grade_students(task_id, username, pending)
         finally:
             _JOB_PROGRESS.pop(task_id, None)
 
     job_id = await task_manager.create_task(
         f"批改作业「{task.get('name') or task_id}」"
         + ("（文件）" if is_file else "（对话记录）")
-        + (f"（{student}）" if student else "（全班）"),
+        + (f"（{student}）" if student else ("（强制重批）" if force else "（立即补批）")),
         run,
         owner_username=username,
         dedupe_key=f"hw_grade:{task_id}:{username}:{student}",
