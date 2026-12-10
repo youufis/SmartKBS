@@ -468,6 +468,7 @@ const GLOBAL_CONFIG_FIELDS: ConfigField[] = [
   { key: 'QWEN_OPENAI_API_BASE', labelKey: 'field_QWEN_OPENAI_API_BASE', descKey: 'field_QWEN_OPENAI_API_BASE_desc', longDescKey: 'field_QWEN_OPENAI_API_BASE_tip', type: 'combobox', group: 'models', presets: QWEN_ENDPOINT_PRESETS },
   { key: 'MODEL_LONG_NAME', labelKey: 'field_MODEL_LONG_NAME', descKey: 'field_MODEL_LONG_NAME_desc', type: 'model_select', optionsKind: 'long', group: 'models' },
   { key: 'HOMEWORK_ENABLE_VL', labelKey: 'field_HOMEWORK_ENABLE_VL', descKey: 'field_HOMEWORK_ENABLE_VL_desc', type: 'boolean', group: 'models' },
+  { key: 'HOMEWORK_AUTO_GRADE_ENABLED', labelKey: 'field_HOMEWORK_AUTO_GRADE_ENABLED', descKey: 'field_HOMEWORK_AUTO_GRADE_ENABLED_desc', type: 'boolean', group: 'models' },
   // ── 本地引擎（Ollama，OpenAI 兼容端点）：backend/llm_provider.py 消费这些键 ──
   { key: 'AI_MODE', labelKey: 'field_AI_MODE', descKey: 'field_AI_MODE_desc', longDescKey: 'field_AI_MODE_tip', type: 'select', options: AI_MODE_OPTIONS, group: 'ollama', level: 'basic', required: false },
   { key: 'OLLAMA_API_BASE', labelKey: 'field_OLLAMA_API_BASE', descKey: 'field_OLLAMA_API_BASE_desc', type: 'combobox', group: 'ollama', level: 'basic', required: false, presets: OLLAMA_ENDPOINT_PRESETS },
@@ -551,6 +552,9 @@ const GLOBAL_CONFIG_FIELDS: ConfigField[] = [
   { key: 'AI_TOKENS_GRADING_BATCH_MARGIN', labelKey: 'field_AI_TOKENS_GRADING_BATCH_MARGIN', descKey: 'field_AI_TOKENS_GRADING_BATCH_MARGIN_desc', bucket: 'aiBucketGrading', type: 'number', group: 'aioutput', level: 'advanced', required: false, unitKey: 'unitToken' },
   { key: 'AI_TOKENS_GRADING_BATCH_MIN', labelKey: 'field_AI_TOKENS_GRADING_BATCH_MIN', descKey: 'field_AI_TOKENS_GRADING_BATCH_MIN_desc', bucket: 'aiBucketGrading', type: 'number', group: 'aioutput', level: 'advanced', required: false, unitKey: 'unitToken' },
   { key: 'AI_TOKENS_GRADING_BATCH_MAX', labelKey: 'field_AI_TOKENS_GRADING_BATCH_MAX', descKey: 'field_AI_TOKENS_GRADING_BATCH_MAX_desc', bucket: 'aiBucketGrading', type: 'number', group: 'aioutput', level: 'advanced', required: false, unitKey: 'unitToken' },
+  { key: 'AI_TOKENS_GRADING_HOMEWORK', labelKey: 'field_AI_TOKENS_GRADING_HOMEWORK', descKey: 'field_AI_TOKENS_GRADING_HOMEWORK_desc', bucket: 'aiBucketGrading', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
+  { key: 'AI_TOKENS_GRADING_HOMEWORK_MIN', labelKey: 'field_AI_TOKENS_GRADING_HOMEWORK_MIN', descKey: 'field_AI_TOKENS_GRADING_HOMEWORK_MIN_desc', bucket: 'aiBucketGrading', type: 'number', group: 'aioutput', level: 'advanced', required: false, unitKey: 'unitToken' },
+  { key: 'AI_TOKENS_GRADING_HOMEWORK_MAX', labelKey: 'field_AI_TOKENS_GRADING_HOMEWORK_MAX', descKey: 'field_AI_TOKENS_GRADING_HOMEWORK_MAX_desc', bucket: 'aiBucketGrading', type: 'number', group: 'aioutput', level: 'advanced', required: false, unitKey: 'unitToken' },
   // ── aiBucketAudio ──
   { key: 'AI_TOKENS_PODCAST_SCRIPT', labelKey: 'field_AI_TOKENS_PODCAST_SCRIPT', descKey: 'field_AI_TOKENS_PODCAST_SCRIPT_desc', bucket: 'aiBucketAudio', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
   { key: 'AI_TOKENS_PODCAST_SCRIPT_MIN', labelKey: 'field_AI_TOKENS_PODCAST_SCRIPT_MIN', descKey: 'field_AI_TOKENS_PODCAST_SCRIPT_MIN_desc', bucket: 'aiBucketAudio', type: 'number', group: 'aioutput', level: 'advanced', required: false, unitKey: 'unitToken' },
@@ -587,6 +591,9 @@ const GLOBAL_CONFIG_FIELDS: ConfigField[] = [
   // 主观题批改（练习/考试/测验共用；引擎参数见 backend/ai_grading.py）
   { key: 'GRADING_SPOT_CHECK_PERCENT', labelKey: 'field_GRADING_SPOT_CHECK_PERCENT', descKey: 'field_GRADING_SPOT_CHECK_PERCENT_desc', type: 'number', group: 'grading', required: false },
   { key: 'AI_GRADING_INTERVAL_SEC', labelKey: 'field_AI_GRADING_INTERVAL_SEC', descKey: 'field_AI_GRADING_INTERVAL_SEC_desc', type: 'number', group: 'grading', required: false, unitKey: 'unitSecond', scope: 'nextRound' },
+  { key: 'HOMEWORK_AUTO_INTERVAL_SEC', labelKey: 'field_HOMEWORK_AUTO_INTERVAL_SEC', descKey: 'field_HOMEWORK_AUTO_INTERVAL_SEC_desc', type: 'number', group: 'grading', required: false, unitKey: 'unitSecond', scope: 'nextRound' },
+  { key: 'HOMEWORK_AUTO_BATCH_SIZE', labelKey: 'field_HOMEWORK_AUTO_BATCH_SIZE', descKey: 'field_HOMEWORK_AUTO_BATCH_SIZE_desc', type: 'number', group: 'grading', required: false, unitKey: 'unitAnswer' },
+  { key: 'HOMEWORK_AUTO_RETRY_MAX', labelKey: 'field_HOMEWORK_AUTO_RETRY_MAX', descKey: 'field_HOMEWORK_AUTO_RETRY_MAX_desc', type: 'number', group: 'grading', required: false, unitKey: 'unitTime' },
   { key: 'AI_GRADING_BATCH_SIZE', labelKey: 'field_AI_GRADING_BATCH_SIZE', descKey: 'field_AI_GRADING_BATCH_SIZE_desc', type: 'number', group: 'grading', required: false, unitKey: 'unitAnswer', scope: 'nextRound' },
   { key: 'AI_GRADING_CONCURRENCY', labelKey: 'field_AI_GRADING_CONCURRENCY', descKey: 'field_AI_GRADING_CONCURRENCY_desc', type: 'number', group: 'grading', required: false, unitKey: 'unitThread', scope: 'nextRound' },
   { key: 'AI_GRADING_MAX_ITEMS_PER_ROUND', labelKey: 'field_AI_GRADING_MAX_ITEMS_PER_ROUND', descKey: 'field_AI_GRADING_MAX_ITEMS_PER_ROUND_desc', type: 'number', group: 'grading', required: false, unitKey: 'unitItem', scope: 'nextRound' },

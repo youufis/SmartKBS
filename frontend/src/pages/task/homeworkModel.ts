@@ -46,12 +46,15 @@ export interface HomeworkValue {
   total_score: number
   rubric: string
   grading_policy: 'ai_then_review' | 'manual_only' | 'ai_auto_publish'
+  /** off=关闭 | on_submit=提交后自动 | on_deadline=截止后自动 */
+  auto_grade_mode: 'off' | 'on_submit' | 'on_deadline'
 }
 
 export const emptyHomework = (): HomeworkValue => ({
   submit_mode: 'conversation', allowed_exts: '', max_files: 3, max_file_mb: 10,
   deadline_at: '', resubmit_limit: 3, allow_late: 1, total_score: 100, rubric: '',
   grading_policy: 'ai_then_review',
+  auto_grade_mode: 'on_submit',
 })
 
 export const homeworkFromTask = (task: TaskInfo): HomeworkValue => ({
@@ -65,6 +68,7 @@ export const homeworkFromTask = (task: TaskInfo): HomeworkValue => ({
   total_score: task.total_score ?? 100,
   rubric: task.rubric || '',
   grading_policy: (task.grading_policy || 'ai_then_review') as HomeworkValue['grading_policy'],
+  auto_grade_mode: (task.auto_grade_mode || 'on_submit') as HomeworkValue['auto_grade_mode'],
 })
 
 // 截止时间统一按后端口径存 'YYYY-MM-DD HH:MM:SS'（DatePicker 直接 format 出来）。
@@ -88,8 +92,9 @@ export async function startAndPollFileGrading(
   taskId: string,
   student?: string,
   onPhase?: (text: string) => void,
+  force = false,
 ): Promise<FileGradingResult> {
-  const res = await tasksApi.startFileGradingJob(taskId, student)
+  const res = await tasksApi.startFileGradingJob(taskId, student, force)
   const state = await pollAiTaskWithProgress(res.task_id, (p) => {
     if (p?.phase) onPhase?.(`${p.phase}${p.total ? ` ${p.done ?? 0}/${p.total}` : ''}`)
   }, 900000)

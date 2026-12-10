@@ -113,6 +113,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "HOMEWORK_MAX_FILE_MB": 10,        # 单文件上限，同时是教师可设值的天花板
     "HOMEWORK_MAX_FILES": 3,           # 一次提交最多几个文件（教师未按作业设时）
     "HOMEWORK_ENABLE_VL": True,        # 图片作业的多模态预解读（聊天侧已无多模态开关，这里保持独立）
+    # 提交后自动批改（2026-12-10 拍板）：像主观题一样，学生交完就进后台队列
+    "HOMEWORK_AUTO_GRADE_ENABLED": True,
+    "HOMEWORK_AUTO_INTERVAL_SEC": 25,  # worker 节拍
+    "HOMEWORK_AUTO_BATCH_SIZE": 12,    # 一次 AI 调用最多合几份
+    "HOMEWORK_AUTO_RETRY_MAX": 3,      # 连续失败几次后转人工
     # 对话附件：已入档的附件与历史记录同寿命，这里只管「每人容量」与「无引用多久回收」
     "CHAT_ASSET_QUOTA_MB": 1024,       # 每人附件空间上限（MB，0=不限）
     "CHAT_ASSET_GC_DAYS": 7,           # 无任何历史引用的附件闲置多少天后回收（0=不回收）
@@ -754,6 +759,9 @@ _NUM_RANGES: dict[str, tuple[float, float]] = {
     # ── 文件提交类作业 ──
     "HOMEWORK_MAX_FILE_MB": (1, 100),
     "HOMEWORK_MAX_FILES": (1, 20),
+    "HOMEWORK_AUTO_INTERVAL_SEC": (10, 600),
+    "HOMEWORK_AUTO_BATCH_SIZE": (1, 50),
+    "HOMEWORK_AUTO_RETRY_MAX": (1, 10),
     "IMAGE_GEN_MAX_PLACEHOLDERS": (0, 8),
     "REWARD_DAILY_CHAT_POINTS": (0, 200),
     # ── 我的画像 ──
@@ -866,6 +874,7 @@ _BOOL_KEYS = {
     "EXAM_ANTI_COPY", "EXAM_WATERMARK",
     "LOGIN_BLOCK_STUDENT", "LOGIN_BLOCK_TEACHER", "LOGIN_BLOCK_EXTERNAL",
     "HOMEWORK_ENABLE_VL",
+    "HOMEWORK_AUTO_GRADE_ENABLED",
     "OLLAMA_FALLBACK_TO_CLOUD",
     "USER_IMPORT_PWD_DEDUP",
 }

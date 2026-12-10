@@ -62,6 +62,11 @@ BUDGETS: dict[str, dict[str, Any]] = {
                          "key": "AI_TOKENS_GRADING_BATCH", "note": "批量批改：份数 x 每份预算 + 余量"},
     "grading_batch_per_item": {"default": 200, "key": "AI_TOKENS_GRADING_BATCH_PER_ITEM", "note": "批量批改每份摊的预算"},
     "grading_batch_margin":   {"default": 200, "key": "AI_TOKENS_GRADING_BATCH_MARGIN",   "note": "批量批改固定余量"},
+    # 作业中心（文件/对话作业）一份报告要输出分数、评语、优缺点、逐条要求点证据，
+    # 比一道主观题重得多：2 份实测约 1.8k token。沿用 grading_batch 的 200/份会把
+    # JSON 截断成半截，整批 502 —— 所以单独一条预算。
+    "grading_homework": {"per_unit": 1000, "base": 800, "floor": 2000, "cap": 16000,
+                         "key": "AI_TOKENS_GRADING_HOMEWORK", "note": "作业中心批改：份数 x 每份预算 + 余量"},
     # ── 音频 / 讲演 ──
     "podcast_topics":   {"default": 1200,  "key": "AI_TOKENS_PODCAST_TOPICS",   "note": "播客候选话题（短 JSON）"},
     "podcast_script":   {"per_unit": 900, "base": 0, "floor": 2000, "cap": 8000,

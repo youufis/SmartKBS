@@ -310,6 +310,17 @@ async def lifespan(app: FastAPI):
 
     try:
 
+        # 作业中心：提交后自动批改（2026-12-10 拍板，像主观题一样）
+        from backend.homework_autograde import start as start_homework_autograde
+
+        start_homework_autograde()
+
+    except Exception as e:
+
+        print(f"[main] 作业自动批改任务启动失败: {e}", file=sys.stderr)
+
+    try:
+
         # P-7: 我的画像周期自动生成巡检（受 PORTRAIT_AUTO_PUSH 控制，默认关）
 
         from backend.portrait_auto import start as start_portrait_auto
