@@ -15,7 +15,7 @@ from pydantic import BaseModel
 
 from backend.api.dependencies import get_current_user
 from backend.auth import ROLE_ADMIN, ROLE_TEACHER, ROLE_STUDENT
-from backend.database import execute_query, execute_insert_update, execute_batch
+from backend.database import execute_query, execute_query_dict, execute_insert_update, execute_batch
 from backend.logger import logger
 from backend.api.config_router import get_config_value
 from backend.config import STU_DIR, ROOT_DIR, DATA_DIR, STORAGE_DIR
@@ -870,7 +870,7 @@ def run_bind_repair(by_user: str = "system") -> dict:
 
     # 3) 已绑定但仍是私有范围 -> 按绑定时的同一口径补放开（复用钩子，不另写一套年级口径）
     scopes_opened: list[dict] = []
-    bound_private = execute_query(
+    bound_private = execute_query_dict(
         """SELECT cb.id AS binding_id, cb.knowledge_point_id, cb.resource_type, cb.resource_id,
                   s.owner_username, s.file_name
            FROM curriculum_bindings cb
@@ -886,8 +886,8 @@ def run_bind_repair(by_user: str = "system") -> dict:
             from backend.api.curriculum_router import _auto_open_file_share
             _auto_open_file_share(r["owner_username"], r["knowledge_point_id"],
                                   r["resource_type"], r["resource_id"])
-            after = execute_query("SELECT share_scope, target_grade FROM shared_resources WHERE id=?",
-                                  (r["resource_id"],))
+            after = execute_query_dict("SELECT share_scope, target_grade FROM shared_resources WHERE id=?",
+                                       (r["resource_id"],))
             if after and str(after[0]["share_scope"]) != "teacher":
                 scopes_opened.append({
                     "binding_id": r["binding_id"], "resource_type": r["resource_type"],
