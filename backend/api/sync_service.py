@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel
 
 from backend.api.dependencies import get_current_user
 from backend.auth import is_admin
@@ -348,6 +349,24 @@ async def delete_sync_record(record_id: int, request: Request, node_key_value: s
     execute_insert_update("DELETE FROM node_registry WHERE node_key=?", (nkey,))
     execute_insert_update("DELETE FROM node_daily_active WHERE node_key=?", (nkey,))
     return {"status": "ok", "id": record_id, "node_key": nkey}
+
+
+class BatchDeleteRequest(BaseModel):
+    node_keys: list[str] = []
+
+
+@router.post("/config-sync/delete-batch")
+async def delete_sync_batch(req: BatchDeleteRequest, request: Request):
+    """批量删除选中的节点及其统计 —— 仅管理员"""
+    _require_admin(request)
+    keys = [str(k).strip() for k in (req.node_keys or []) if str(k).strip()][:500]
+    if not keys:
+        return {"status": "ok", "deleted": 0}
+    ph = ",".join("?" for _ in keys)
+    execute_insert_update(f"DELETE FROM config_sync_logs WHERE {_NODE_KEY_SQL} IN ({ph})", tuple(keys))
+    execute_insert_update(f"DELETE FROM node_registry WHERE node_key IN ({ph})", tuple(keys))
+    execute_insert_update(f"DELETE FROM node_daily_active WHERE node_key IN ({ph})", tuple(keys))
+    return {"status": "ok", "deleted": len(keys)}
 
 
 @router.delete("/config-sync/clear")
