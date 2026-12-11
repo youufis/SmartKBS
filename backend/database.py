@@ -13,6 +13,7 @@ from typing import Any
 
 from backend.config import DATA_DIR, DB_DIR, ROOT_DIR, STU_DIR
 from backend.logger import logger
+from backend.sync_identity import node_key_sql
 
 # 数据库文件路径：落在 DB_DIR（Web 版 = <项目根>/backend，桌面版 = <userData>/backend）
 # 关键：绝不能再按 Path(__file__).parent 算 —— 桌面版那等于放在安装目录里，覆盖安装即丢库
@@ -2083,6 +2084,116 @@ def init_db():
                              GROUP BY hostname""")
             except sqlite3.OperationalError:
                 pass
+
+            # ── 节点注册表（控制台统计唯一口径：一台设备一行）──
+            c.execute("""CREATE TABLE IF NOT EXISTS node_registry (
+                node_key TEXT PRIMARY KEY,
+                first_seen TEXT DEFAULT '',
+                last_seen TEXT DEFAULT '',
+                active_days INTEGER NOT NULL DEFAULT 0,
+                total_hits INTEGER NOT NULL DEFAULT 0,
+                first_version TEXT DEFAULT '',
+                last_version TEXT DEFAULT '',
+                country TEXT DEFAULT '',
+                region TEXT DEFAULT '',
+                city TEXT DEFAULT '',
+                isp TEXT DEFAULT '',
+                is_test INTEGER NOT NULL DEFAULT 0
+            )""")
+            try:
+                c.execute("CREATE INDEX IF NOT EXISTS idx_nr_last ON node_registry(last_seen)")
+                c.execute("CREATE INDEX IF NOT EXISTS idx_nr_active ON node_registry(active_days)")
+                c.execute("CREATE INDEX IF NOT EXISTS idx_nr_test ON node_registry(is_test)")
+            except sqlite3.OperationalError:
+                pass
+
+            # ── 节点日汇总（今日/7日/30日/趋势用，365 天保留）──
+            c.execute("""CREATE TABLE IF NOT EXISTS node_daily_active (
+                node_key TEXT NOT NULL,
+                day TEXT NOT NULL,
+                hits INTEGER NOT NULL DEFAULT 1,
+                is_test INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (node_key, day)
+            )""")
+            try:
+                c.execute("CREATE INDEX IF NOT EXISTS idx_nda_day ON node_daily_active(day)")
+            except sqlite3.OperationalError:
+                pass
+
+            # 首次建档：从现存明细/主机账本回填（只跑一次；否则每次 reload 都会做重度回填）
+            _sync_done = c.execute("SELECT 1 FROM site_counter WHERE key='sync_registry_backfill_v1'").fetchone()
+            if not _sync_done:
+                # 首次建档：从现存明细回填（明细只有约 7 天，回填仅作起点）
+                try:
+                    _k = node_key_sql()
+                    c.execute(f"""INSERT OR IGNORE INTO node_registry
+                                 (node_key, first_seen, last_seen, active_days, total_hits)
+                                 SELECT k.node_key, MIN(k.day), MAX(k.day),
+                                        COUNT(DISTINCT k.day), COUNT(*)
+                                 FROM (SELECT {_k} AS node_key, date(first_sync) AS day
+                                       FROM config_sync_logs) k
+                                 GROUP BY k.node_key""")
+                    # 主机账本里有、但当前明细已滚掉的历史节点也补进注册表。
+                    c.execute("""INSERT OR IGNORE INTO node_registry
+                                 (node_key, first_seen, last_seen, active_days, total_hits)
+                                 SELECT 'h:' || LOWER(TRIM(hostname)), first_seen, last_active,
+                                        active_days, total_hits
+                                 FROM host_active_ledger
+                                 WHERE hostname IS NOT NULL AND TRIM(hostname) <> ''""")
+                    _ks = node_key_sql("s")
+                    c.execute(f"""UPDATE node_registry SET
+                        first_version = COALESCE((SELECT s.app_version FROM config_sync_logs s
+                            WHERE {_ks}=node_registry.node_key ORDER BY s.id ASC LIMIT 1), first_version),
+                        last_version = COALESCE((SELECT s.app_version FROM config_sync_logs s
+                            WHERE {_ks}=node_registry.node_key ORDER BY s.id DESC LIMIT 1), last_version),
+                        country = COALESCE((SELECT s.country FROM config_sync_logs s
+                            WHERE {_ks}=node_registry.node_key ORDER BY s.id DESC LIMIT 1), country),
+                        region = COALESCE((SELECT s.region FROM config_sync_logs s
+                            WHERE {_ks}=node_registry.node_key ORDER BY s.id DESC LIMIT 1), region),
+                        city = COALESCE((SELECT s.city FROM config_sync_logs s
+                            WHERE {_ks}=node_registry.node_key ORDER BY s.id DESC LIMIT 1), city),
+                        isp = COALESCE((SELECT s.isp FROM config_sync_logs s
+                            WHERE {_ks}=node_registry.node_key ORDER BY s.id DESC LIMIT 1), isp)
+                    """)
+                    c.execute(f"""INSERT OR IGNORE INTO node_daily_active (node_key, day, hits)
+                                 SELECT k.node_key, k.day, COUNT(*)
+                                 FROM (SELECT {_k} AS node_key, date(first_sync) AS day
+                                       FROM config_sync_logs) k
+                                 GROUP BY k.node_key, k.day""")
+                except sqlite3.OperationalError:
+                    pass
+
+                try:
+                    # 回填历史活跃天数/心跳次数：主机账本比 7 天明细更完整。
+                    c.execute("""UPDATE node_registry SET
+                        active_days = MAX(active_days, COALESCE((
+                            SELECT h.active_days FROM host_active_ledger h
+                            WHERE 'h:' || LOWER(TRIM(h.hostname)) = node_registry.node_key), active_days)),
+                        total_hits = MAX(total_hits, COALESCE((
+                            SELECT h.total_hits FROM host_active_ledger h
+                            WHERE 'h:' || LOWER(TRIM(h.hostname)) = node_registry.node_key), total_hits)),
+                        last_seen = MAX(last_seen, COALESCE((
+                            SELECT h.last_active FROM host_active_ledger h
+                            WHERE 'h:' || LOWER(TRIM(h.hostname)) = node_registry.node_key), last_seen))
+                        WHERE node_key LIKE 'h:%'""")
+                except sqlite3.OperationalError:
+                    pass
+
+                try:
+                    # 历史地区写法归一（与 backend/sync_identity.normalize_country 同口径）
+                    c.execute("UPDATE node_registry SET country='中国' WHERE country IN ('中華人民共和國','中华人民共和国','China','中国大陆','中国内地')")
+                    c.execute("UPDATE node_registry SET country='中国香港' WHERE country IN ('香港','Hong Kong')")
+                    c.execute("UPDATE node_registry SET country='中国澳门' WHERE country IN ('澳门','Macau')")
+                    c.execute("UPDATE node_registry SET country='中国台湾' WHERE country IN ('台湾','Taiwan')")
+                    c.execute("UPDATE node_registry SET country='美国' WHERE country IN ('United States','USA')")
+                    c.execute("UPDATE node_registry SET country='新加坡' WHERE country IN ('Singapore')")
+                    c.execute("UPDATE node_registry SET country='韩国' WHERE country IN ('South Korea','Korea')")
+                    c.execute("UPDATE node_registry SET country='泰国' WHERE country IN ('Thailand')")
+                    c.execute("UPDATE node_registry SET country='未知' WHERE country='' OR country IS NULL")
+                except sqlite3.OperationalError:
+                    pass
+
+                c.execute("INSERT OR REPLACE INTO site_counter (key, value, updated_at) VALUES ('sync_registry_backfill_v1', 1, datetime('now', 'localtime'))")
 
             # ── IP 地理位置缓存表 ──
             c.execute("""CREATE TABLE IF NOT EXISTS geo_cache (

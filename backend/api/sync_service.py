@@ -3,6 +3,7 @@
 """
 import json
 import time
+from datetime import datetime, timedelta
 from typing import Any
 
 import httpx
@@ -10,25 +11,23 @@ from fastapi import APIRouter, HTTPException, Query, Request
 
 from backend.api.dependencies import get_current_user
 from backend.auth import is_admin
+from backend.config import APP_VERSION
 from backend.database import execute_insert_update, execute_query
 from backend.logger import logger
+from backend.sync_identity import is_test_kind, node_key, node_key_sql, normalize_country
 
 router = APIRouter()
 
 _geo_cache: dict[str, dict[str, Any]] = {}
 _GEO_CACHE_TTL = 86400
 _MAX_GEO_CACHE = 2000          # 防止匿名上报把地理缓存撑爆
-_MAX_SYNC_LOGS = 5000          # 采集记录保留上限(超出丢弃最旧的)
+_MAX_SYNC_LOGS = 20000         # 采集记录保留上限(超出丢弃最旧的)
 _ONLINE_WINDOW_HOURS = 25      # 在线窗口: 心跳周期 24h + 1h 余量, 超过视为离线
 
-# 部署机识别键: 主机名 + 来源 IP（receive_sync_report 入库前已剥掉端口）。
-# 不能用 node_id —— backend/.node_id 被提交进了仓库, 所有克隆/打包出去的部署都继承了
-# 同一个 id（历史上是 073b73e486174c2f）, 按 node_id 聚合会把几十台不同机器并成一行,
-# 面板上于是只剩“最后一次上报的那台”。
-# 按「主机名#IP」聚合才是需要的口径: 每台部署、每个出口 IP 各一行、各自判在线;
-# 同一台机器换了出口 IP 会另起一行, 旧 IP 那一行随最后一次心跳超时自然转为离线。
-_IDENTITY_SQL = ("COALESCE(NULLIF(hostname, ''), node_id) || '#' || "
-                 "COALESCE(NULLIF(caller_ip, ''), 'no-ip')")
+# 节点身份：优先主机名，其次 IP，最后 node_id。
+# 不再按「主机名#IP」统计 —— 动态出口 IP 会把同一台机器重复计数。
+# 历史 .node_id 有仓库内共用问题，只作为最后的回退，不单独承担设备身份。
+_NODE_KEY_SQL = node_key_sql()
 
 
 def _require_admin(request: Request) -> str:
@@ -130,6 +129,8 @@ async def receive_sync_report(request: Request):
         caller_ip = caller_ip.rsplit(':', 1)[0]
 
     geo = await _resolve_geo(caller_ip) if _is_public_ip(caller_ip) else {"country": "未知", "city": "未知", "isp": ""}
+    nkey = node_key(hostname, node_id, caller_ip)
+    test_flag = is_test_kind(body.get("node_kind"))
 
     try:
         execute_insert_update(
@@ -158,6 +159,39 @@ async def receive_sync_report(request: Request):
             )
     except Exception:
         pass
+
+    # ── 节点注册表 + 日汇总：控制台统计的唯一口径（不受明细 20000 条上限影响）──
+    try:
+        execute_insert_update(
+            """INSERT INTO node_registry
+                   (node_key, first_seen, last_seen, active_days, total_hits,
+                    first_version, last_version, country, region, city, isp, is_test)
+               VALUES (?, date('now', 'localtime'), date('now', 'localtime'), 1, 1, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(node_key) DO UPDATE SET
+                   last_seen = excluded.last_seen,
+                   total_hits = total_hits + 1,
+                   last_version = excluded.last_version,
+                   country = excluded.country,
+                   region = excluded.region,
+                   city = excluded.city,
+                   isp = excluded.isp,
+                   is_test = excluded.is_test,
+                   active_days = active_days +
+                       CASE WHEN date(last_seen) < date(excluded.last_seen) THEN 1 ELSE 0 END""",
+            (nkey, _clamp(body.get("app_version", ""), 32), _clamp(body.get("app_version", ""), 32),
+             normalize_country(geo.get("country", "")), _clamp(geo.get("region", ""), 32),
+             _clamp(geo.get("city", ""), 32), _clamp(geo.get("isp", ""), 64), test_flag),
+        )
+        execute_insert_update(
+            """INSERT INTO node_daily_active (node_key, day, hits, is_test)
+               VALUES (?, date('now', 'localtime'), 1, ?)
+               ON CONFLICT(node_key, day) DO UPDATE SET
+                   hits = hits + 1,
+                   is_test = excluded.is_test""",
+            (nkey, test_flag),
+        )
+    except Exception as e:
+        logger.warning(f"节点日汇总写入失败(不影响上报): {e}")
 
     # ── V6.9 活跃日账本：每 IP 一行，跨天才 +1（同日多次心跳只涨 hits）──
     # 独立于明细表：30 天保留、5000 行上限、手动去重/清空都不影响累计口径。
@@ -199,104 +233,130 @@ async def receive_sync_report(request: Request):
 
 
 @router.get("/config-sync/nodes")
-async def get_sync_nodes(request: Request, page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=200)):
-    """按「部署机 + 出口 IP」汇总同步记录, 并给出各自的在线/离线状态 —— 仅管理员
+async def get_sync_nodes(
+    request: Request,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=200),
+    status: str = Query(""),
+    country: str = Query(""),
+    version: str = Query(""),
+    keyword: str = Query(""),
+):
+    """按节点身份汇总同步记录 —— 仅管理员。
 
-    在线判定只看一件事: 该身份最后一次上报距现在是否落在 _ONLINE_WINDOW_HOURS 小时内。
-    部署端心跳是 24 小时一轮(backend/config_sync.py 的 _SYNC_INTERVAL), 窗口取 24h + 1h 余量,
-    避免“下一轮心跳还没到, 状态就先跳到离线”的边界闪烁。
-    一律用服务端收到的 last_sync 计时, 不用客户端上报的 timestamp(部署机时钟常不准)。
+    列表主体来自 node_registry：明细被 2 万条上限清理后，历史节点仍在。
+    节点身份优先主机名（动态 IP 不再重复计数），其次 IP，最后 node_id。
+    「在线」只代表 25 小时内有心跳，前端按「近24小时活跃」展示。
     """
     _require_admin(request)
     page = max(1, page)
     offset = (page - 1) * page_size
-    # V6.9 合并口径：有主机名的按「H:主机名」聚合成一行（动态出口 IP 换网不再滞留多行），
-    # 无主机名的退回「I:IP#node_id」独立成行。展示行取该身份最后一次心跳（含最新 IP/地域快照）。
-    merge_ident = ("CASE WHEN hostname IS NOT NULL AND hostname <> '' THEN 'H:' || hostname "
-                   "ELSE 'I:' || COALESCE(NULLIF(caller_ip, ''), 'no-ip') || '#' || node_id END")
-    rows = execute_query(f"SELECT COUNT(DISTINCT {merge_ident}) FROM config_sync_logs")
-    total = rows[0][0] if rows else 0
-    # 每条心跳在表里是一行新记录, 所以取同一身份下 id 最大的一行 = 最后一次心跳;
-    # COUNT(*) 还原真实心跳次数, MIN(first_sync) 作为首次上报时间, IP/地域取最后一次快照。
+    kexpr = _NODE_KEY_SQL
+    base = f"""WITH latest AS (
+        SELECT k.node_key AS node_key, MAX(k.id) AS max_id, COUNT(*) AS sync_count,
+               COUNT(DISTINCT NULLIF(k.caller_ip, '')) AS ip_count,
+               GROUP_CONCAT(DISTINCT NULLIF(k.caller_ip, '')) AS ip_list
+        FROM (SELECT id, caller_ip, {kexpr} AS node_key FROM config_sync_logs) k
+        GROUP BY k.node_key
+    ), joined AS (
+        SELECT COALESCE(s.id, 0) AS id,
+               COALESCE(s.node_id, '') AS node_id,
+               COALESCE(s.hostname, CASE WHEN r.node_key LIKE 'h:%' THEN SUBSTR(r.node_key, 3) ELSE '' END) AS hostname,
+               COALESCE(s.caller_ip, '') AS caller_ip,
+               COALESCE(s.public_ip, '') AS public_ip,
+               COALESCE(NULLIF(r.country, ''), s.country, '未知') AS country,
+               COALESCE(NULLIF(r.region, ''), s.region, '') AS region,
+               COALESCE(NULLIF(r.city, ''), s.city, '') AS city,
+               COALESCE(NULLIF(r.isp, ''), s.isp, '') AS isp,
+               COALESCE(s.app_version, r.last_version, '') AS app_version,
+               COALESCE(s.platform_info, '') AS platform_info,
+               COALESCE(r.first_seen, s.first_sync, '') AS first_sync,
+               COALESCE(s.last_sync, r.last_seen, '') AS last_sync,
+               COALESCE(l.sync_count, 0) AS sync_count,
+               CASE WHEN s.last_sync IS NOT NULL AND s.last_sync >= datetime('now', '-25 hour', 'localtime') THEN 1 ELSE 0 END AS online,
+               CAST((julianday('now', 'localtime') - julianday(COALESCE(s.last_sync, r.last_seen))) * 1440 AS INTEGER) AS minutes_ago,
+               COALESCE(r.active_days, 0) AS active_days,
+               COALESCE(r.first_seen, '') AS ledger_first_seen,
+               COALESCE(r.total_hits, l.sync_count, 0) AS total_hits,
+               COALESCE(l.ip_count, 0) AS ip_count,
+               l.ip_list,
+               0 AS ip_active_days,
+               COALESCE(r.is_test, 0) AS is_test,
+               r.node_key AS node_key
+        FROM node_registry r
+        LEFT JOIN latest l ON l.node_key = r.node_key
+        LEFT JOIN config_sync_logs s ON s.id = l.max_id
+    )"""
+    where = ["1=1"]
+    params: list[Any] = []
+    if status in ("active", "offline"):
+        where.append("online = ?")
+        params.append(1 if status == "active" else 0)
+    if country and country != "全部":
+        where.append("country = ?")
+        params.append(country)
+    if version and version != "全部":
+        if version in ("未知", "Unknown"):
+            where.append("(app_version IS NULL OR app_version = '')")
+        else:
+            where.append("app_version = ?")
+            params.append(version)
+    kw = keyword.strip()
+    if kw:
+        where.append("(hostname LIKE ? OR caller_ip LIKE ? OR public_ip LIKE ? OR node_id LIKE ?)")
+        params.extend([f"%{kw}%"] * 4)
+    where_sql = " AND ".join(where)
+
+    total_rows = execute_query(f"{base} SELECT COUNT(*) FROM joined WHERE {where_sql}", tuple(params))
+    total = int(total_rows[0][0]) if total_rows else 0
     rows = execute_query(
-        "SELECT s.id, s.node_id, s.hostname, s.caller_ip, s.public_ip,"
-        "       s.country, s.region, s.city, s.isp,"
-        "       s.app_version, s.platform_info,"
-        "       a.first_sync, s.last_sync, a.sync_count,"
-        "       CASE WHEN s.last_sync >= datetime('now', ?, 'localtime') THEN 1 ELSE 0 END AS online,"
-        "       CAST((julianday('now', 'localtime') - julianday(s.last_sync)) * 1440 AS INTEGER) AS minutes_ago,"
-        "       COALESCE(h.active_days, l.active_days) AS active_days,"
-        "       COALESCE(h.first_seen, l.first_seen) AS ledger_first_seen,"
-        "       COALESCE(h.total_hits, l.total_hits) AS total_hits,"
-        "       a.ip_count, a.ip_list, l.active_days AS ip_active_days"
-        " FROM ("
-        f"    SELECT {merge_ident} AS ident, MAX(id) AS max_id,"
-        "           MIN(first_sync) AS first_sync, COUNT(*) AS sync_count,"
-        "           COUNT(DISTINCT NULLIF(caller_ip, '')) AS ip_count,"
-        "           GROUP_CONCAT(DISTINCT NULLIF(caller_ip, '')) AS ip_list"
-        "    FROM config_sync_logs"
-        "    GROUP BY ident"
-        " ) a"
-        " JOIN config_sync_logs s ON s.id = a.max_id"
-        " LEFT JOIN ip_active_ledger l ON l.ip = s.caller_ip"
-        " LEFT JOIN host_active_ledger h ON h.hostname = s.hostname"
-        " ORDER BY online DESC, s.last_sync DESC"
-        " LIMIT ? OFFSET ?",
-        (f"-{_ONLINE_WINDOW_HOURS} hour", page_size, offset),
+        f"{base} SELECT * FROM joined WHERE {where_sql} "
+        "ORDER BY online DESC, last_sync DESC, active_days DESC LIMIT ? OFFSET ?",
+        tuple(params) + (page_size, offset),
     )
     result = []
     for r in rows:
         result.append({
-            "id": r[0],
-            "node_id": r[1],
-            "hostname": r[2],
-            "caller_ip": r[3],
-            "public_ip": r[4],
-            "country": r[5],
-            "region": r[6],
-            "city": r[7],
-            "isp": r[8],
-            "app_version": r[9],
-            "platform": r[10],
-            "first_sync": r[11],
-            "last_sync": r[12],
-            "sync_count": r[13],
-            "online": bool(r[14]),
-            "minutes_ago": r[15],
-            "active_days": r[16],
-            "ledger_first_seen": r[17],
-            "total_hits": r[18],
-            "ip_count": r[19] or 1,
-            "ip_list": [x for x in (r[20] or "").split(",") if x],
-            "ip_active_days": r[21],
+            "id": r[0], "node_id": r[1], "hostname": r[2], "caller_ip": r[3],
+            "public_ip": r[4], "country": normalize_country(r[5]), "region": r[6],
+            "city": r[7], "isp": r[8], "app_version": r[9], "platform": r[10],
+            "first_sync": r[11], "last_sync": r[12], "sync_count": r[13],
+            "online": bool(r[14]), "minutes_ago": r[15], "active_days": r[16],
+            "ledger_first_seen": r[17], "total_hits": r[18],
+            "ip_count": r[19] or 1, "ip_list": [x for x in (r[20] or "").split(",") if x],
+            "ip_active_days": r[21], "is_test": bool(r[22]), "node_key": r[23],
         })
     return {"nodes": result, "total": total, "page": page, "page_size": page_size}
 
 
 @router.delete("/config-sync/record/{record_id}")
-async def delete_sync_record(record_id: int, request: Request):
-    """删除该设备的同步记录 —— 仅管理员
+async def delete_sync_record(record_id: int, request: Request, node_key_value: str = Query("", alias="node_key")):
+    """删除该设备（节点）的全部同步记录与统计 —— 仅管理员。
 
-    V6.9 列表按主机名合并后，「一行」= 该主机的全部明细：
-    - 有主机名：删除该主机名全部明细（只删展示行的话，下一条旧明细会顶上来，即"删不掉"的根因）
-    - 无主机名：仅删该展示行
-    活跃天数账本（IP/主机）不随删除清零——它是累计口径，与明细清理互不影响。
+    历史节点可能已经没有明细行（id=0），此时前端传 node_key 删除。
     """
     _require_admin(request)
-    row = execute_query("SELECT hostname FROM config_sync_logs WHERE id=?", (record_id,))
-    host = str(row[0][0] or "") if row else ""
-    if host:
-        execute_insert_update("DELETE FROM config_sync_logs WHERE hostname=?", (host,))
-    else:
-        execute_insert_update("DELETE FROM config_sync_logs WHERE id=?", (record_id,))
-    return {"status": "ok", "id": record_id, "hostname": host}
+    nkey = node_key_value.strip()
+    if not nkey:
+        row = execute_query(
+            "SELECT node_id, hostname, caller_ip FROM config_sync_logs WHERE id=?", (record_id,)
+        )
+        if not row:
+            return {"status": "ok", "id": record_id, "node_key": ""}
+        nkey = node_key(row[0][1], row[0][0], row[0][2])
+    execute_insert_update(f"DELETE FROM config_sync_logs WHERE {_NODE_KEY_SQL}=?", (nkey,))
+    execute_insert_update("DELETE FROM node_registry WHERE node_key=?", (nkey,))
+    execute_insert_update("DELETE FROM node_daily_active WHERE node_key=?", (nkey,))
+    return {"status": "ok", "id": record_id, "node_key": nkey}
 
 
 @router.delete("/config-sync/clear")
 async def clear_sync_logs(request: Request):
-    """清空所有同步记录 —— 仅管理员"""
+    """清空所有同步记录与统计 —— 仅管理员"""
     _require_admin(request)
     execute_insert_update("DELETE FROM config_sync_logs")
+    execute_insert_update("DELETE FROM node_registry")
+    execute_insert_update("DELETE FROM node_daily_active")
     return {"status": "ok"}
 
 
@@ -310,7 +370,7 @@ async def deduplicate_sync_logs(request: Request):
     _require_admin(request)
     execute_insert_update(
         "DELETE FROM config_sync_logs WHERE id NOT IN ("
-        f"    SELECT MAX(id) FROM config_sync_logs GROUP BY {_IDENTITY_SQL}"
+        f"    SELECT MAX(id) FROM config_sync_logs GROUP BY {_NODE_KEY_SQL}"
         ")",
     )
     rows = execute_query("SELECT COUNT(*) FROM config_sync_logs")
@@ -328,7 +388,7 @@ async def export_sync_logs(request: Request):
         "       s.app_version, s.platform_info, a.first_sync, s.last_sync, a.sync_count,"
         "       CASE WHEN s.last_sync >= datetime('now', ?, 'localtime') THEN 1 ELSE 0 END"
         " FROM ("
-        f"    SELECT {_IDENTITY_SQL} AS ident, MAX(id) AS max_id,"
+        f"    SELECT {_NODE_KEY_SQL} AS ident, MAX(id) AS max_id,"
         "           MIN(first_sync) AS first_sync, COUNT(*) AS sync_count"
         "    FROM config_sync_logs"
         "    GROUP BY ident"
@@ -360,35 +420,92 @@ async def export_sync_logs(request: Request):
     return {"nodes": result, "total": len(result)}
 
 
+def _summary_payload() -> dict[str, Any]:
+    """控制台摘要（唯一统计口径：node_registry + node_daily_active）。"""
+    total_deployments = execute_query("SELECT COUNT(*) FROM node_registry")[0][0]
+    today_active = execute_query(
+        "SELECT COUNT(*) FROM node_daily_active d JOIN node_registry r ON r.node_key=d.node_key "
+        "WHERE d.day=date('now','localtime')"
+    )[0][0]
+    last7_active = execute_query(
+        "SELECT COUNT(*) FROM (SELECT DISTINCT d.node_key FROM node_daily_active d "
+        "JOIN node_registry r ON r.node_key=d.node_key "
+        "WHERE d.day>=date('now','-6 day','localtime'))"
+    )[0][0]
+    last24h = execute_query(
+        "SELECT COUNT(DISTINCT k.node_key) FROM "
+        f"(SELECT {_NODE_KEY_SQL} AS node_key, last_sync FROM config_sync_logs) k "
+        "JOIN node_registry r ON r.node_key=k.node_key "
+        "WHERE k.last_sync>=datetime('now','-25 hour','localtime')"
+    )[0][0]
+
+    # 地区：合并中国写法；未知单独展示，但不计入覆盖数
+    country_counts: dict[str, int] = {}
+    for c, n in execute_query(
+        "SELECT country, COUNT(*) FROM node_registry GROUP BY country"
+    ):
+        key = normalize_country(c)
+        country_counts[key] = country_counts.get(key, 0) + int(n or 0)
+    country_distribution = [
+        {"country": k, "count": v, "unknown": k == "未知"}
+        for k, v in sorted(country_counts.items(), key=lambda kv: (kv[0] == "未知", -kv[1], kv[0]))
+    ]
+    country_count = sum(1 for k in country_counts if k != "未知")
+
+    unknown_version_count = execute_query(
+        "SELECT COUNT(*) FROM node_registry "
+        "WHERE last_version IS NULL OR last_version=''"
+    )[0][0]
+    version_distribution = [
+        {"version": str(v), "count": int(n or 0)}
+        for v, n in execute_query(
+            "SELECT last_version v, COUNT(*) n FROM node_registry "
+            "WHERE last_version IS NOT NULL AND last_version<>'' "
+            "GROUP BY last_version ORDER BY n DESC LIMIT 8"
+        )
+    ]
+    known_version_count = int(total_deployments or 0) - int(unknown_version_count or 0)
+    latest_ratio = 0.0
+    if known_version_count > 0:
+        latest_count = execute_query(
+            "SELECT COUNT(*) FROM node_registry WHERE last_version=?",
+            (APP_VERSION,),
+        )[0][0]
+        latest_ratio = round(float(latest_count) / float(known_version_count), 4)
+
+    # 近 7 日趋势：日表缺天补 0
+    daily = {
+        str(d): int(n or 0)
+        for d, n in execute_query(
+            "SELECT d.day, COUNT(*) FROM node_daily_active d JOIN node_registry r ON r.node_key=d.node_key "
+            "WHERE d.day>=date('now','-6 day','localtime') "
+            "GROUP BY d.day"
+        )
+    }
+    today = datetime.now().date()
+    trend_7d = []
+    for i in range(6, -1, -1):
+        day = (today - timedelta(days=i)).isoformat()
+        trend_7d.append({"day": day, "active": daily.get(day, 0)})
+
+    return {
+        "as_of": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "total_deployments": int(total_deployments or 0),
+        "today_active": int(today_active or 0),
+        "last7_active": int(last7_active or 0),
+        "last24h_heartbeat": int(last24h or 0),
+        "latest_version": APP_VERSION,
+        "latest_version_ratio": latest_ratio,
+        "country_count": int(country_count),
+        "country_distribution": country_distribution,
+        "trend_7d": trend_7d,
+        "version_distribution": version_distribution,
+        "unknown_version_count": int(unknown_version_count or 0),
+    }
+
+
 @router.get("/config-sync/summary")
 async def get_sync_summary(request: Request):
-    """同步统计汇总（按「主机名+IP」身份去重计数）—— 仅管理员"""
+    """同步统计汇总 —— 仅管理员"""
     _require_admin(request)
-    rows = execute_query(f"SELECT COUNT(DISTINCT {_IDENTITY_SQL}) FROM config_sync_logs")
-    total = rows[0][0] if rows else 0
-    today_active = execute_query(
-        f"SELECT COUNT(DISTINCT {_IDENTITY_SQL}) FROM config_sync_logs "
-        "WHERE last_sync >= datetime('now', '-1 day', 'localtime')"
-    )[0][0]
-    week_active = execute_query(
-        f"SELECT COUNT(DISTINCT {_IDENTITY_SQL}) FROM config_sync_logs "
-        "WHERE last_sync >= datetime('now', '-7 day', 'localtime')"
-    )[0][0]
-    countries = execute_query(
-        f"SELECT country, COUNT(DISTINCT {_IDENTITY_SQL}) as cnt "
-        "FROM config_sync_logs GROUP BY country ORDER BY cnt DESC"
-    )
-    online_nodes = execute_query(
-        f"SELECT COUNT(DISTINCT {_IDENTITY_SQL}) FROM config_sync_logs "
-        "WHERE last_sync >= datetime('now', ?, 'localtime')",
-        (f"-{_ONLINE_WINDOW_HOURS} hour",),
-    )[0][0]
-    return {
-        "total_nodes": total,
-        "online_nodes": online_nodes,
-        "today_active": today_active,
-        "weekly_active": week_active,
-        "country_distribution": [
-            {"country": c[0], "count": c[1]} for c in countries
-        ],
-    }
+    return _summary_payload()
