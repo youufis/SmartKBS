@@ -167,7 +167,7 @@ SPECS: tuple[ResourceTypeSpec, ...] = (
         source_db="main", table="news_articles", name_col="title",
         owner_col="", status_col="", created_col="fetched_at",
         meta_exprs=(("source_name", "source_name"),),
-        url="",
+        url="/news-hub?id={id}",
         order=80,
     ),
     ResourceTypeSpec(

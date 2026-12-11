@@ -7,6 +7,7 @@
 import { useState } from 'react';
 import { Drawer } from 'antd';
 import type { CurriculumResource } from '../../types';
+import { authedFileUrl } from '../../api/client';
 
 interface MaterialsBarProps {
   resources: CurriculumResource[];
@@ -60,7 +61,7 @@ export function MaterialsBar({ resources }: MaterialsBarProps) {
       >
         {open ? (
           <iframe
-            src={open.resource_url}
+            src={authedFileUrl(open.resource_url)}
             title={open.resource_name}
             style={{ width: '100%', height: '100%', border: 'none' }}
           />
