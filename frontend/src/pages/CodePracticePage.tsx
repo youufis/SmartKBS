@@ -1,6 +1,7 @@
 import { downloadBlob } from '../utils/downloadBlob'
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useSearchParams } from 'react-router-dom'
 import PageHeader from '../components/PageHeader'
 import AiRuntimeChips from '../components/AiRuntimeChips'
 import { Card, Typography, Button, Space, Tag, Modal, Spin, Tabs, Empty, Select, Table, Descriptions, Input, Alert, InputNumber, Pagination, Grid, Switch, Tooltip, Row, Col, Statistic, Segmented, Progress } from 'antd'
@@ -146,6 +147,19 @@ const CodePracticePage: React.FC = () => {
   const [pageSize, setPageSize] = useState(10)
   const [expandedRowKeys, setExpandedRowKeys] = useState<number[]>([])
   const [currentProblemId, setCurrentProblemId] = useState<number | null>(null)
+
+  // 从课程导学「绑定资源」点进来：/code-practice?open=<题目id> 直接进入代码工作区
+  const [searchParams, setSearchParams] = useSearchParams()
+  const codeOpenRef = useRef(false)
+  useEffect(() => {
+    const target = searchParams.get('open')
+    if (!target || codeOpenRef.current) return
+    codeOpenRef.current = true
+    setSearchParams({}, { replace: true })
+    const pid = Number(target)
+    if (Number.isFinite(pid)) setCurrentProblemId(pid)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams])
 
   // ── 筛选 ──
   const [searchInput, setSearchInput] = useState('')
