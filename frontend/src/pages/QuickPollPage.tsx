@@ -4,7 +4,7 @@
  * 本轮重做：选项数量 2-10（滑杆 + 3/4/5 快捷 + 自动）、投票可结束/重开、投完可改、
  * 多选可限项、结果排序与自动刷新、投屏大屏、匿名与截止时间。
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Card, Checkbox, Divider, Empty, Form, Input, Modal, Pagination, Segmented, Select, Slider, Space, Spin, Switch, Tag, Tooltip, Typography } from 'antd'
 import { message, modalApi } from '../utils/feedback'
 import { downloadAuthedFile } from '../utils/downloadBlob'
@@ -14,6 +14,7 @@ import {
   StopOutlined,
 } from '@ant-design/icons'
 import { useTranslation } from 'react-i18next'
+import { useSearchParams } from 'react-router-dom'
 import apiClient from '../api/client'
 import { useAuthStore } from '../stores/authStore'
 import ActivityScopeSelector from '../components/ActivityScopeSelector'
@@ -115,6 +116,7 @@ const QuickPollPage: React.FC = () => {
 
   const [polls, setPolls] = useState<PollItem[]>([])
   const [loading, setLoading] = useState(false)
+  const [loaded, setLoaded] = useState(false)
   const [kw, setKw] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'ended'>('all')
   const [subjectFilter, setSubjectFilter] = useState('')
@@ -152,6 +154,7 @@ const QuickPollPage: React.FC = () => {
       reportLoadError(err, { key: 'quickPoll.list' })
     } finally {
       setLoading(false)
+      setLoaded(true)
     }
   }, [])
 
@@ -211,6 +214,26 @@ const QuickPollPage: React.FC = () => {
     setVotePoll(poll)
     setPicked(poll.my_indices || [])
   }
+
+  // 从课程导学「绑定资源」点进来：/quick-poll?open=<投票id>
+  // 学生进行中 → 直接投票（已投则改投）；已结束 / 教师 → 结果。
+  const [searchParams, setSearchParams] = useSearchParams()
+  const pollOpenRef = useRef(false)
+  useEffect(() => {
+    const target = searchParams.get('open')
+    if (!target || pollOpenRef.current || loading || !loaded) return
+    pollOpenRef.current = true
+    const next = new URLSearchParams(searchParams)
+    next.delete('open')
+    setSearchParams(next, { replace: true })
+    const pid = Number(target)
+    if (!Number.isFinite(pid)) return
+    const poll = polls.find((x) => Number(x.id) === pid)
+    if (!poll) { message.warning(t('pollGone')); return }
+    if (isStudent && poll.status === 'active') startVote(poll)
+    else openResults(poll)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, loading, loaded, polls, isStudent])
 
   const submitVote = async () => {
     if (!votePoll) return

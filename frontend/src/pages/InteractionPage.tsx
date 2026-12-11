@@ -60,6 +60,7 @@ const InteractionPage: React.FC = () => {
   // ── 随堂测验 ──
   const [quizzes, setQuizzes] = useState<any[]>([])
   const [quizLoading, setQuizLoading] = useState(false)
+  const [quizLoaded, setQuizLoaded] = useState(false)
   const [quizEditorOpen, setQuizEditorOpen] = useState(false)
   // P1-5: 编辑器双用途 —— null=新建, 数字=编辑该测验的题目（仅零答卷可进）
   const [quizEditorEditId, setQuizEditorEditId] = useState<number | null>(null)
@@ -164,6 +165,7 @@ const InteractionPage: React.FC = () => {
       setQuizzes(data.quizzes || [])
     } catch (err) { reportLoadError(err, { key: 'InteractionPage.loadQuizzes', retry: () => { void loadQuizzes() } }) }
     setQuizLoading(false)
+    setQuizLoaded(true)
   }
 
   useEffect(() => {
@@ -407,13 +409,22 @@ const InteractionPage: React.FC = () => {
   const quizOpenRef = useRef(false)
   useEffect(() => {
     const target = searchParams.get('open')
-    if (!target || quizOpenRef.current || quizLoading) return
+    if (!target || quizOpenRef.current || quizLoading || !quizLoaded) return
     quizOpenRef.current = true
     setSearchParams({}, { replace: true })
     const qid = Number(target)
-    if (Number.isFinite(qid)) void handleViewQuizResults(qid)
+    if (!Number.isFinite(qid)) return
+    // 学生：进行中且未作答 → 直接开始答题；已作答 → 看自己的结果；
+    // 教师/管理员：沿用结果统计入口。以前学生也走 /results，未作答必报错。
+    if (isStudent) {
+      const quiz = quizzes.find((q: any) => Number(q.id) === qid)
+      if (!quiz) { message.warning(t('ipQuizGone')); return }
+      if (quiz.status === 'active' && !quiz.answered) { handleStartQuiz(quiz); return }
+      if (!quiz.answered) { message.warning(t('ipQuizEnded')); return }
+    }
+    void handleViewQuizResults(qid)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams, quizLoading])
+  }, [searchParams, quizLoading, quizLoaded, quizzes, isStudent])
 
   // S-GRADING(P3): 弹窗打开期间若还有题在后台批改, 每 8 秒自动刷新(累计最多 12 次)
   // 没有待批改题就不建轮询 —— 旧实现关掉弹窗 8 秒后会被第一次回调"复活"再弹一次

@@ -529,7 +529,11 @@ def _get_resource_info(resource_type: str, resource_id: int, include_stats: bool
                     )
                     if rows:
                         result["name"] = rr.display_name(spec, rows[0]["name"])
-                        result["url"] = rr.open_url(spec, resource_id)
+                        # 学生看到的考试入口是作答页；/exam?open= 是教师端只读预览。
+                        if spec.key == "exam" and student_username:
+                            result["url"] = f"/exam-take/{rr.normalize_id(resource_id)}"
+                        else:
+                            result["url"] = rr.open_url(spec, resource_id)
 
     except Exception as e:
         logger.warning(f"解析资源绑定失败 (type={resource_type}, id={resource_id}): {e}")
@@ -1996,7 +2000,8 @@ def _candidate_where(spec, username: str, admin_all: bool) -> tuple[str, list]:
     if spec.key in ("html", "download"):
         conds.append("resource_type=?")
         params.append(spec.key)
-    if not admin_all:
+    # 公共资源（如热点文章）没有 owner 列，不能按创建者过滤
+    if not admin_all and spec.owner_col:
         conds.append(f"{spec.owner_col}=?")
         params.append(username)
     frag, sparams = rr.status_filter(spec)
@@ -2019,7 +2024,9 @@ def _count_candidates(spec, username: str, admin_all: bool) -> int:
 
 def _fetch_candidates(spec, username: str, admin_all: bool) -> list[dict[str, Any]]:
     """按注册表拉一类候选（列名全部来自 spec，不再有六段 if/elif 手写 SQL）。"""
-    sel = [f"{spec.id_col} AS id", f"{spec.name_col} AS name", f"{spec.owner_col} AS owner"]
+    sel = [f"{spec.id_col} AS id", f"{spec.name_col} AS name"]
+    if spec.owner_col:
+        sel.append(f"{spec.owner_col} AS owner")
     for alias, col in (("subject", spec.subject_col), ("grade", spec.grade_col),
                        ("classes", spec.class_col), ("scope", spec.scope_col),
                        ("status", spec.status_col), ("created_at", spec.created_col),

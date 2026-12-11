@@ -434,7 +434,6 @@ async def lifespan(app: FastAPI):
 
     except Exception as e:
 
-        import sys
 
         print(f"[main] 升级状态对账失败: {e}", file=sys.stderr)
 
@@ -446,7 +445,6 @@ async def lifespan(app: FastAPI):
 
     except Exception as e:
 
-        import sys
 
         print(f"[main] 启动后台版本检测失败: {e}", file=sys.stderr)
 
@@ -466,7 +464,6 @@ async def lifespan(app: FastAPI):
 
     except Exception as e:
 
-        import sys
 
         print(f"[main] 启动讨论 AI 自动引导失败: {e}", file=sys.stderr)
 
@@ -484,7 +481,6 @@ async def lifespan(app: FastAPI):
 
     except Exception as e:
 
-        import sys
 
         print(f"[main] 启动教学简报定时生成失败: {e}", file=sys.stderr)
 
@@ -504,7 +500,6 @@ async def lifespan(app: FastAPI):
 
     except Exception as e:
 
-        import sys
 
         print(f"[main] 启动闯关僵尸局清理失败: {e}", file=sys.stderr)
 
