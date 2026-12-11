@@ -62,6 +62,7 @@ async def send_sync(action: str = "sync") -> bool:
                 "platform": platform.platform(),
                 "python_version": platform.python_version(),
                 "app_version": APP_VERSION,
+                "node_kind": os.environ.get("SMARTKB_NODE_KIND", "production"),
                 "timestamp": datetime.now().isoformat(),
             }
             resp = await client.post(_base, json=payload)
