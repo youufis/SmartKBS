@@ -12,6 +12,7 @@ import {
 } from 'recharts'
 import apiClient from '../api/client'
 import { downloadBlob } from '../utils/downloadBlob'
+import { message } from '../utils/feedback'
 import { useTranslation } from 'react-i18next'
 
 interface Deployment {
@@ -60,6 +61,18 @@ interface Stats {
   unknown_version_count: number
 }
 
+const versionParts = (v: string) => String(v).split(/[^\d]+/).filter(Boolean).map((x) => Number(x) || 0)
+
+const compareVersions = (a: string, b: string) => {
+  const pa = versionParts(a)
+  const pb = versionParts(b)
+  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+    const d = (pb[i] || 0) - (pa[i] || 0)
+    if (d) return d
+  }
+  return 0
+}
+
 const fmtAgo = (minutes: number | undefined, t: any) => {
   if (minutes === undefined || minutes === null || minutes < 0) return '-'
   if (minutes < 60) return t('agoMinutes', { n: minutes })
@@ -77,7 +90,9 @@ const AuthorPanelPage: React.FC = () => {
   const [pageSize, setPageSize] = useState(20)
   const [stats, setStats] = useState<Stats | null>(null)
   const [mapModalOpen, setMapModalOpen] = useState(false)
+  const [versionExpanded, setVersionExpanded] = useState(false)
   const [deleting, setDeleting] = useState<string | null>(null)
+  const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([])
 
   // 同步记录筛选
   const [keyword, setKeyword] = useState('')
@@ -139,6 +154,20 @@ const AuthorPanelPage: React.FC = () => {
     }
   }
 
+  const handleBatchDelete = async () => {
+    const keys = selectedKeys.map(String)
+    if (!keys.length) return
+    try {
+      const { data } = await apiClient.post('/api/config-sync/delete-batch', { node_keys: keys })
+      message.success(t('batchDeleted', { count: data?.deleted ?? keys.length }))
+      setSelectedKeys([])
+      setPage(1)
+      await Promise.all([loadNodes(1, pageSize), loadStats()])
+    } catch {
+      message.error(t('batchDeleteFailed'))
+    }
+  }
+
   const handleClearAll = async () => {
     try {
       await apiClient.delete('/api/config-sync/clear')
@@ -194,9 +223,14 @@ const AuthorPanelPage: React.FC = () => {
     }
     return opts
   }, [stats, t])
-  const versionMax = useMemo(
-    () => Math.max(1, ...(stats?.version_distribution || []).map((x) => x.count)),
+  const sortedVersions = useMemo(
+    () => [...(stats?.version_distribution || [])].sort((a, b) => compareVersions(a.version, b.version)),
     [stats],
+  )
+  const shownVersions = versionExpanded ? sortedVersions : sortedVersions.slice(0, 3)
+  const versionMax = useMemo(
+    () => Math.max(1, ...sortedVersions.map((x) => x.count)),
+    [sortedVersions],
   )
 
   const columns = [
@@ -378,7 +412,7 @@ const AuthorPanelPage: React.FC = () => {
                 extra={<Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('latestVersionRatio', { pct: Math.round((stats.latest_version_ratio || 0) * 100) })}</Typography.Text>}
               >
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {stats.version_distribution.map((v) => (
+                  {shownVersions.map((v) => (
                     <div key={v.version}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
                         <span>{v.version}</span>
@@ -392,8 +426,18 @@ const AuthorPanelPage: React.FC = () => {
                       />
                     </div>
                   ))}
-                  {stats.version_distribution.length === 0 && (
+                  {sortedVersions.length === 0 && (
                     <Typography.Text type="secondary">{t('common:noData')}</Typography.Text>
+                  )}
+                  {sortedVersions.length > 3 && (
+                    <Button
+                      type="link"
+                      size="small"
+                      style={{ padding: 0, height: 'auto', alignSelf: 'flex-start' }}
+                      onClick={() => setVersionExpanded((v) => !v)}
+                    >
+                      {versionExpanded ? t('common:collapse') : `${t('common:expand')} (${sortedVersions.length})`}
+                    </Button>
                   )}
                   {(stats.unknown_version_count || 0) > 0 && (
                     <Tag
@@ -422,6 +466,17 @@ const AuthorPanelPage: React.FC = () => {
         extra={(
           <Space>
             <Button size="small" icon={<DownloadOutlined />} onClick={handleExport}>{t('export')}</Button>
+            <Popconfirm
+              title={t('batchDeleteConfirm', { count: selectedKeys.length })}
+              onConfirm={handleBatchDelete}
+              okText={t('confirmOk')}
+              cancelText={t('cancel')}
+              disabled={!selectedKeys.length}
+            >
+              <Button size="small" danger icon={<DeleteOutlined />} disabled={!selectedKeys.length}>
+                {t('batchDelete')} ({selectedKeys.length})
+              </Button>
+            </Popconfirm>
             <Popconfirm title={t('confirmClearAll')} onConfirm={handleClearAll} okText={t('confirmOk')} cancelText={t('cancel')}>
               <Button size="small" danger icon={<ClearOutlined />}>{t('clearAll')}</Button>
             </Popconfirm>
@@ -471,6 +526,11 @@ const AuthorPanelPage: React.FC = () => {
           dataSource={deployments}
           columns={columns}
           rowKey={(r: Deployment) => r.node_key || String(r.id)}
+          rowSelection={{
+            selectedRowKeys: selectedKeys,
+            onChange: setSelectedKeys,
+            preserveSelectedRowKeys: true,
+          }}
           size="small"
           pagination={{
             current: page,
