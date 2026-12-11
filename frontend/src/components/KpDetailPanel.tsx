@@ -323,7 +323,13 @@ const KpDetailPanel: React.FC<KpDetailPanelProps> = ({
     </>
   )
 
-  if (variant === 'plain') return <>{body}</>
+  // 文件预览弹窗必须在两种形态上都挂载：窄屏时本组件以 plain 塞进 Drawer，
+  // 早先只在 Card 分支渲染，窄屏点资源只改了 state、弹窗从不出现（表现为“点了没反应”）。
+  const previewModal = (
+    <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} storageKey="smartkb_preview_kp_v1" />
+  )
+
+  if (variant === 'plain') return <>{body}{previewModal}</>
 
   return (
     <Card
@@ -341,7 +347,7 @@ const KpDetailPanel: React.FC<KpDetailPanelProps> = ({
       }
     >
       {body}
-      <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} storageKey="smartkb_preview_kp_v1" />
+      {previewModal}
     </Card>
   )
 }

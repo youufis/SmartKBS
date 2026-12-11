@@ -511,13 +511,25 @@ def _get_resource_info(resource_type: str, resource_id: int, include_stats: bool
             # 加一个类型只改 backend/resource_registry.py，不再回来添 elif 分支。
             spec = rr.spec_of(resource_type)
             if spec:
-                rows = rr.query_fn(spec)(
-                    f"SELECT {spec.name_col} AS name FROM {spec.table} WHERE {spec.id_col}=?",
-                    (rr.normalize_id(resource_id),),
-                )
-                if rows:
-                    result["name"] = rr.display_name(spec, rows[0]["name"])
-                    result["url"] = rr.open_url(spec, resource_id)
+                # 讲演没有固定深链模板：必须按资源反查 kp_id 才能拼 /learn/{kp_id}。
+                # 之前落回 open_url 拿到空串，绑定列表里的讲演卡片因此不可点。
+                if spec.key == "lesson_cast":
+                    row = execute_query_one(
+                        "SELECT title, kp_id FROM lesson_casts WHERE id=?",
+                        (rr.normalize_id(resource_id),),
+                    )
+                    if row:
+                        result["name"] = rr.display_name(spec, row["title"])
+                        if row["kp_id"]:
+                            result["url"] = f"/learn/{int(row['kp_id'])}"
+                else:
+                    rows = rr.query_fn(spec)(
+                        f"SELECT {spec.name_col} AS name FROM {spec.table} WHERE {spec.id_col}=?",
+                        (rr.normalize_id(resource_id),),
+                    )
+                    if rows:
+                        result["name"] = rr.display_name(spec, rows[0]["name"])
+                        result["url"] = rr.open_url(spec, resource_id)
 
     except Exception as e:
         logger.warning(f"解析资源绑定失败 (type={resource_type}, id={resource_id}): {e}")
