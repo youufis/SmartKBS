@@ -890,6 +890,70 @@ def wrap_bare_math(text: str) -> str:
     return "".join(out)
 
 
+def normalize_display_math_blocks(text: str) -> str:
+    """把句子里/列表项里的行内 ``$$...$$`` 拆成独占一行的公式块（保留列表缩进）。
+
+    为什么在入库口做：Markdown/remark 只认"独占一行"的 ``$$``。前端渲染前也会拆，
+    但旧实现拆完把行推到第 0 列 —— 列表项被提前截断，紧随其后带 4 个以上空格缩进的
+    续行就成了「缩进代码块」：2026-12 三视图题（id 2714）整段解析因此变成等宽代码，
+    ``$V=\\frac{1}{6}a^3$`` 原样显示。存成合法结构后，网页 / Word 导出 / 其它渲染器
+    都按同一份文本排版，前端那层只用于兜存量数据。
+
+    只处理两种行：顶格（缩进 < 4）的句子，以及**列表项正文列**上的续行。其它 4 空格以上
+    缩进一律当作缩进代码块原样保留（shell 的 ``echo $$`` 不能被拆）；围栏代码、行内代码
+    整段跳过。幂等。
+    """
+    if not isinstance(text, str) or "$$" not in text:
+        return text
+    out: list[str] = []
+    in_fence = False
+    list_col = 0          # 当前列表项正文列（0 = 不在列表里）
+    for line in text.split("\n"):
+        stripped = line.strip()
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            in_fence = not in_fence
+            out.append(line)
+            continue
+        if in_fence or not stripped:
+            out.append(line)
+            continue
+        lead = line[: len(line) - len(line.lstrip(" \t"))]
+        indent_len = len(lead.expandtabs(4))
+        item = re.match(r"^([ \t]*)([-*+]|\d+[.)])[ \t]+", line)
+        if item:
+            list_col = len(item.group(1).expandtabs(4)) + len(item.group(2)) + 1
+        elif indent_len == 0:
+            list_col = 0
+        in_list_body = bool(list_col) and indent_len == list_col
+        # 4 空格以上、又不是列表正文列：缩进代码块或更深嵌套，保持原样
+        if indent_len >= 4 and not (item or in_list_body):
+            out.append(line)
+            continue
+        # 独占一行的 $$ 分隔行、行内代码、未配对或只有一段的，原样不动
+        if stripped == "$$" or line.count("$$") < 2 or "`" in line:
+            out.append(line)
+            continue
+        parts = line.split("$$")
+        if len(parts) < 3:
+            out.append(line)
+            continue
+        # 列表项内续行要留在正文列；普通行沿用原缩进
+        indent = (item.group(1) + " " * (len(item.group(2)) + 1)) if item else lead
+        rebuilt: list[str] = []
+        for i, seg in enumerate(parts):
+            seg = seg.strip()
+            if not seg:
+                continue
+            if i % 2 == 0:
+                rebuilt.append((lead if i == 0 else indent) + seg)
+            else:
+                rebuilt.extend((indent + "$$", indent + seg, indent + "$$"))
+        out.append("\n".join(rebuilt))
+        if rebuilt:
+            out.append("")
+    return "\n".join(out)
+
+
 # ════════════════ 七、Word 导出专用：化学式与多行环境转成 OMML 能吃的写法 ════════════════
 
 """latex2mathml/mathml2omml 不认 mhchem 的 \\ce{}、也不认 aligned 环境（实测报

@@ -1280,6 +1280,7 @@ const QuestionBankPage: React.FC = () => {
                             <Card
                               key={`${q.id}-${idx}`}
                               size="small"
+                              className="question-rich-body"
                               style={{
                                 marginBottom: 8,
                                 // 命中题库已有题的是"回填展示"，不是新入库的题：
@@ -1472,6 +1473,7 @@ const QuestionBankPage: React.FC = () => {
                             <Card
                               key={`${q.id}-${idx}`}
                               size="small"
+                              className="question-rich-body"
                               style={{ marginBottom: 8, background: TINT.success.bg, border: `1px solid ${TINT.success.border}` }}
                               title={<span style={{ fontSize: 14 }}>#{idx + 1} {TYPE_LABELS[q.type] || q.type}</span>}
                             >
@@ -1740,7 +1742,7 @@ const QuestionBankPage: React.FC = () => {
           expandable={{
             columnWidth: 36,
             expandedRowRender: (record) => (
-              <div style={{ padding: '8px 0', maxWidth: 800 }}>
+              <div className="question-rich-body" style={{ padding: '8px 0', maxWidth: 800 }}>
                 <div style={{ fontSize: 14, fontWeight: 500, marginBottom: 8 }}>
                   <FormulaRenderer content={record.question_text} />
                 </div>

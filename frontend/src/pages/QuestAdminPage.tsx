@@ -844,7 +844,7 @@ const QuestBankTab: React.FC = () => {
 
   // ── 展开行渲染 ──
   const expandedRowRender = (r: QuestBankQuestion) => (
-    <div style={{ padding: '8px 0', maxWidth: '100%', overflow: 'auto' }}>
+    <div className="question-rich-body" style={{ padding: '8px 0', maxWidth: '100%', overflow: 'auto' }}>
       <Space orientation="vertical" style={{ width: '100%' }} size={8}>
         <div>
           <Text strong style={{ fontSize: 13 }}>{t('questionLabel')}</Text>

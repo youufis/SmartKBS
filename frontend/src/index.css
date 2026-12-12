@@ -91,6 +91,26 @@ body {
   font-size: 12px; line-height: 1.55; white-space: pre; text-align: left;
 }
 
+/* 题干/解析预览的通用富文本容器（题目管理弹窗、题库展开行、AI 结果卡片都用它）：
+   宽公式、markdown 表格、长代码块都不能把表格/弹窗撑破。
+   超宽内容按块自己横向滚动，正文照常按容器宽度换行（2026-12 三视图题实测撑到 1648px）。 */
+.question-rich-body {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.question-rich-body .katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 0;
+}
+.question-rich-body table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
 /* 点名动画 */
 @keyframes rollcallRoll {
   0%, 100% { transform: translateX(-2px); }

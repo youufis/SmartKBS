@@ -70,6 +70,10 @@ def parse_question_array(text: str, *, scene: str = "question") -> list[dict[str
 _CODE_KEYS = {"svg_code", "svg", "html", "htm", "css", "js", "script", "code",
               "url", "image_url", "path", "file", "filename", "base64", "data"}
 
+#: 会按 Markdown 渲染的长文本字段：行内 ``$$`` 需要在入库时拆成公式块。
+#: 选项与答案不在此列 —— 它们可能参与比对/判分，不能悄悄加换行。
+_BLOCK_MATH_KEYS = {"question_text", "question", "explanation"}
+
 
 def repair_questions(items: Any) -> Any:
     """题目 dict 列表统一过一遍公式还原 + 裸命令补 $。
@@ -89,15 +93,30 @@ def repair_question_math(node: Any) -> Any:
     必须放在解析这一步：损坏发生在 json.loads 里（``\\frac`` 的 ``\\f`` 是合法
     JSON 转义 → 换页符 + "rac"），等到前端渲染时反斜杠早就没了，只能靠这里补回。
     """
-    from backend.math_text import repair_math_text, wrap_bare_math
+    from backend.math_text import (
+        normalize_display_math_blocks,
+        repair_math_text,
+        wrap_bare_math,
+    )
 
     if isinstance(node, str):
         return wrap_bare_math(repair_math_text(node))
     if isinstance(node, list):
         return [repair_question_math(v) for v in node]
     if isinstance(node, dict):
-        return {k: (v if isinstance(k, str) and k.strip().lower() in _CODE_KEYS
-                    else repair_question_math(v)) for k, v in node.items()}
+        out = {}
+        for k, v in node.items():
+            key = k.strip().lower() if isinstance(k, str) else ""
+            if key in _CODE_KEYS:
+                out[k] = v
+            elif key in _BLOCK_MATH_KEYS and isinstance(v, str):
+                # 只有正文类字段才拆 $$ 块：顺序 = 还原被 JSON 吃掉的命令 →
+                # 行内 $$ 拆成合法公式块（保列表缩进）→ 裸命令补 $。
+                # 答案/选项不拆，避免换行影响判分与比对。
+                out[k] = wrap_bare_math(normalize_display_math_blocks(repair_math_text(v)))
+            else:
+                out[k] = repair_question_math(v)
+        return out
     return node
 
 

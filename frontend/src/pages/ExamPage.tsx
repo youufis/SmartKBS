@@ -1790,6 +1790,9 @@ const ExamPage: React.FC = () => {
           ) : (
             <Spin spinning={orderSaving} tip={t('saving')}>
             <Table dataSource={examQuestions} rowKey="id" size="small" pagination={false}
+              // 固定表格布局：展开区里出现超宽代码块/公式/表格时，列宽不再被内容撑爆，
+              // 长内容在自己容器里横向滚动（旧写法表格实测被撑到 1648px，弹窗只有 960）
+              tableLayout="fixed"
               onRow={(_: any, index?: number) => ({
                 draggable: examQuestions.length > 1,
                 onDragStart: (e: any) => {
@@ -1819,7 +1822,7 @@ const ExamPage: React.FC = () => {
                   const opts = rec.options && typeof rec.options === 'object' ? rec.options : null
                   const correct = String(rec.correct_answer || '').split(',').map((s: string) => s.trim())
                   return (
-                    <div style={{ padding: '4px 8px', background: '#fafafa' }}>
+                    <div className="question-rich-body" style={{ padding: '4px 8px', background: '#fafafa' }}>
                       <Typography.Paragraph style={{ marginBottom: 8 }}>
                         <FormulaRenderer content={rec.question_text} />
                       </Typography.Paragraph>
@@ -2278,7 +2281,7 @@ const ExamPage: React.FC = () => {
                         locale={{ emptyText: t('noQuestionData') }}
                         expandable={{
                           expandedRowRender: (r: any) => (
-                            <div>
+                            <div className="question-rich-body">
                               {r.options && Object.keys(r.options).length > 0 && (
                                 <div style={{ marginBottom: 4 }}>
                                   {Object.entries(r.options).map(([k, v]: any) => (
