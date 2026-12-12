@@ -7,7 +7,7 @@
 > It covers the five tracks **teach · learn · practise · assess · manage**, with one chapter per track across the 54 feature areas and 60+ capabilities:
 >
 > - 🏠 **Entry · Home and To-Dos** — role-aware dashboard, student task list (multi-facet filters · views · focus mode), always-visible lesson checklist, global platform guide (Kai · find features · how-to · one-click jump)
-> - 🧑‍🏫 **Teach · Teaching and Resources** — course syllabus (five-level tree · three view modes · role-aware knowledge-point resources), AI lesson cast, AI podcast, AI interactive classroom (OpenMAIC cloud engine · multi-agent lessons · lesson materials · cloud import), AI teaching assistant (teaching snapshot), smart question bank (generate / extract / manual entry / id link · cross-subject formula and chemical-equation rendering · unified long-stem and option layout), deterministic figure rendering (function graphs / charts / geometry) with tag maintenance, online exams (AI exam creation · pre-publish checklist · zero-attempt unpublish · per-student question & option shuffling), paper composing with Word export (native formulas, no dropped questions), AI resource recommendations, AI-generated HTML resources (2D canvas / 3D interactive scenes), resource centre and management (tree table · filters · bulk delete), file centre (bulk delete), local library (standalone knowledge base · AI summary & tags)
+> - 🧑‍🏫 **Teach · Teaching and Resources** — course syllabus (five-level tree · three view modes · role-aware knowledge-point resources), AI lesson cast, AI podcast, AI interactive classroom (OpenMAIC cloud engine · multi-agent lessons · lesson materials · cloud import), AI teaching assistant (teaching snapshot), smart question bank (generate / extract / manual entry / id link · cross-subject formula and chemical-equation rendering · unified long-stem and option layout · adaptive previews), deterministic figure rendering (function graphs / charts / geometry) with tag maintenance, online exams (AI exam creation · pre-publish checklist · zero-attempt unpublish · per-student question & option shuffling), paper composing with Word export (native formulas, no dropped questions), AI resource recommendations, AI-generated HTML resources (2D canvas / 3D interactive scenes), resource centre and management (tree table · filters · bulk delete), file centre (bulk delete), local library (standalone knowledge base · AI summary & tags)
 > - 🎓 **Learn · Learning and Practice** — AI knowledge Q&A, AI learning companion (profile · memory · care), explore canvas (AI-powered infinite canvas), course exercises, targeted practice (AI-graded subjective answers · roster reminders), wrong-answer review, daily picks and trending news, code practice
 > - 🎪 **Practise · Classroom Activities** — class quiz (AI-graded subjective answers · manual re-grading · pick from question bank), classroom voting, question management, class drill, class ladder, buzzer rounds, group discussions, collaborative whiteboard, smart roll call and attendance, knowledge quests, assignments (chat / files · auto-grade on submission · top-up / forced regrade · expected roster & reminders), lesson checklist (four states · modal editor · evidence-based completion · AI checkpoints · scores · progress matrix)
 > - 📊 **Assess · Analytics and Motivation** — AI learning analytics, AI class summary (all activities), AI class reports (participation / supervision / resources), teaching briefing, progress and activity monitoring, data export, growth portfolio and the AI portrait, hall of glory (AI citations), plus 12-level titles, achievement badges and the automatic points engine
@@ -15,7 +15,7 @@
 >
 > SSE streaming and WebSocket channels carry classroom concurrency. AI runs on Alibaba Cloud DashScope (Qwen / Wanxiang), DeepSeek or a local Ollama engine, switchable across cloud / hybrid / local tiers; every byte of data stays in local SQLite files and local directories, so the platform can run fully offline.
 >
-> This build also unifies how questions, options and formulas are rendered: long stems read consistently across quick quiz, quest, wrong-answer review, question bank and exam results, and explanations and feedback stay readable in dark themes.
+> This build also unifies how questions, options and formulas are rendered: long stems read consistently across quick quiz, quest, wrong-answer review, question bank and exam results; question-manager previews fill the available width without horizontal overflow, formula blocks in explanations render as blocks again, and explanations and feedback stay readable in dark themes.
 
 **Version 9.4.0** ｜ **Backend FastAPI** ｜ **Frontend React 19 + TypeScript** ｜ **License AGPL-3.0**
 
@@ -35,7 +35,7 @@
 
 > 📌 **Highlights of V9.4.0** (outline · grouped by feature)
 >
-> - 📝 **Question display & formula rendering**: unified long-stem and option layout across quick quiz, quest, wrong-answer review, question bank and exam results; fixed inline formulas, two-line clamping and the no-answer state
+> - 📝 **Question display & formula rendering**: unified long-stem and option layout across quick quiz, quest, wrong-answer review, question bank and exam results; fixed inline formulas, two-line clamping and the no-answer state; question-manager previews adapt to the dialog width and formula blocks in explanations render again
 > - 🎨 **Theme & details**: unified theme colors for explanation blocks, selected / correct options, class drill, polls and quest feedback; questions and explanations stay readable in dark themes
 > - 🔗 **Course resource opening**: fixed knowledge-point resources doing nothing in narrow / drawer layouts; exams, quizzes, polls and code practice now enter the correct entry by role and state; lesson casts, news and lesson materials carry working links
 > - 🤖 **Assignment auto-grading**: submissions enter a background queue, scores are visible when done, and teacher-edited grades are skipped; manual entries collapse to "grade pending" / "force regrade", with batching, fallback and queue recovery
@@ -69,7 +69,7 @@
 
 **One account, one pipeline.** Teachers build a course in the syllabus, bind lesson casts, practice, exams, polls, code practice and files to knowledge points, then use the lesson checklist to orchestrate resources and activities into every stage of a lesson; in class, roll-call, cold-call, quiz and whiteboard data land in the database in real time; after class, assignments are graded automatically on submission, practice and exam results flow back, and learning analytics and student profiles update with them; by the next round of preparation, the system already knows which concept this class has not fully grasped. Teaching, learning, practice, assessment and administration are not five modules bolted together — they are five segments of the same pipeline. The global "Kai" guide (floating button / Ctrl+K / avatar menu) lets anyone search features, ask how to use them and jump straight there, so a new teacher does not need the manual first.
 
-Questions, options and formulas share the same layout rules: long stems read consistently across quick quiz, quest, wrong-answer review, question bank and exam results, without page-specific clipping or blank space.
+Questions, options and formulas share the same layout rules: long stems read consistently across quick quiz, quest, wrong-answer review, question bank and exam results, without page-specific clipping or blank space; question-manager previews fill the available width, with wide formulas and code scrolling inside the preview.
 
 **Subject-agnostic by configuration, stages built in.** Subject lists, grades, classes, question types, titles, AI models and prompt templates all come from configuration; switching the course system means changing configuration, not code. Subject display order can also be dragged directly in the Curriculum sidebar (admins only, applies school-wide). The platform itself started from a single "Artificial Intelligence" course and was later generalised into a multi-subject layout — "zero subject hard-coding" is a delivered fact, not a slogan. Three stages are preset — primary, junior secondary and senior secondary — with 12 grades from Grade 1 to Senior 3. A teacher can hold a multi-grade teaching scope such as `高一|高二` (Senior 1 | Senior 2), and all reads and writes are confined to that scope; courses, exercise submission and resource sharing open on the grade intersection.
 
@@ -290,7 +290,7 @@ AI-powered smart question management system supporting manual entry, AI generati
 - **🎯 Direct question link**: from wrong-answer review, practice detail or class drill, click the question id to jump back to it; your own questions open editable, others open read-only, recycled ones switch to the recycle view
 - **🧱 One door into the bank**: AI generation, smart extraction and every practice / quiz backfill share the same entry point — validate, dedup, one transaction, link knowledge points after commit; ungradeable questions are turned away at the door with a reason. One write path per question, so grading, duplicate checks and question selection agree from the source onward, and a future gate only has to be added in one place
 - **📋 Supported Types**: built-in types (single choice, multiple choice, true/false, short answer, fill-in-the-blank, essay, subjective) cannot be edited or removed; custom types follow the enabled list and are protected while active questions exist
-- **📐 Formula Support**: cross-subject rendering — maths and advanced maths, physics, and chemistry (chemical equations and reversible-reaction arrows included); AI-authored formulas are corrected before saving, and bare symbols pick up their delimiters automatically
+- **📐 Formula Support**: cross-subject rendering — maths and advanced maths, physics, and chemistry (chemical equations and reversible-reaction arrows included); AI-authored formulas are corrected before saving, bare symbols pick up their delimiters automatically, and standalone formulas in explanations render as blocks instead of monospace code
 - **🖼️ Image System**:
   - Parameterisable figures (function graphs / charts / geometry) are rendered deterministically by the backend
   - Circuits, flowcharts and apparatus are drawn by AI and screened by the same gate
@@ -302,7 +302,7 @@ AI-powered smart question management system supporting manual entry, AI generati
 - **🏷️ Tag maintenance**: filter by tag status to see only untagged questions (one definition across list, analytics and the header badge); dedupe and AI tagging live in the **Maintenance** menu
 - **🧹 Duplicate cleanup**: preview before executing; each group keeps the **most complete** copy (media / explanation / knowledge points first) and lists which IDs are kept or removed
 - **🗑 Recycle bin**: soft-deleted questions can be **restored** to the bank from the recycle-bin view (media folders and knowledge-point links come back with them), or **deleted permanently** (a preview lists what will be removed together and what cannot be removed) — the backlog count on the view switch updates immediately after deletion
-- **📐 Compact list**: fixed table layout with a sticky header and measured column widths — the stem column takes the remaining space, media thumbnails shrink, rows lose about 30% height
+- **📐 Compact list**: fixed table layout with a sticky header and measured column widths — the stem column takes the remaining space, media thumbnails shrink, rows lose about 30% height, and expanded previews fill the available width
 - **🔄 AI Image Generation**: Automatically generates images for subjective question SVG/image placeholders
 
 > **Available to Admin and Teacher**
@@ -318,6 +318,7 @@ Complete online exam management system:
 - **📋 Paper Composition Methods**:
   - **Smart Selection**: Filter by question type/difficulty/knowledge point, AI-assisted
   - **Manual Selection**: Pick questions one by one from the question bank
+- **📝 Question management**: expanding a row previews the stem, options, answer and explanation; the preview adapts to the dialog width, and wide formulas or code scroll inside it
 - **📋 Exam Flow**: Publish → Students answer online (real-time countdown) → Auto-grading of objective questions → View results
 - **📊 Score Statistics**: Score/total score/percentage/pass-fail/ranking
 - **📤 Data Export**: Export scores to Excel
@@ -1319,6 +1320,7 @@ Current version **9.4.0**. Only changes a reader can notice are listed; per-comm
 
 - Unified long-stem and option layout across quick quiz, quest, wrong-answer review, question bank and exam results
 - Fixed inline formulas, two-line clamping, the no-answer state and full-width wrong-answer stems
+- Question-manager and question-bank previews now fill the available width without horizontal overflow; formula blocks in explanations render again instead of becoming monospace code
 
 **🎨 Theme & details**
 
