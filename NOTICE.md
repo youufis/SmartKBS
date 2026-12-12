@@ -28,6 +28,8 @@ release by release in the out-of-repo Copyright Statement.*
 
 ## 2. 双许可（Dual Licensing）
 
+`LICENSE` 是自由软件基金会（FSF）发布的 **AGPL-3.0 原文，逐字未改**（含前言与附录）。
+
 | 许可 | 适用 | 说明 |
 | --- | --- | --- |
 | **AGPL-3.0-or-later** | 默认 | 见 [LICENSE](LICENSE)。校内自行部署、修改、分发均自由 |
@@ -66,4 +68,5 @@ based on SmartKBS. This clause does not restrict any right granted by the AGPL o
 
 ## 5. 变更记录
 
+- **2026-12-12（第二次）**：`LICENSE` 全文替换为 FSF 官方 AGPL-3.0 原文（661 行）。此前版本中的许可文本存在改写——前言、第 14 节与附录被改写，章节编号被 Markdown 格式化器全部改成 `1.`——没有任何人有权修改许可证正文，故一并更正。条款实质不变，此后以官方原文为准。
 - **2026-12-12**：本文件从 `LICENSE` 中拆出。`LICENSE` 回归纯 AGPL 正文，使 GitHub 能正确识别为 `AGPL-3.0`；权属叙事与商标条款移入本文件，条款内容未变。
