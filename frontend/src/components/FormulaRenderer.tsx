@@ -462,6 +462,7 @@ export function normalizeMath(src: string): string {
 
   const out: string[] = []
   let inFence = false
+  let listCol = 0                 // 当前列表项正文列（0 = 不在列表里）
   for (const line of text.split('\n')) {
     const t = line.trim()
     if (t.startsWith('```') || t.startsWith('~~~')) {
@@ -469,8 +470,24 @@ export function normalizeMath(src: string): string {
       out.push(line)
       continue
     }
-    // 纯 $$ 分隔行、行内代码、没有 $$、或还在代码块里的，一律不动
-    if (inFence || t === '$$' || line.includes('`') || !line.includes('$$')) {
+    if (inFence || !t) {
+      out.push(line)
+      continue
+    }
+    const lead = /^[ \t]*/.exec(line)?.[0] ?? ''
+    const indentLen = lead.replace(/\t/g, '    ').length
+    const item = /^([ \t]*)([-*+]|\d+[.)])[ \t]+/.exec(line)
+    if (item) listCol = item[1].replace(/\t/g, '    ').length + item[2].length + 1
+    else if (indentLen === 0) listCol = 0
+    // 正文列 +0~3 个空格仍算列表段落；再多 4 个才是缩进代码块
+    const inListBody = listCol > 0 && indentLen >= listCol && indentLen < listCol + 4
+    // 4 空格以上、又不是列表正文列：那是缩进代码块（如 shell 的 echo $$），别拆
+    if (indentLen >= 4 && !(item || inListBody)) {
+      out.push(line)
+      continue
+    }
+    // 纯 $$ 分隔行、行内代码、没有 $$ 的，一律不动
+    if (t === '$$' || line.includes('`') || !line.includes('$$')) {
       out.push(line)
       continue
     }
@@ -482,16 +499,22 @@ export function normalizeMath(src: string): string {
     // 拆行时必须沿用原行的缩进。旧实现把 $$ / 正文都推到第 0 列，列表项被
     // 提前截断，紧随其后 4+ 空格缩进的续行就被 Markdown 当成「缩进代码块」：
     // 解析里整段变成等宽代码、$...$ 与 LaTeX 源码原样显示（2026-12 三视图题实测）。
-    const lead = /^[ \t]*/.exec(line)?.[0] ?? ''
-    const item = /^([ \t]*)([-*+]|\d+[.)])[ \t]+/.exec(line)
-    // 列表项内：缩进到内容列，续行才仍属于同一项；普通行：沿用原缩进
+    // 列表项内：缩进到正文列，续行才仍属于同一项；普通行：沿用原缩进。
     const indent = item ? item[1] + ' '.repeat(item[2].length + 1) : lead
     const rebuilt: string[] = []
+    let mathCount = 0
     for (let i = 0; i < parts.length; i++) {
       const seg = parts[i].trim()
       if (!seg) continue
       if (i % 2 === 0) rebuilt.push((i === 0 ? lead : indent) + seg)
-      else rebuilt.push(indent + '$$', indent + seg, indent + '$$')
+      else {
+        mathCount++
+        rebuilt.push(indent + '$$', indent + seg, indent + '$$')
+      }
+    }
+    if (!mathCount) {
+      out.push(line)       // 空的 $$…$$（如 $$$$）不拆，避免把原文吞掉
+      continue
     }
     out.push(rebuilt.join('\n'))
     if (rebuilt.length) out.push('')

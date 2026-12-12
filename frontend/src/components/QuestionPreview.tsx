@@ -238,6 +238,7 @@ const QuestionPreview: React.FC<QuestionPreviewProps> = ({
         columns={columns}
         rowKey="id"
         size="small"
+        tableLayout="fixed"
         loading={loading}
         pagination={false}
         locale={{ emptyText: <Empty description={t('pvEmpty')} /> }}

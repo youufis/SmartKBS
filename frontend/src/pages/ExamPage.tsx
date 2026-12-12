@@ -2277,6 +2277,7 @@ const ExamPage: React.FC = () => {
                         dataSource={resultData.question_stats || []}
                         rowKey="qid"
                         size="small"
+                        tableLayout="fixed"
                         pagination={false}
                         locale={{ emptyText: t('noQuestionData') }}
                         expandable={{

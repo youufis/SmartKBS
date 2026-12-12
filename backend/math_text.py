@@ -899,12 +899,13 @@ def normalize_display_math_blocks(text: str) -> str:
     ``$V=\\frac{1}{6}a^3$`` 原样显示。存成合法结构后，网页 / Word 导出 / 其它渲染器
     都按同一份文本排版，前端那层只用于兜存量数据。
 
-    只处理两种行：顶格（缩进 < 4）的句子，以及**列表项正文列**上的续行。其它 4 空格以上
-    缩进一律当作缩进代码块原样保留（shell 的 ``echo $$`` 不能被拆）；围栏代码、行内代码
-    整段跳过。幂等。
+    只处理两种行：顶格（缩进 < 4）的句子，以及**列表项正文列（可多 0~3 个空格）**上的
+    续行。比正文多 4 格以上的缩进一律当作缩进代码块原样保留（shell 的 ``echo $$`` 不能
+    被拆）；围栏代码、行内代码整段跳过。幂等。
     """
     if not isinstance(text, str) or "$$" not in text:
         return text
+    text = text.replace("\r\n", "\n")
     out: list[str] = []
     in_fence = False
     list_col = 0          # 当前列表项正文列（0 = 不在列表里）
@@ -924,7 +925,8 @@ def normalize_display_math_blocks(text: str) -> str:
             list_col = len(item.group(1).expandtabs(4)) + len(item.group(2)) + 1
         elif indent_len == 0:
             list_col = 0
-        in_list_body = bool(list_col) and indent_len == list_col
+        # 正文列 +0~3 个空格仍算列表段落；再多 4 个才是缩进代码块
+        in_list_body = bool(list_col) and list_col <= indent_len < list_col + 4
         # 4 空格以上、又不是列表正文列：缩进代码块或更深嵌套，保持原样
         if indent_len >= 4 and not (item or in_list_body):
             out.append(line)
@@ -940,6 +942,7 @@ def normalize_display_math_blocks(text: str) -> str:
         # 列表项内续行要留在正文列；普通行沿用原缩进
         indent = (item.group(1) + " " * (len(item.group(2)) + 1)) if item else lead
         rebuilt: list[str] = []
+        math_count = 0
         for i, seg in enumerate(parts):
             seg = seg.strip()
             if not seg:
@@ -947,7 +950,11 @@ def normalize_display_math_blocks(text: str) -> str:
             if i % 2 == 0:
                 rebuilt.append((lead if i == 0 else indent) + seg)
             else:
+                math_count += 1
                 rebuilt.extend((indent + "$$", indent + seg, indent + "$$"))
+        if not math_count:
+            out.append(line)       # 空的 $$…$$（如 $$$$）不拆，避免把原文吞掉
+            continue
         out.append("\n".join(rebuilt))
         if rebuilt:
             out.append("")
