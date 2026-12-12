@@ -17,8 +17,9 @@ import { useTranslation } from 'react-i18next'
 import apiClient from '../api/client'
 import FormulaRenderer from '../components/FormulaRenderer'
 import MediaDisplay from '../components/MediaDisplay'
+import './QuestResultPage.css'
 
-const { Title, Text, Paragraph } = Typography
+const { Title, Text } = Typography
 
 interface QuestionReview {
   sort_order: number
@@ -307,35 +308,40 @@ const QuestResultPage: React.FC = () => {
           <Empty description={t('quest.noRecords')} />
         ) : (
           <Collapse
-            items={result.questions.map((q, idx) => ({
-              key: String(idx),
+            items={result.questions.map((q) => ({
+              key: String(q.sort_order),
               label: (
-                <Space>
-                  <Text strong>{t('questionNo', { n: q.sort_order })}</Text>
-                  <Tag color={CATEGORY_COLORS[q.category] || '#1677ff'}>{q.category}</Tag>
-                  {q.is_correct === 1 ? (
-                    <Tag color="success" icon={<CheckCircleOutlined />}>{t('quest.correctScore', { score: q.score })}</Tag>
-                  ) : q.is_correct === 0 ? (
-                    <Tag color="error" icon={<CloseCircleOutlined />}>{t('quest.wrong')}</Tag>
-                  ) : (
-                    <Tag color="default">{t('quest.notAnswered')}</Tag>
-                  )}
-                  {!!q.time_spent && (
-                    <Tag icon={<ClockCircleOutlined />}>{q.time_spent}s</Tag>
-                  )}
-                  {q.lifeline_used && (
-                    <Tag color="orange">
-                      {q.lifeline_used.split(',').filter(Boolean)
-                        .map((l) => (LIFELINE_KEYS[l] ? LIFELINE_EMOJI[l] + ' ' + t(LIFELINE_KEYS[l]) : l)).join(', ')}
-                    </Tag>
-                  )}
-                </Space>
+                <div className="quest-review-head">
+                  <div className="quest-review-meta">
+                    <Text strong className="quest-review-no">{t('questionNo', { n: q.sort_order })}</Text>
+                    <Tag color={CATEGORY_COLORS[q.category] || '#1677ff'}>{q.category}</Tag>
+                    {q.is_correct === 1 ? (
+                      <Tag color="success" icon={<CheckCircleOutlined />}>{t('quest.correctScore', { score: q.score })}</Tag>
+                    ) : q.is_correct === 0 ? (
+                      <Tag color="error" icon={<CloseCircleOutlined />}>{t('quest.wrong')}</Tag>
+                    ) : (
+                      <Tag color="default">{t('quest.notAnswered')}</Tag>
+                    )}
+                    {!!q.time_spent && (
+                      <Tag icon={<ClockCircleOutlined />}>{q.time_spent}s</Tag>
+                    )}
+                    {q.lifeline_used && (
+                      <Tag color="orange">
+                        {q.lifeline_used.split(',').filter(Boolean)
+                          .map((l) => (LIFELINE_KEYS[l] ? LIFELINE_EMOJI[l] + ' ' + t(LIFELINE_KEYS[l]) : l)).join(', ')}
+                      </Tag>
+                    )}
+                  </div>
+                  <div className="quest-review-stem">
+                    <FormulaRenderer content={q.question_text} inline />
+                  </div>
+                </div>
               ),
               children: (
                 <div>
-                  <Paragraph style={{ fontSize: 15, fontWeight: 500 }}>
+                  <div className="quest-question-stem">
                     {q.sort_order}. <FormulaRenderer content={q.question_text} />
-                  </Paragraph>
+                  </div>
                   <MediaDisplay
                     svgContent={q.svg_content}
                     hasSvg={q.has_svg}
@@ -360,7 +366,7 @@ const QuestResultPage: React.FC = () => {
                   {q.student_answer === '__timeout__' && (
                     <Tag color="warning" style={{ marginTop: 8 }}>{t('quest.timeout')}</Tag>
                   )}
-                  <div style={{ marginTop: 8, padding: 8, background: '#f6f8fa', borderRadius: 6 }}>
+                  <div style={{ marginTop: 8, padding: 8, background: 'var(--bg-layout)', border: '1px solid var(--border-color)', borderRadius: 6 }}>
                     <Text type="secondary">💡 </Text>
                     <FormulaRenderer content={q.explanation} />
                   </div>

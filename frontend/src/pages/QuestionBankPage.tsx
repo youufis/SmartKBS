@@ -24,6 +24,7 @@ import AiRuntimeChips from '../components/AiRuntimeChips'
 import AnswerLine from '../components/AnswerLine'
 import QuestionFormModal from '../components/QuestionFormModal'
 import FormulaRenderer from '../components/FormulaRenderer'
+import { truncateRichText } from '../utils/richTextPreview'
 import SVGViewer from '../components/SVGViewer'
 import MediaDisplay from '../components/MediaDisplay'
 import { TYPE_LABELS, TYPE_COLORS, TYPE_OPTIONS } from '../constants/questionTypes'
@@ -921,7 +922,7 @@ const QuestionBankPage: React.FC = () => {
           {/* 省略号交给列宽（CSS），这里只限制送进 KaTeX 的字符数：
               247 字的长题干整段渲染会让 50 行的表格明显变卡 */}
           <span style={{ cursor: 'pointer' }}>
-            <FormulaRenderer content={text.length > 120 ? text.slice(0, 120) : text} inline />
+            <FormulaRenderer content={truncateRichText(text, 120)} inline />
           </span>
         </Tooltip>
       ),

@@ -623,6 +623,8 @@
   "qqCorrectAns": "Correct answer: ",
   "qqAnsweredPrefix": "Answered: ",
   "qqPeopleUnit": "players",
+  "qqNoAnswers": "No answers",
+  "totalQuestionsN": "{{count}} questions",
   "qqYouGotIt": "you got it right",
   "qqRanking": "🏆 Live ranking",
   "qqCollapse": "Collapse",

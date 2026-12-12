@@ -13,6 +13,7 @@ import {
 import apiClient from '../api/client'
 import { authedFileUrl } from '../api/client'
 import FormulaRenderer from './FormulaRenderer'
+import { truncateRichText } from '../utils/richTextPreview'
 import SVGViewer from './SVGViewer'
 import MediaDisplay from './MediaDisplay'
 import { TYPE_LABELS, TYPE_COLORS } from '../constants/questionTypes'
@@ -193,11 +194,7 @@ const QuizManager: React.FC = () => {
           overlayStyle={{ maxWidth: 500 }}
         >
           <span style={{ cursor: 'pointer' }}>
-            {text.length > 80 ? (
-              <FormulaRenderer content={text.slice(0, 80) + '...'} inline />
-            ) : (
-              <FormulaRenderer content={text} inline />
-            )}
+            <FormulaRenderer content={truncateRichText(text, 80)} inline />
           </span>
         </Tooltip>
       ),

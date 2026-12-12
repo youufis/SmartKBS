@@ -443,7 +443,7 @@ const QuickPollPage: React.FC = () => {
                               <Tag color={poll.ended ? 'default' : 'processing'}>
                                 {poll.ended ? t('pollStatusEnded') : t('pollStatusActive')}
                               </Tag>
-                              <Text strong><FormulaRenderer content={poll.question} /></Text>
+                              <Text strong><FormulaRenderer content={poll.question} inline /></Text>
                             </Space>
                             <div style={{ marginTop: 6 }}>
                               <Tag color={poll.poll_type === 'multiple' ? 'purple' : 'blue'}>

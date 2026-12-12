@@ -584,9 +584,9 @@ const QuestBattlePage: React.FC = () => {
         </div>
 
         {/* 题目内容 */}
-        <Title level={4} style={{ marginBottom: 12, lineHeight: 1.6 }}>
+        <div className="qq-question-stem">
           {currentIdx}. <FormulaRenderer content={question.question_text} />
-        </Title>
+        </div>
 
         {/* 配图 */}
         <MediaDisplay
@@ -629,7 +629,8 @@ const QuestBattlePage: React.FC = () => {
                 key={key}
                 type={btnType}
                 style={btnStyle}
-                disabled={showResult || terminated || answering}
+                // 讲解态不再用 disabled：antd 会把按钮文字压成灰色，绿色正确答案读不清
+                disabled={terminated || answering}
                 onClick={() => handleAnswer(key)}
                 icon={
                   showResult && key === revealInfo?.correctAnswer
@@ -660,8 +661,10 @@ const QuestBattlePage: React.FC = () => {
           <Card
             style={{
               marginTop: 16, borderRadius: 10,
-              background: isCorrect ? '#f6ffed' : '#fff2f0',
-              border: `1px solid ${isCorrect ? '#b7eb8f' : '#ffccc7'}`,
+              background: isCorrect
+                ? 'color-mix(in srgb, var(--success-color) 12%, var(--bg-container))'
+                : 'color-mix(in srgb, var(--error-color) 10%, var(--bg-container))',
+              border: `1px solid ${isCorrect ? 'var(--success-color)' : 'var(--error-color)'}`,
             }}
             styles={{ body: { padding: 12 } }}
           >
@@ -712,7 +715,7 @@ const QuestBattlePage: React.FC = () => {
         footer={<Button type="primary" onClick={() => setLifelineModal(false)}>{t('quest.lifelineOk')}</Button>}
       >
         {lifelineData?.type === 'phone_friend' && (
-          <div style={{ padding: 16, background: '#f6f8fa', borderRadius: 10 }}>
+          <div style={{ padding: 16, background: 'var(--bg-layout)', border: '1px solid var(--border-color)', borderRadius: 10 }}>
             <Text style={{ fontSize: 16, fontStyle: 'italic' }}>
               💬 &ldquo;{lifelineData.advice}&rdquo;
             </Text>

@@ -536,8 +536,12 @@ const ClassQuestionPage: React.FC = () => {
                     style={{
                       padding: '6px 12px', borderRadius: 8,
                       cursor: submitted ? 'default' : 'pointer',
-                      border: `2px solid ${isCorrect ? '#52c41a' : active ? '#1677ff' : 'transparent'}`,
-                      background: isCorrect ? '#f6ffed' : active ? '#e6f4ff' : 'var(--bg-layout, #fafafa)',
+                      border: `2px solid ${isCorrect ? 'var(--success-color)' : active ? 'var(--primary-color)' : 'transparent'}`,
+                      background: isCorrect
+                        ? 'color-mix(in srgb, var(--success-color) 14%, var(--bg-container))'
+                        : active
+                          ? 'color-mix(in srgb, var(--primary-color) 14%, var(--bg-container))'
+                          : 'var(--bg-layout, #fafafa)',
                       transition: 'all .15s', display: 'flex', alignItems: 'center', gap: 8,
                     }}
                   >

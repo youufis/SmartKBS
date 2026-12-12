@@ -1234,7 +1234,9 @@ const InteractionPage: React.FC = () => {
                     </div>
                     {r.explanation && (
                       <div style={{ marginTop: 8, padding: 8, background: 'var(--bg-layout)', borderRadius: 4 }}>
-                        <Text type="secondary"><FormulaRenderer content={r.explanation} /></Text>
+                        <div style={{ color: 'var(--text-secondary)', fontSize: 14, lineHeight: 1.7 }}>
+                          <FormulaRenderer content={r.explanation} />
+                        </div>
                       </div>
                     )}
                   </Card>

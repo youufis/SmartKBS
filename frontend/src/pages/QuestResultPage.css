@@ -1,0 +1,43 @@
+/* 闯关结算页 · 每题回顾 */
+.quest-review-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+.quest-review-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.quest-review-meta > .ant-typography {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.quest-review-meta .ant-tag {
+  margin-inline-end: 0;
+}
+.quest-review-stem {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+.quest-review-stem p {
+  display: inline;
+  margin: 0;
+}
+.quest-question-stem {
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.7;
+  margin-bottom: 8px;
+}
+.quest-question-stem p {
+  margin: 0;
+}

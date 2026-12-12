@@ -514,7 +514,7 @@ const QuestPage: React.FC = () => {
                   </div>
                 ))}
                 {w.explanation && (
-                  <div style={{ marginTop: 6, padding: '6px 10px', background: '#f6f8fa', borderRadius: 6, fontSize: 12 }}>
+                  <div style={{ marginTop: 6, padding: '6px 10px', background: 'var(--bg-layout)', border: '1px solid var(--border-color)', borderRadius: 6, fontSize: 12 }}>
                     💡 <FormulaRenderer content={w.explanation} inline />
                   </div>
                 )}

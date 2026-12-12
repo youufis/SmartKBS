@@ -2313,7 +2313,7 @@ const ExamPage: React.FC = () => {
                             render: (_: any, r: any) => (
                               <Tooltip title={<div style={{ maxWidth: 460 }}><FormulaRenderer content={r.question_text} /></div>}>
                                 <div style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-                                  <FormulaRenderer content={r.question_text} />
+                                  <FormulaRenderer content={r.question_text} inline />
                                 </div>
                               </Tooltip>
                             ),

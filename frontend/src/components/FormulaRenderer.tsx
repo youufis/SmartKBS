@@ -625,8 +625,13 @@ interface FormulaRendererProps {
 const REHYPE_PLUGINS: PluggableList = [[rehypeKatex, { errorColor: '#8c8c8c' }]]
 const REMARK_PLUGINS_GFM: PluggableList = [remarkGfm, remarkMath]
 const REMARK_PLUGINS_MATH: PluggableList = [remarkMath]
-/** 行内模式默认只有 img 覆盖，提到模块级供无自定义 components 的调用方共用 */
+/** 行内模式：语义上必须是 inline，不能落块级 <p>（Tag/Button/Radio 里会强制换行） */
+const INLINE_P: Components['p'] = ({ children }) => (
+  <span className="formula-inline-p">{children}</span>
+)
+/** 行内模式默认覆盖 p/img，提到模块级供无自定义 components 的调用方共用 */
 const INLINE_COMPONENTS: Components = {
+  p: INLINE_P,
   img: ({ src, alt }) => (
     <img src={src} alt={alt || ''} style={{ maxWidth: 120, maxHeight: 80, verticalAlign: 'middle', margin: '0 4px', borderRadius: 4 }} />
   ),
@@ -687,10 +692,11 @@ const FormulaRendererInner: React.FC<FormulaRendererProps> = ({ content, inline 
   }, [content, breaks])
 
   // 快路径：题干/选项绝大多数是"单行纯文本"或"单行 + 行内公式"，不值得跑整条 markdown 管线
+  // inline 模式必须产出 <span>：Tag/Button/Radio/表格单元格里放块级 <p> 会强制换行，
+  // 也会让 antd 的 ellipsis / line-clamp 失效（文本在固定宽度处被腰斩且没有省略号）。
   if (source && !components && !needsFullPipeline(source)) {
-    const segs = renderInlineMathSegments(source)
-    if (!segs) return <p>{source}</p>
-    return <p>{segs}</p>
+    const body = renderInlineMathSegments(source) ?? source
+    return inline ? <span className="formula-inline">{body}</span> : <p>{body}</p>
   }
 
   if (!source) return null
