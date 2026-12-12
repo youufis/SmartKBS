@@ -17,9 +17,10 @@ import apiClient from '../api/client'
 import { useAuthStore } from '../stores/authStore'
 import { useTranslation } from 'react-i18next'
 import FormulaRenderer from '../components/FormulaRenderer'
+import './QuickQuizResult.css'
 import MediaDisplay from '../components/MediaDisplay'
 import NarrowTable from '../components/NarrowTable'
-import { toPercentInt, percentColor } from '../utils/score'
+import { toPercentInt, percentColor, percentStatus } from '../utils/score'
 
 const { Title, Text } = Typography
 
@@ -219,18 +220,22 @@ const QuickQuizResult: React.FC = () => {
             <Collapse
               items={questions
                 ?.slice((reviewPage - 1) * REVIEW_PAGE_SIZE, reviewPage * REVIEW_PAGE_SIZE)
-                .map((q: any, idx: number) => ({
-              key: String(idx),
+                .map((q: any) => ({
+              key: String(q.sort_order),
               label: (
-                <Space className="wrap-space">
-                    <Text strong>{t('questionN', { n: q.sort_order })}</Text>
-                  <Tag color={q.correct_count > q.total_answers / 2 ? '#52c41a' : '#faad14'}>
-                    {t('accuracy')}: {toPercentInt(q.correct_count, q.total_answers)}%
-                  </Tag>
-                  <Text style={{ flex: 1, maxWidth: 300 }} ellipsis>
-                    <FormulaRenderer content={q.question_text} />
-                  </Text>
-                </Space>
+                <div className="qq-review-head">
+                  <Text strong className="qq-review-no">{t('questionN', { n: q.sort_order })}</Text>
+                  {q.total_answers > 0 ? (
+                    <Tag color={percentStatus(toPercentInt(q.correct_count, q.total_answers))}>
+                      {t('accuracyRate', { percent: toPercentInt(q.correct_count, q.total_answers) })}
+                    </Tag>
+                  ) : (
+                    <Tag>{t('qqNoAnswers')}</Tag>
+                  )}
+                  <div className="qq-review-stem">
+                    <FormulaRenderer content={q.question_text} inline />
+                  </div>
+                </div>
               ),
               children: (
                 <div>
@@ -242,8 +247,8 @@ const QuickQuizResult: React.FC = () => {
                   />
                   <div style={{ margin: '8px 0' }}>
                     {Object.entries(q.options || {}).map(([k, v]) => (
-                      <Tag key={k} color={k === q.correct_answer ? '#52c41a' : 'default'}
-                        style={{ margin: 4, padding: '2px 8px' }}>
+                      <Tag key={k} color={k === q.correct_answer ? 'success' : 'default'}
+                        style={{ margin: 4, padding: '2px 8px', fontSize: 13 }}>
                         {k}. <FormulaRenderer content={v as string} inline />
                         {k === q.correct_answer && ' ✅'}
                       </Tag>
@@ -251,21 +256,21 @@ const QuickQuizResult: React.FC = () => {
                   </div>
                   <Space>
                     <CheckCircleOutlined style={{ color: '#52c41a' }} />
-                    <Text strong style={{ color: '#52c41a' }}>{t('answer')}：{q.correct_answer}</Text>
+                    <Text strong style={{ color: '#52c41a' }}>{t('answerColon')}{q.correct_answer}</Text>
                   </Space>
                   {q.explanation && (
-                    <div style={{ marginTop: 8, padding: 8, background: '#f6f8fa', borderRadius: 6 }}>
+                    <div style={{ marginTop: 8, padding: 8, background: 'var(--bg-layout)', border: '1px solid var(--border-color)', borderRadius: 6 }}>
                       <Text type="secondary">💡 </Text>
                       <FormulaRenderer content={q.explanation} />
                     </div>
                   )}
                   <Divider style={{ margin: '8px 0' }} />
                   <Text type="secondary">{t('qqAnswerStats', { total: q.total_answers, correct: q.correct_count })}</Text>
-                  {q.option_stats && (
+                  {q.total_answers > 0 && q.option_stats && (
                     <div style={{ marginTop: 4 }}>
                       {Object.entries(q.option_stats).map(([k, v]: any) => (
                         <Text key={k} type="secondary" style={{ marginRight: 12 }}>
-                          {k}: {v}人 ({q.total_answers > 0 ? Math.round(v / q.total_answers * 100) : 0}%)
+                          {k}: {t('qqPeoplePercent', { v, pct: Math.round((v as number) / q.total_answers * 100) })}
                         </Text>
                       ))}
                     </div>
@@ -281,7 +286,7 @@ const QuickQuizResult: React.FC = () => {
                 total={questions?.length || 0}
                 onChange={(p) => setReviewPage(p)}
                 showSizeChanger={false}
-                showTotal={(t) => `共 ${t} 题`}
+                showTotal={(total) => t('totalQuestionsN', { count: total })}
               />
             </div>
           </>

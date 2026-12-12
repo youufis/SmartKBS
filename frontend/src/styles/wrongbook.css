@@ -86,8 +86,9 @@
   color: var(--text-primary);
   word-break: break-word;
   overflow-wrap: anywhere;
-  max-width: 68ch;
 }
+/* 只有和配图并排时才限制题干行宽；没有配图就占满整行，避免右边一大片空白还提前换行。 */
+.wb-stem-row.has-media .wb-stem { max-width: 68ch; }
 /* SVGViewer 的缩略盒固定是「宽 = 2×thumbHeight」（normal 档 240px），MediaDisplay 又外加 8px 内边距，
    所以必须逐层压 max-width，否则配图会顶穿卡片右边界；MediaDisplay 自带的居中与上下外边距在这里去掉。 */
 .wb-media { flex: 0 0 auto; width: 168px; min-width: 0; max-width: 100%; }

@@ -149,7 +149,7 @@ const QuestionCard: React.FC<QuestionCardProps> = ({
           <Tag color={done ? 'green' : 'red'}>{done ? t('statusMastered') : t('notMastered')}</Tag>
         </div>
 
-        <div className="wb-stem-row">
+        <div className={`wb-stem-row${hasMedia ? ' has-media' : ''}`}>
           <div className="wb-stem"><FormulaRenderer content={q.question_text} /></div>
           {hasMedia && (
             <div className="wb-media">

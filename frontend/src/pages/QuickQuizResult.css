@@ -1,0 +1,45 @@
+/* 抢答结果页 · 每题回顾 */
+.qq-review-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+.qq-review-no {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.qq-review-head > .ant-tag {
+  flex: 0 0 auto;
+  margin-inline-end: 0;
+}
+/* 题干预览：占满剩余宽度，最多两行；公式按行内渲染，不再被 300px 硬裁 */
+.qq-review-stem {
+  flex: 1 1 auto;
+  min-width: 0;
+  line-height: 1.55;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.qq-review-stem p {
+  display: inline;
+  margin: 0;
+}
+.qq-review-stem .katex-display {
+  display: inline-block;
+  margin: 0;
+}
+
+/* 窄屏/平板：标签与题干分两行，题干仍然占满整行 */
+@media (max-width: 767px) {
+  .qq-review-head {
+    flex-wrap: wrap;
+  }
+  .qq-review-stem {
+    flex-basis: 100%;
+  }
+}

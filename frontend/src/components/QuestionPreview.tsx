@@ -100,7 +100,7 @@ const QuestionPreview: React.FC<QuestionPreviewProps> = ({
       render: (text: string, record: SelectedQuestion) => (
         <Space size={4}>
           <Typography.Text style={{ fontSize: 13 }} ellipsis={{ tooltip: text }}>
-            <FormulaRenderer content={text} />
+            <FormulaRenderer content={text} inline />
           </Typography.Text>
           {/* 配图标记 */}
           {(record.svg_content || record.has_svg) && (

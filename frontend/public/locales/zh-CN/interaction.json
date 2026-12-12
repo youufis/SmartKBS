@@ -623,6 +623,8 @@
   "qqCorrectAns": "正确答案：",
   "qqAnsweredPrefix": "已作答：",
   "qqPeopleUnit": "人",
+  "qqNoAnswers": "无人作答",
+  "totalQuestionsN": "共 {{count}} 题",
   "qqYouGotIt": "你已答对",
   "qqRanking": "🏆 当前排行榜",
   "qqCollapse": "收起",

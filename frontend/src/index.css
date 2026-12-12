@@ -47,6 +47,35 @@ body {
   padding: 1px 5px; border-radius: 3px; font-size: 0.92em;
   font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, Courier, monospace;
 }
+/* FormulaRenderer 行内模式：Tag / Button / Radio / Table cell 里不能落块级 <p> */
+.formula-inline,
+.formula-inline-p {
+  display: inline;
+  margin: 0;
+}
+/* 行内模式遇到多段 markdown 时，相邻段之间补一个空格，避免文字粘在一起 */
+.formula-inline-p + .formula-inline-p::before {
+  content: ' ';
+}
+/* 行内容器里出现 $$...$$ 时不要把 display 公式当块级元素 */
+.formula-inline .katex-display,
+.formula-inline-p .katex-display {
+  display: inline-block;
+  margin: 0;
+}
+/* 抢答答题/控制台：用 div 承载题干，避免 h4/h5 里再嵌块级 <p>（旧写法会多出一截行距） */
+.qq-question-stem {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.6;
+  margin-bottom: 12px;
+  color: var(--text-primary);
+}
+.qq-question-stem--sm { font-size: 16px; }
+.qq-question-stem p { margin: 0; }
+/* 「1.」题号前缀与第一段题干同一行；后续段落仍按块级排 */
+.qq-question-stem > p:first-child { display: inline; }
+.qq-question-stem p + p { margin-top: 8px; }
 /* 行内场景（列表行、选项、表格单元格）不放块级代码，压成一枚徽标 */
 .formula-code-chip {
   display: inline-flex; align-items: center; gap: 4px;

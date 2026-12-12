@@ -489,9 +489,9 @@ const QuickQuizConsole: React.FC = () => {
       {phase !== 'waiting' && (
         <Card title={t('currentQuestionTitle', { n: currentQuestion })} style={{ borderRadius: 12, marginBottom: 16 }}>
           {questionText && (
-            <Title level={5} style={{ marginBottom: 12 }}>
+            <div className="qq-question-stem qq-question-stem--sm">
               <FormulaRenderer content={questionText} />
-            </Title>
+            </div>
           )}
           {/* 配图（SVG + 万相图片） */}
           <MediaDisplay

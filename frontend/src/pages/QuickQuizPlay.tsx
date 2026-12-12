@@ -18,7 +18,7 @@ import { useTranslation } from 'react-i18next'
 import FormulaRenderer from '../components/FormulaRenderer'
 import MediaDisplay from '../components/MediaDisplay'
 
-const { Title, Text } = Typography
+const { Text } = Typography
 
 interface QuestionData {
   sort_order: number
@@ -408,9 +408,9 @@ const QuickQuizPlay: React.FC = () => {
       {/* 题目 */}
       {question && (
         <Card style={{ borderRadius: 12, marginBottom: 16 }} styles={{ body: { padding: 24 } }}>
-          <Title level={4} style={{ marginBottom: 12, lineHeight: 1.6 }}>
+          <div className="qq-question-stem">
             {question.sort_order}. <FormulaRenderer content={question.question_text} />
-          </Title>
+          </div>
 
           {/* 配图（SVG + 万相图片） */}
           <MediaDisplay
@@ -426,7 +426,8 @@ const QuickQuizPlay: React.FC = () => {
               let btnType: 'default' | 'primary' = 'default'
               const btnStyle: React.CSSProperties = {
                 height: 'auto', padding: '12px 16px', borderRadius: 10,
-                textAlign: 'left', width: '100%', whiteSpace: 'normal',
+                textAlign: 'left', justifyContent: 'flex-start',
+                width: '100%', whiteSpace: 'normal',
               }
 
               if (phase === 'reveal' || (result && result.correct_answer)) {
