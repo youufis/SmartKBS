@@ -1619,6 +1619,10 @@ SmartKBS/
 ├── requirements.txt              # Python 依赖
 ├── version.json                  # 当前版本与更新日志（在线升级读取）
 ├── LICENSE                       # AGPL-3.0
+├── NOTICE.md                     # 权属、双许可与商标说明
+├── LICENSING.md                  # 商业许可：谁需要、怎么申请
+├── CONTRIBUTING.md               # 贡献指南与贡献授权条款
+├── SECURITY.md                   # 漏洞报告与部署安全自查
 ├── README.md · README.en.md      # 中英文文档
 └── .markdownlint.json            # 文档规则
 ```
@@ -1762,12 +1766,12 @@ SmartKBS/
 
 ## 许可证
 
-本项目以 **AGPL-3.0** 开源，完整条款见 [LICENSE](LICENSE)。软件著作权归 **youufis (UNET)** 所有；
+本项目以 **AGPL-3.0** 开源，完整条款见 [LICENSE](LICENSE)；权属、双许可与商标说明见 [NOTICE.md](NOTICE.md)。软件著作权归 **youufis (UNET)** 所有；
 署名背后的真实身份不在公开仓库中披露，而以「网名 + 可信时间戳平台实名注册主体 + 邮箱 youufis@sina.com + 时间戳证书编号」
 四重依据绑定，登记于仓库外留存的《权属声明书》。
 
 如需在**不开源**的前提下商用部署（校内以外的销售、集成、SaaS 交付），请取得著作权人的**商业许可**——
-著作权人本人不受 AGPL 约束，可同时授予开源与商业两种许可。
+著作权人本人不受 AGPL 约束，可同时授予开源与商业两种许可。谁需要商业许可、如何申请，见 [LICENSING.md](LICENSING.md)；安全问题请按 [SECURITY.md](SECURITY.md) 报告。
 
 - ✅ 可自由使用、修改、分发，校内直接部署不受限制；
 - ⚠️ 若修改本系统后**通过网络对外提供服务**，须以相同许可证公开你的修改源码；

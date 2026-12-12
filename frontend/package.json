@@ -2,6 +2,7 @@
   "name": "frontend",
   "private": true,
   "version": "9.4.0",
+  "license": "AGPL-3.0-or-later",
   "description": "SmartKBS 智慧教学平台 - 全学段通用 AI 教学管理系统",
   "type": "module",
   "scripts": {
