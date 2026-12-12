@@ -561,7 +561,9 @@ const ClassQuestionPage: React.FC = () => {
                 <Alert
                   type="success" showIcon
                   message={<span>{t('answerIs')} <b>{question.answer}</b></span>}
-                  description={question.explanation ? <FormulaRenderer content={question.explanation} /> : undefined}
+                  description={question.explanation ? (
+                    <div className="question-rich-body"><FormulaRenderer content={question.explanation} /></div>
+                  ) : undefined}
                 />
               </div>
             )}

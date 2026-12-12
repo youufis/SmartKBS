@@ -479,12 +479,19 @@ export function normalizeMath(src: string): string {
       out.push(line)
       continue
     }
+    // 拆行时必须沿用原行的缩进。旧实现把 $$ / 正文都推到第 0 列，列表项被
+    // 提前截断，紧随其后 4+ 空格缩进的续行就被 Markdown 当成「缩进代码块」：
+    // 解析里整段变成等宽代码、$...$ 与 LaTeX 源码原样显示（2026-12 三视图题实测）。
+    const lead = /^[ \t]*/.exec(line)?.[0] ?? ''
+    const item = /^([ \t]*)([-*+]|\d+[.)])[ \t]+/.exec(line)
+    // 列表项内：缩进到内容列，续行才仍属于同一项；普通行：沿用原缩进
+    const indent = item ? item[1] + ' '.repeat(item[2].length + 1) : lead
     const rebuilt: string[] = []
     for (let i = 0; i < parts.length; i++) {
       const seg = parts[i].trim()
       if (!seg) continue
-      if (i % 2 === 0) rebuilt.push(seg)
-      else rebuilt.push('$$', seg, '$$')
+      if (i % 2 === 0) rebuilt.push((i === 0 ? lead : indent) + seg)
+      else rebuilt.push(indent + '$$', indent + seg, indent + '$$')
     }
     out.push(rebuilt.join('\n'))
     if (rebuilt.length) out.push('')

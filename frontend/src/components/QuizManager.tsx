@@ -287,7 +287,7 @@ const QuizManager: React.FC = () => {
 
   // ── 展开行渲染 ──
   const expandedRowRender = (record: FlatQuestion) => (
-    <div style={{ padding: '8px 0', maxWidth: 800 }}>
+    <div className="question-rich-body" style={{ padding: '8px 0', maxWidth: 800 }}>
       <div style={{ fontSize: 14, fontWeight: 500, marginBottom: 8 }}>
         <FormulaRenderer content={record.question} />
       </div>
