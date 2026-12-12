@@ -1742,7 +1742,7 @@ const QuestionBankPage: React.FC = () => {
           expandable={{
             columnWidth: 36,
             expandedRowRender: (record) => (
-              <div className="question-rich-body" style={{ padding: '8px 0', maxWidth: 800 }}>
+              <div className="question-rich-body" style={{ padding: '8px 0' }}>
                 <div style={{ fontSize: 14, fontWeight: 500, marginBottom: 8 }}>
                   <FormulaRenderer content={record.question_text} />
                 </div>

@@ -243,7 +243,7 @@ const QuestionPreview: React.FC<QuestionPreviewProps> = ({
         locale={{ emptyText: <Empty description={t('pvEmpty')} /> }}
         expandable={{
           expandedRowRender: (record: SelectedQuestion) => (
-            <div className="question-rich-body" style={{ padding: '8px 16px', maxWidth: 800 }}>
+            <div className="question-rich-body" style={{ padding: '8px 16px' }}>
               {/* 题目完整文本 */}
               <Typography.Paragraph style={{ marginBottom: 8 }}>
                 <FormulaRenderer content={record.question_text} />
