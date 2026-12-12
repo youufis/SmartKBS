@@ -1,53 +1,5 @@
-Copyright (C) 2026 youufis (UNET)　·　邮箱 youufis@sina.com　·　GitHub https://github.com/youufis （User ID 52397655）
-
-  SmartKBS 智慧教学平台 —— 本程序的著作权归上述署名主体所有。
-  该署名背后的真实身份不在本文件中公开，而由以下四重依据绑定（缺一即可质疑，齐备即可采信）：
-    ① 署名 / 网名：youufis (UNET)，自 2026-05-26 起在本仓库连续使用；
-    ② 可信时间戳平台的实名注册主体（由平台完成实名核验，证书上载明）；
-    ③ 著作权人邮箱：youufis@sina.com；
-    ④ 时间戳证书编号（登记于《权属声明书》，随每个版本递增串联）。
-  本程序是自由软件：你可以在 Free Software Foundation 发布的 GNU Affero General Public License
-  （AGPL-3.0 或更新版本）条款下再分发和/或修改它。完整许可证正文见下方。
-  如需在「不开源」的前提下商用部署（校内以外的销售、集成、SaaS 交付），请向著作权人取得商业许可。
-  著作权人本人不受本 AGPL 条款约束，可同时向不同主体分别授予开源或商业许可。
-
-  本程序还包含或随附受第三方独立许可约束的组件（典型如 tldraw SDK 的编译产物，
-  许可原文随包见 frontend/dist/THIRD-PARTY-NOTICES/）。该等组件不适用本文件授予的
-  AGPL-3.0 许可；对它们的使用与再分发遵循各自条款，本文件不构成对其的再授权。
-  完整清单与说明见仓库根目录 THIRD-PARTY-NOTICES.md。
-
-Copyright (C) 2026 youufis (UNET) · E-mail youufis@sina.com · GitHub https://github.com/youufis (User ID 52397655)
-
-  SmartKBS Teaching Platform — the copyright of this program belongs to the attributed entity above.
-  The real identity behind that handle is not disclosed in this file; it is bound by four cross-checks
-  (any one missing invites doubt, all four together warrant reliance):
-    ① handle/alias: youufis (UNET), used continuously in this repository since 2026-05-26;
-    ② the verified account holder at the trusted-timestamp service (real-name checked by the issuer
-       and recorded on the certificate);
-    ③ copyright holder e-mail: youufis@sina.com;
-    ④ timestamp certificate serial, recorded in the out-of-repo Copyright Statement and chained
-       release by release.
-  This program is free software: you can redistribute it and/or modify it under the terms of the GNU
-  Affero General Public License as published by the Free Software Foundation, either version 3 of the
-  License, or (at your option) any later version (AGPL-3.0-or-later). The full license text follows
-  below, verbatim.
-  To deploy commercially without open-sourcing your changes (sale, integration or SaaS delivery outside
-  your own school), obtain a commercial licence from the copyright holder.
-  The copyright holder is not bound by the AGPL terms and may grant both open-source and commercial
-  licences to different parties concurrently.
-
-  This program also bundles or ships third-party components under separate licences
-  (notably the compiled tldraw SDK; verbatim licence texts are kept under
-  frontend/dist/THIRD-PARTY-NOTICES/). The AGPL grant below does not apply to, and
-  does not re-license, those components; their use and redistribution remain
-  governed by their own terms. See THIRD-PARTY-NOTICES.md in the repository root.
-
-  This English notice is provided for convenience only; in case of any discrepancy, the Chinese notice
-  above prevails. The GNU AGPL-3.0 text below is the official English version published by the FSF
-  and is the operative license.
-
-----------------以下为本程序所适用的许可证原文（原文照录，未作任何修改）----------------
----------------- The operative license text follows (verbatim, unmodified) ----------------
+Copyright (C) 2026 youufis (UNET) <youufis@sina.com> — https://github.com/youufis (User ID 52397655)
+Licensed under the GNU Affero General Public License, version 3 or later. See NOTICE.md.
 
 GNU AFFERO GENERAL PUBLIC LICENSE
 Version 3, 19 November 2007

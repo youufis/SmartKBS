@@ -1627,6 +1627,10 @@ SmartKBS/
 ├── requirements.txt              # Python dependencies
 ├── version.json                  # current version and changelog (read by the online upgrade)
 ├── LICENSE                       # AGPL-3.0
+├── NOTICE.md                     # copyright, dual licensing, trademark
+├── LICENSING.md                  # commercial licensing: who needs it, how to apply
+├── CONTRIBUTING.md               # contribution guide and inbound licence grant
+├── SECURITY.md                   # vulnerability reporting and hardening checklist
 ├── README.md · README.en.md      # Chinese and English docs
 └── .markdownlint.json            # documentation rules
 ```
@@ -1771,6 +1775,8 @@ SmartKBS/
 ## License
 
 This project is released under the **AGPL-3.0**; the full text lives in [LICENSE](LICENSE).
+Copyright, dual-licensing and trademark notes live in [NOTICE.md](NOTICE.md);
+when a commercial licence is required and how to apply: [LICENSING.md](LICENSING.md); report vulnerabilities per [SECURITY.md](SECURITY.md).
 The copyright belongs to **youufis (UNET)**. The real identity behind that handle is not disclosed in this
 repository; it is bound by four cross-checks — the handle, the verified account holder at the trusted-timestamp
 service, youufis@sina.com and the timestamp certificate serial — recorded in the out-of-repo Copyright Statement.
