@@ -384,6 +384,7 @@ const QuizManager: React.FC = () => {
           rowKey="_key"
           loading={loading}
           size="small"
+          tableLayout="fixed"
           pagination={{ pageSize: 20, showTotal: (num: number) => t('qmTotalPage', { count: num }) }}
           locale={{ emptyText: <Empty description={t('qmEmpty')} /> }}
           expandable={{

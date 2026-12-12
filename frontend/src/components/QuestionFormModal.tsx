@@ -415,7 +415,7 @@ const QuestionFormModal: React.FC<Props> = ({
           key: 'p',
           label: <Space size={6}>{t('previewToggle')}</Space>,
           children: (
-            <div style={{ fontSize: 14, lineHeight: 1.9 }}>
+            <div className="question-rich-body" style={{ fontSize: 14, lineHeight: 1.9 }}>
               <FormulaRenderer content={watchedText || t('nothingToPreview')} />
               {isChoice && options.map((o, i) => (
                 o.trim() ? (
