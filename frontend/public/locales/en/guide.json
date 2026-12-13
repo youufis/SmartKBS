@@ -32,5 +32,9 @@
   "hiddenHint": "Hidden · Ctrl+K to open",
   "loadFailed": "Failed to load the guide catalog. Check your network and retry",
   "retry": "Retry",
-  "dragHint": "Drag the header to move; double-click to reset"
+  "dragHint": "Drag the header to move; double-click to reset",
+  "pageActions": "What you can do here",
+  "hot": "Popular questions",
+  "available": "Available entries",
+  "feedback": "Not found? Tell us"
 }

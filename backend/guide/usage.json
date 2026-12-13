@@ -1,0 +1,653 @@
+{
+  "dashboard": {
+    "usage": "看今日待办、公告、数据卡片和快捷入口。",
+    "actions": [
+      {
+        "title": "看待办",
+        "question": "今天要做的事"
+      },
+      {
+        "title": "看公告",
+        "question": "系统公告在哪"
+      }
+    ]
+  },
+  "tasks": {
+    "usage": "新建/提交/批改作业，查看应交名单与截止时间。",
+    "actions": [
+      {
+        "title": "布置作业",
+        "question": "怎么布置作业"
+      },
+      {
+        "title": "批改作业",
+        "question": "怎么批改作业"
+      },
+      {
+        "title": "催交作业",
+        "question": "怎么催交作业"
+      }
+    ],
+    "actions_student": [
+      {
+        "title": "交作业",
+        "question": "怎么交作业"
+      },
+      {
+        "title": "作业截止",
+        "question": "作业截止时间"
+      }
+    ],
+    "actions_staff": [
+      {
+        "title": "布置作业",
+        "question": "怎么布置作业"
+      },
+      {
+        "title": "批改作业",
+        "question": "怎么批改作业"
+      },
+      {
+        "title": "催交作业",
+        "question": "怎么催交作业"
+      }
+    ]
+  },
+  "exam": {
+    "usage": "新建试卷、设置考试时间、发布考试并查看成绩。",
+    "actions": [
+      {
+        "title": "发布考试",
+        "question": "怎么发布考试"
+      },
+      {
+        "title": "设置考试时间",
+        "question": "考试怎么设置时间"
+      },
+      {
+        "title": "试卷排版",
+        "question": "试卷怎么排版"
+      }
+    ],
+    "requires": [
+      "先在试卷编排里准备好试卷"
+    ],
+    "actions_student": [
+      {
+        "title": "参加考试",
+        "question": "怎么参加考试"
+      },
+      {
+        "title": "考试成绩",
+        "question": "怎么看成绩"
+      }
+    ],
+    "actions_staff": [
+      {
+        "title": "发布考试",
+        "question": "怎么发布考试"
+      },
+      {
+        "title": "设置考试时间",
+        "question": "考试怎么设置时间"
+      },
+      {
+        "title": "试卷排版",
+        "question": "试卷怎么排版"
+      }
+    ]
+  },
+  "exam.list": {
+    "usage": "查看待完成/已发布的考试，进入作答。",
+    "actions": [
+      {
+        "title": "参加考试",
+        "question": "怎么参加考试"
+      },
+      {
+        "title": "考试成绩",
+        "question": "怎么看成绩"
+      }
+    ],
+    "actions_student": [
+      {
+        "title": "参加考试",
+        "question": "怎么参加考试"
+      },
+      {
+        "title": "考试成绩",
+        "question": "怎么看成绩"
+      }
+    ],
+    "actions_staff": [
+      {
+        "title": "查看考试",
+        "question": "考试列表在哪"
+      },
+      {
+        "title": "考试成绩",
+        "question": "怎么查看考试成绩"
+      }
+    ]
+  },
+  "exam.results": {
+    "usage": "查看考试成绩、解析和排名。",
+    "actions": [
+      {
+        "title": "看成绩",
+        "question": "怎么看成绩"
+      },
+      {
+        "title": "看排名",
+        "question": "怎么看排名"
+      }
+    ]
+  },
+  "question-bank": {
+    "usage": "AI 生成、图片提取、手动录入与标签维护。",
+    "actions": [
+      {
+        "title": "AI 生成题目",
+        "question": "怎么用AI出题"
+      },
+      {
+        "title": "题库分析",
+        "question": "题库分析在哪"
+      }
+    ]
+  },
+  "analytics": {
+    "usage": "按班级、考试、进度查看学情并导出。",
+    "actions": [
+      {
+        "title": "班级学情",
+        "question": "怎么看班级学情"
+      },
+      {
+        "title": "导出成绩",
+        "question": "怎么导出成绩"
+      }
+    ]
+  },
+  "shared-center": {
+    "usage": "HTML 资源、文件中心和资源管理。",
+    "actions": [
+      {
+        "title": "上传资源",
+        "question": "怎么上传课件"
+      },
+      {
+        "title": "共享给学生",
+        "question": "资源怎么共享给学生"
+      },
+      {
+        "title": "文件中心",
+        "question": "文件中心在哪"
+      }
+    ],
+    "actions_student": [
+      {
+        "title": "文件中心",
+        "question": "文件中心在哪"
+      },
+      {
+        "title": "共享资源",
+        "question": "共享资源在哪"
+      }
+    ],
+    "actions_staff": [
+      {
+        "title": "上传资源",
+        "question": "怎么上传课件"
+      },
+      {
+        "title": "共享给学生",
+        "question": "资源怎么共享给学生"
+      },
+      {
+        "title": "资源管理",
+        "question": "资源管理在哪"
+      }
+    ]
+  },
+  "knowledge-base": {
+    "usage": "上传文档、切片向量化、检索测试。",
+    "actions": [
+      {
+        "title": "上传文档",
+        "question": "知识库怎么建"
+      },
+      {
+        "title": "检索测试",
+        "question": "知识库怎么测试"
+      }
+    ],
+    "requires": [
+      "需要可用的向量通道"
+    ]
+  },
+  "system-config": {
+    "usage": "AI、知识库、日志、插件、备份与升级的统一入口。",
+    "actions": [
+      {
+        "title": "AI 引擎",
+        "question": "怎么配置AI模型"
+      },
+      {
+        "title": "知识库",
+        "question": "知识库配置在哪"
+      },
+      {
+        "title": "日志",
+        "question": "怎么查看日志"
+      },
+      {
+        "title": "备份",
+        "question": "怎么备份数据"
+      }
+    ]
+  },
+  "config.global": {
+    "usage": "学校名称、登录闸门、日志、插件等全局参数。",
+    "actions": [
+      {
+        "title": "学校名称",
+        "question": "怎么设置学校名称"
+      },
+      {
+        "title": "限制登录",
+        "question": "怎么限制学生登录"
+      },
+      {
+        "title": "清理缓存",
+        "question": "怎么清理缓存"
+      }
+    ]
+  },
+  "config.ai": {
+    "usage": "选择云端/本地模型，配置 API Key 与生成参数。",
+    "actions": [
+      {
+        "title": "配置模型",
+        "question": "怎么配置AI模型"
+      },
+      {
+        "title": "测试连接",
+        "question": "AI 功能不能用怎么办"
+      }
+    ]
+  },
+  "config.kb": {
+    "usage": "开关知识库检索、选择向量通道、设置阈值。",
+    "actions": [
+      {
+        "title": "开启知识库",
+        "question": "知识库怎么配置"
+      },
+      {
+        "title": "检索测试",
+        "question": "知识库怎么测试"
+      }
+    ]
+  },
+  "config.backup": {
+    "usage": "创建备份、下载备份包、恢复数据。",
+    "actions": [
+      {
+        "title": "创建备份",
+        "question": "怎么备份数据"
+      },
+      {
+        "title": "恢复备份",
+        "question": "怎么恢复备份"
+      }
+    ]
+  },
+  "config.logs": {
+    "usage": "设置日志上限、保留天数并清理旧日志。",
+    "actions": [
+      {
+        "title": "清理日志",
+        "question": "怎么清理日志"
+      },
+      {
+        "title": "磁盘满了",
+        "question": "磁盘满了怎么办"
+      }
+    ]
+  },
+  "config.upgrade": {
+    "usage": "检查新版本并在线增量升级。",
+    "actions": [
+      {
+        "title": "检查更新",
+        "question": "怎么升级系统"
+      },
+      {
+        "title": "增量升级",
+        "question": "怎么在线升级"
+      }
+    ]
+  },
+  "user-mgmt": {
+    "usage": "搜索/筛选用户，查看资料、重置密码、批量导入。",
+    "actions": [
+      {
+        "title": "新增用户",
+        "question": "怎么新增用户"
+      },
+      {
+        "title": "批量导入",
+        "question": "怎么批量导入学生"
+      },
+      {
+        "title": "重置密码",
+        "question": "怎么重置用户密码"
+      }
+    ]
+  },
+  "score": {
+    "usage": "查看积分、称号、成就；教师管理积分与奖励。",
+    "actions": [
+      {
+        "title": "看积分",
+        "question": "积分怎么获得"
+      },
+      {
+        "title": "称号",
+        "question": "称号怎么获得"
+      }
+    ],
+    "actions_student": [
+      {
+        "title": "看积分",
+        "question": "积分怎么获得"
+      },
+      {
+        "title": "称号",
+        "question": "称号怎么获得"
+      }
+    ],
+    "actions_staff": [
+      {
+        "title": "积分管理",
+        "question": "怎么设置课堂积分"
+      },
+      {
+        "title": "给学生加分",
+        "question": "怎么给学生加分"
+      }
+    ]
+  },
+  "chat": {
+    "usage": "AI 知识问答，支持图片/文档与引用来源。",
+    "actions": [
+      {
+        "title": "上传图片",
+        "question": "怎么上传图片问问题"
+      },
+      {
+        "title": "AI 对话",
+        "question": "怎么和AI对话"
+      }
+    ]
+  },
+  "practice": {
+    "usage": "按知识点生成同步练习，主观题可 AI 批改。",
+    "actions": [
+      {
+        "title": "开始练习",
+        "question": "怎么刷题"
+      },
+      {
+        "title": "错题巩固",
+        "question": "错题怎么复习"
+      }
+    ]
+  },
+  "wrong-book": {
+    "usage": "按知识点归集错题并重练。",
+    "actions": [
+      {
+        "title": "错题复习",
+        "question": "错题本怎么用"
+      }
+    ]
+  },
+  "curriculum": {
+    "usage": "按章节/知识点查看课程与资源。",
+    "actions": [
+      {
+        "title": "课程导学",
+        "question": "怎么看课程"
+      },
+      {
+        "title": "章节资源",
+        "question": "课件在哪"
+      }
+    ]
+  },
+  "lesson-list": {
+    "usage": "查看本节课清单、资源和完成进度。",
+    "actions": [
+      {
+        "title": "继续学习",
+        "question": "课堂清单怎么用"
+      }
+    ]
+  },
+  "lesson-admin": {
+    "usage": "编排课堂清单、发布与结课。",
+    "actions": [
+      {
+        "title": "新建清单",
+        "question": "怎么用课堂清单备课"
+      },
+      {
+        "title": "进行中的清单",
+        "question": "进行中的课堂清单在哪"
+      }
+    ]
+  },
+  "rollcall": {
+    "usage": "随机点名、考勤记录与点名台账。",
+    "actions": [
+      {
+        "title": "随机点名",
+        "question": "怎么点名"
+      },
+      {
+        "title": "考勤记录",
+        "question": "考勤记录在哪"
+      }
+    ]
+  },
+  "quick-quiz": {
+    "usage": "发起抢答竞赛、进入抢答房间。",
+    "actions": [
+      {
+        "title": "发起抢答",
+        "question": "怎么用抢答"
+      }
+    ],
+    "actions_student": [
+      {
+        "title": "参加抢答",
+        "question": "怎么参加抢答"
+      }
+    ],
+    "actions_staff": [
+      {
+        "title": "发起抢答",
+        "question": "怎么用抢答"
+      }
+    ]
+  },
+  "quick-poll": {
+    "usage": "发起课堂投票、查看实时结果。",
+    "actions": [
+      {
+        "title": "发起投票",
+        "question": "怎么发起投票"
+      }
+    ]
+  },
+  "whiteboard": {
+    "usage": "新建教学白板，邀请学生协作。",
+    "actions": [
+      {
+        "title": "新建白板",
+        "question": "怎么用白板"
+      }
+    ],
+    "actions_student": [
+      {
+        "title": "进入白板",
+        "question": "白板怎么进"
+      }
+    ],
+    "actions_staff": [
+      {
+        "title": "新建白板",
+        "question": "怎么用白板"
+      }
+    ]
+  },
+  "notifications": {
+    "usage": "查看系统通知与伴学消息。",
+    "actions": [
+      {
+        "title": "查看通知",
+        "question": "通知在哪"
+      }
+    ]
+  },
+  "daily-discovery": {
+    "usage": "查看当天推送的阅读与练习。",
+    "actions": [
+      {
+        "title": "每日精选",
+        "question": "每日一练在哪"
+      }
+    ]
+  },
+  "openmaic": {
+    "usage": "一句话生成多智能体互动课。",
+    "actions": [
+      {
+        "title": "生成互动课",
+        "question": "怎么开互动课堂"
+      }
+    ],
+    "requires": [
+      "需要管理员开启 OpenMAIC 插件"
+    ]
+  },
+  "qb.ai": {
+    "usage": "用 AI 生成题目并加入题库。",
+    "actions": [
+      {
+        "title": "AI 出题",
+        "question": "怎么用AI出题"
+      }
+    ],
+    "requires": [
+      "需要管理员配置可用的 AI 模型"
+    ]
+  },
+  "shared.manage": {
+    "usage": "管理资源文件、分组与共享范围。",
+    "actions": [
+      {
+        "title": "共享范围",
+        "question": "共享范围怎么选"
+      },
+      {
+        "title": "学生看不到",
+        "question": "学生看不到资源"
+      }
+    ]
+  },
+  "quest": {
+    "usage": "参加/管理闯关挑战，查看关卡和记录。",
+    "actions": [
+      {
+        "title": "参加闯关",
+        "question": "怎么参加闯关"
+      },
+      {
+        "title": "闯关记录",
+        "question": "闯关记录在哪"
+      }
+    ],
+    "actions_student": [
+      {
+        "title": "参加闯关",
+        "question": "怎么参加闯关"
+      },
+      {
+        "title": "闯关记录",
+        "question": "闯关记录在哪"
+      }
+    ],
+    "actions_staff": [
+      {
+        "title": "闯关管理",
+        "question": "怎么创建闯关"
+      },
+      {
+        "title": "闯关记录",
+        "question": "闯关记录在哪"
+      }
+    ]
+  },
+  "portfolio": {
+    "usage": "查看学习轨迹、成果与教师评语。",
+    "actions": [
+      {
+        "title": "成长档案",
+        "question": "成长档案在哪"
+      }
+    ]
+  },
+  "portrait": {
+    "usage": "查看学习画像与能力雷达。",
+    "actions": [
+      {
+        "title": "我的画像",
+        "question": "我的画像在哪"
+      }
+    ]
+  },
+  "about": {
+    "usage": "查看平台版本、许可与部署说明。",
+    "actions": [
+      {
+        "title": "版本说明",
+        "question": "版本在哪看"
+      }
+    ]
+  },
+  "config.plugins": {
+    "usage": "查看插件状态，开启或关闭插件。",
+    "actions": [
+      {
+        "title": "插件开关",
+        "question": "怎么管理插件"
+      },
+      {
+        "title": "互动课堂插件",
+        "question": "互动课堂插件怎么开"
+      }
+    ]
+  },
+  "config.skills": {
+    "usage": "启用技能并配置适用场景。",
+    "actions": [
+      {
+        "title": "启用技能",
+        "question": "怎么配置技能与场景"
+      }
+    ]
+  }
+}

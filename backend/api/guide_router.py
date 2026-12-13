@@ -120,6 +120,7 @@ class AskBody(BaseModel):
     question: str = Field(min_length=1, max_length=300)
     path: str = ""
     locale: str = "zh-CN"
+    context_id: str = ""          # 上一轮结果 id，预留给追问
 
 
 class FeedbackBody(BaseModel):
@@ -153,6 +154,31 @@ async def guide_catalog(request: Request):
     if not _enabled():
         raise HTTPException(status_code=404, detail="平台向导未启用")
     return get_index().catalog(user.get("role"))
+
+
+@router.get("/suggest", summary="输入联想（本地检索，不写事件）")
+async def guide_suggest(request: Request, q: str = Query(..., min_length=1, max_length=100)):
+    user = get_current_user(request)
+    if not _enabled():
+        raise HTTPException(status_code=404, detail="平台向导未启用")
+    idx = get_index()
+    role = role_name(user.get("role"))
+    res = idx.search(q, role, None, limit=6)
+    return {
+        "query": res.get("query", ""),
+        "intent": res.get("intent", ""),
+        "features": [idx._feature_payload(f, role, "zh-CN") for _, f in res["features"]],
+        "docs": [{"id": d["id"], "title": d["title"], "feature": d.get("feature", ""),
+                  "type": d.get("type", "")} for _, d in res["docs"]],
+    }
+
+
+@router.get("/suggestions", summary="按角色/当前页给热门问题与本页入口")
+async def guide_suggestions(request: Request, path: str = ""):
+    user = get_current_user(request)
+    if not _enabled():
+        raise HTTPException(status_code=404, detail="平台向导未启用")
+    return get_index().suggestions(user.get("role"), path)
 
 
 @router.post("/ask", summary="平台使用问答（本地检索，零 token）")

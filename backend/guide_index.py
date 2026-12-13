@@ -16,12 +16,14 @@ import re
 import threading
 import time
 import unicodedata
+from collections import Counter
 from pathlib import Path
 from typing import Any, Iterable
 
 GUIDE_DIR = Path(__file__).resolve().parent / "guide"
 CATALOG_FILE = GUIDE_DIR / "catalog.json"
 SYNONYMS_FILE = GUIDE_DIR / "synonyms.json"
+USAGE_FILE = GUIDE_DIR / "usage.json"
 DOCS_DIR = GUIDE_DIR / "guides"
 
 ROLE_MAP = {0: "admin", 1: "teacher", 2: "student"}
@@ -30,18 +32,40 @@ ROLE_ORDER = {"student": 0, "teacher": 1, "admin": 2}
 _PUNCT_RE = re.compile(r"[\s，。！？、；：\"'“”‘’（）()【】\[\]《》<>!?,.;:—\-_/\\|+*=~`…·]+")
 _PREFIXES = (
     "请问", "麻烦", "帮我", "帮忙", "我想", "我要", "想知道", "问一下",
+    "你好", "您好", "嗨", "谢谢", "多谢", "感谢",
     "怎么", "如何", "怎样", "在哪", "哪里", "哪个", "为什么", "为何",
     "能不能", "可不可以", "可以", "平台", "系统里", "系统",
 )
 _SUFFIXES = ("怎么办", "怎么用", "怎么弄", "在哪", "在哪里", "呢", "吗", "呀", "吧", "啊", "了")
 _MIDDLE_FILLERS = ("怎么", "如何", "怎样", "请问", "一下", "麻烦")
 
-_INTENT_WHERE = ("在哪", "哪里", "入口", "哪个菜单", "找不到", "怎么进", "路径", "位置")
-_INTENT_HOW = ("怎么", "如何", "步骤", "流程", "怎样", "教我", "设置")
-_INTENT_WHY = ("为什么", "失败", "报错", "看不到", "打不开", "没反应", "灰色", "灰的", "不能", "无法", "不行",
-               "没显示", "没出现", "没收到", "收不到", "没推送", "没通知")
-_INTENT_WHO = ("谁能用", "谁能看", "学生能用", "老师能用", "权限", "角色")
+_INTENT_WHERE = ("在哪", "哪里", "入口", "哪个菜单", "找不到", "怎么进", "怎么打开", "路径", "位置", "菜单")
+_INTENT_HOW = ("怎么", "如何", "步骤", "流程", "怎样", "教我", "设置", "怎么用", "如何使用", "操作")
+_INTENT_WHY = ("为什么", "失败", "报错", "看不到", "打不开", "进不去", "没反应", "灰色", "灰的", "不能", "无法", "不行",
+               "没显示", "没出现", "没收到", "收不到", "没推送", "没通知", "提交不了", "上传不了", "下载不了",
+               "交不上", "登不上", "登录不了")
+_INTENT_WHO = ("谁能用", "谁能看", "学生能用", "老师能用", "权限", "角色", "管理员功能")
 _SUBJECT_HINTS = ("什么是", "解释", "求解", "答案", "翻译", "作文", "方程", "函数", "算法", "递归", "证明", "计算")
+
+ROLE_LABEL = {"student": "学生", "teacher": "教师", "admin": "管理员"}
+ROLE_EXAMPLES = {
+    "student": ["考试在哪", "怎么交作业", "怎么看成绩", "错题本怎么用", "积分怎么获得", "课表在哪"],
+    "teacher": ["怎么组卷", "怎么发布考试", "怎么批改作业", "怎么导入学生", "怎么点名", "怎么看班级学情"],
+    "admin": ["怎么新增用户", "怎么备份数据", "怎么升级系统", "怎么配置AI模型", "怎么查看日志", "怎么发布公告"],
+}
+_GREETINGS = ("你好", "您好", "hi", "hello", "嗨", "在吗", "有人吗", "小k", "小k在吗")
+_THANKS = ("谢谢", "多谢", "感谢", "thanks", "thankyou")
+_CAPABILITY = ("你能做什么", "你会什么", "能干什么", "有什么用", "怎么用你", "怎么使用你", "帮助", "help", "功能说明")
+_OUT_OF_SCOPE = {
+    "请假": ("平台没有请假功能", "平台目前没有请假流程，请假请联系班主任或学校管理员；平台内可以在「系统公告」查看学校通知。", ["announcements"]),
+    "请假条": ("平台没有请假功能", "平台目前没有请假流程，请假请联系班主任或学校管理员。", ["announcements"]),
+    "换头像": ("头像不支持自定义", "平台头像由称号/等级自动生成，暂不支持上传；可以在「积分中心」查看称号和等级。", ["score"]),
+    "课表": ("平台没有独立课表", "课程安排看「课堂清单」和「课程导学」；全校作息表以学校通知为准。", ["lesson-list", "curriculum"]),
+    "课程表": ("平台没有独立课表", "课程安排看「课堂清单」和「课程导学」；全校作息表以学校通知为准。", ["lesson-list", "curriculum"]),
+    "作息表": ("平台没有独立课表", "课程安排看「课堂清单」和「课程导学」；全校作息表以学校通知为准。", ["lesson-list", "curriculum"]),
+}
+_GRADE_WORDS = ("小学", "初中", "高中", "一年级", "二年级", "三年级", "四年级", "五年级", "六年级",
+                "初一", "初二", "初三", "高一", "高二", "高三")
 
 
 def role_name(role: Any) -> str:
@@ -140,6 +164,52 @@ def looks_like_subject(question: str) -> bool:
     return any(k in raw for k in _SUBJECT_HINTS)
 
 
+def bigram_counts(text: str) -> Counter:
+    return Counter(bigrams(text))
+
+
+def build_idf(texts: list[str]) -> tuple[dict[str, float], float]:
+    """按二元组统计 IDF；语料很小，启动时重建即可。"""
+    n = len(texts)
+    if n == 0:
+        return {}, 1.0
+    df: dict[str, int] = {}
+    lengths: list[int] = []
+    for text in texts:
+        norm = normalize(text)
+        lengths.append(max(1, len(norm)))
+        for term in set(bigrams(text)):
+            df[term] = df.get(term, 0) + 1
+    idf = {term: math.log(1.0 + (n - cnt + 0.5) / (cnt + 0.5)) for term, cnt in df.items()}
+    return idf, sum(lengths) / n
+
+
+def bm25_norm(q: str, text: str, idf: dict[str, float], avgdl: float) -> float:
+    """BM25 按查询词的理论满分归一化到 0–1，便于和其它信号加权。"""
+    q_terms = list(bigrams(q))
+    if not q_terms or not text:
+        return 0.0
+    counts = bigram_counts(text)
+    dl = max(1, len(normalize(text)))
+    denom = sum(idf.get(t, 0.0) for t in q_terms)
+    if denom <= 0:
+        return 0.0
+    k1, b = 1.2, 0.75
+    score = 0.0
+    for term in q_terms:
+        tf = counts.get(term, 0)
+        if not tf:
+            continue
+        score += idf.get(term, 0.0) * tf * (k1 + 1) / (
+            tf + k1 * (1 - b + b * dl / max(avgdl, 1.0))
+        )
+    return min(1.0, score / denom)
+
+
+def _same(a: str, b: str) -> bool:
+    return normalize(a) == normalize(b)
+
+
 def _split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
     if not text.startswith("---"):
         return {}, text
@@ -220,7 +290,7 @@ class GuideIndex:
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
-        self._stamp: tuple[float, float, float] = (0.0, 0.0, 0.0)
+        self._stamp: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
         self.features: list[dict[str, Any]] = []
         self.all_features: dict[str, dict[str, Any]] = {}
         self.docs: list[dict[str, Any]] = []
@@ -238,14 +308,14 @@ class GuideIndex:
         return cls._instance
 
     # ── 加载 ──
-    def _stamps(self) -> tuple[float, float, float]:
+    def _stamps(self) -> tuple[float, float, float, float]:
         def m(p: Path) -> float:
             try:
                 return p.stat().st_mtime
             except OSError:
                 return 0.0
         docs_m = max((m(p) for p in DOCS_DIR.glob("*.md")), default=0.0) if DOCS_DIR.exists() else 0.0
-        return (m(CATALOG_FILE), m(SYNONYMS_FILE), docs_m)
+        return (m(CATALOG_FILE), m(SYNONYMS_FILE), m(USAGE_FILE), docs_m)
 
     def load(self) -> None:
         with self._lock:
@@ -259,6 +329,32 @@ class GuideIndex:
                 if not f.get("group"):
                     parent = self.parent_of(f)
                     f["group"] = parent.get("group", "") if parent else ""
+
+            # 用法补充：不把 107 条目录逐个改胖，单独维护 usage.json，
+            # 加载时合并进 feature，目录/检索/前端拿到的都是同一份。
+            usage: dict[str, Any] = {}
+            if USAGE_FILE.exists():
+                try:
+                    usage = json.loads(USAGE_FILE.read_text(encoding="utf-8"))
+                except Exception:  # noqa: BLE001 - 补充文件坏掉不应拖垮向导
+                    usage = {}
+            for f in raw_features:
+                extra = usage.get(f.get("id", "")) or {}
+                if not isinstance(extra, dict):
+                    continue
+                if extra.get("usage"):
+                    f["usage"] = str(extra["usage"])
+                if extra.get("actions"):
+                    f["actions"] = list(extra["actions"])
+                if extra.get("actions_student"):
+                    f["actions_student"] = list(extra["actions_student"])
+                if extra.get("actions_staff"):
+                    f["actions_staff"] = list(extra["actions_staff"])
+                if extra.get("requires"):
+                    f["requires"] = list(extra["requires"])
+                if extra.get("keywords"):
+                    f["keywords"] = list(dict.fromkeys([*(f.get("keywords") or []), *extra["keywords"]]))
+
             self.features = [f for f in raw_features if not f.get("hidden")]
 
             syn = json.loads(SYNONYMS_FILE.read_text(encoding="utf-8")) if SYNONYMS_FILE.exists() else {}
@@ -274,6 +370,8 @@ class GuideIndex:
                     if d:
                         docs.append(d)
             self.docs = docs
+            self._feature_idf, self._feature_avgdl = build_idf([self._feature_text(f) for f in self.features])
+            self._doc_idf, self._doc_avgdl = build_idf([self._doc_text(d) for d in self.docs])
             self._stamp = self._stamps()
             self.loaded_at = time.time()
             self._last_check = self.loaded_at
@@ -396,6 +494,18 @@ class GuideIndex:
         return self.breadcrumb(feature, role)
 
     # ── 打分 ──
+    def _feature_text(self, feature: dict[str, Any]) -> str:
+        aliases = [*(feature.get("aliases") or []),
+                   *(feature.get("aliases_student") or []),
+                   *(feature.get("aliases_staff") or [])]
+        return " ".join([feature.get("title", ""), *aliases,
+                         *(feature.get("keywords") or []), feature.get("summary", ""),
+                         *(feature.get("menu_path") or []), *(feature.get("menu_path_student") or [])])
+
+    def _doc_text(self, doc: dict[str, Any]) -> str:
+        return " ".join([doc.get("title", ""), doc.get("lead", ""),
+                         *(doc.get("aliases") or []), doc.get("body", "")])
+
     def _feature_score(self, q: str, qb: set[str], feature: dict[str, Any],
                        role: str, path: str | None, intent: str) -> float:
         aliases = self.aliases_for(feature, role)
@@ -407,6 +517,7 @@ class GuideIndex:
         text = " ".join([feature.get("title", ""), *aliases,
                          *keywords, feature.get("summary", "")])
         dice = _dice(qb, bigrams(text))
+        bm = bm25_norm(q, self._feature_text(feature), self._feature_idf, self._feature_avgdl)
 
         ctx = 0.0
         route = str(feature.get("route") or feature.get("path") or "").split("?")[0].rstrip("/")
@@ -424,25 +535,35 @@ class GuideIndex:
             ctx += 0.04
         if intent == "who":
             ctx += 0.03
+        # 标题/别名完全命中时优先父功能本身，避免“题库在哪”被“题库分析”抢走
+        if phrase >= 0.995:
+            ctx += 0.10
 
-        return 0.60 * phrase + 0.14 * kw + 0.16 * dice + ctx
+        return 0.48 * phrase + 0.12 * kw + 0.12 * dice + 0.22 * bm + ctx
 
     def _doc_score(self, q: str, qb: set[str], doc: dict[str, Any],
                    role: str, path: str | None, intent: str) -> float:
         feature = self.all_features.get(doc.get("feature") or "") or {}
         fscore = self._feature_score(q, qb, feature, role, path, intent) if feature else 0.0
         terms = [doc.get("title", ""), *doc.get("aliases", [])]
-        phrase = 0.6 * _phrase_score(q, terms) + 0.4 * _phrase_score(q, [doc.get("lead", "")])
+        title_hit = _phrase_score(q, terms)
+        phrase = 0.6 * title_hit + 0.4 * _phrase_score(q, [doc.get("lead", "")])
         head_text = " ".join([doc.get("title", ""), doc.get("lead", ""), *doc.get("aliases", [])])
         head_cover = (len(qb & bigrams(head_text)) / max(1, len(qb))) if qb else 0.0
         body_cover = (len(qb & bigrams(doc.get("body", ""))) / max(1, len(qb))) if qb else 0.0
         head = 0.5 * phrase + 0.5 * head_cover
+        head_bm = bm25_norm(q, head_text, self._doc_idf, self._doc_avgdl)
+        body_bm = bm25_norm(q, self._doc_text(doc), self._doc_idf, self._doc_avgdl)
+        # 标题完全不沾边、正文也只是零散命中时，不要靠“怎么/用户”这种常用词蹭分
+        if title_hit <= 0 and body_cover < 0.55 and body_bm < 0.35:
+            return 0.0
         dtype = doc.get("type")
         type_ok = ((intent == "why_not" and dtype in ("troubleshooting", "task"))
                    or (intent in ("how", "where") and dtype in ("task", "concept"))
                    or (intent == "what" and dtype in ("concept", "task")))
-        return (0.50 * head + 0.20 * fscore + 0.18 * body_cover
-                + (0.12 if type_ok else 0.0))
+        return (0.36 * head + 0.16 * fscore + 0.12 * body_cover
+                + 0.22 * head_bm + 0.10 * body_bm
+                + (0.10 if type_ok else 0.0))
 
     def search(self, question: str, role: str, path: str | None = None, limit: int = 5) -> dict[str, Any]:
         self.refresh_if_needed()
@@ -472,6 +593,118 @@ class GuideIndex:
 
         return {"query": q, "intent": intent, "features": feats[:limit], "docs": docs[:limit]}
 
+    # ── 轻量语义：问候、能力介绍、范围外、权限 ──
+    def _examples(self, role: str) -> list[dict[str, str]]:
+        return [{"title": q, "question": q} for q in ROLE_EXAMPLES.get(role, ROLE_EXAMPLES["student"])]
+
+    def _smalltalk_answer(self, question: str, role: str, locale: str) -> dict[str, Any] | None:
+        raw = normalize(question)
+        if not raw:
+            return None
+        is_en = locale.startswith("en")
+        if (raw in _GREETINGS or (len(raw) <= 4 and any(g in raw for g in _GREETINGS))):
+            return {
+                "mode": "smalltalk",
+                "title": "我是小K",
+                "lead": "平台里的向导：帮你找功能、讲步骤，也能排查“看不到 / 打不开 / 按钮灰”这类问题。",
+                "steps": ["直接输入问题，例如：考试在哪、怎么交作业、怎么组卷", "按 Ctrl+K 随时打开我", "答案里的「带我去」可以直接跳到对应页面"],
+                "checks": [],
+                "features": [],
+                "action": None,
+                "followups": self._examples(role),
+                "sources": [],
+                "confidence": 1.0,
+                "engine": "local",
+                "lang": "en" if is_en else "zh",
+                "intent": "smalltalk",
+            }
+        if any(t in raw for t in _THANKS) and len(raw) <= 4:
+            return {
+                "mode": "smalltalk",
+                "title": "不客气",
+                "lead": "还有问题可以直接问；如果是平台没有的功能，也可以点反馈告诉管理员。",
+                "steps": [], "checks": [], "features": [], "action": None,
+                "followups": self._examples(role)[:3], "sources": [],
+                "confidence": 1.0, "engine": "local", "lang": "en" if is_en else "zh",
+                "intent": "smalltalk",
+            }
+        if any(c in raw for c in _CAPABILITY):
+            return {
+                "mode": "smalltalk",
+                "title": "我能帮你做什么",
+                "lead": "找功能入口、讲操作步骤、排查常见问题；不会替你编平台里没有的路径。",
+                "steps": ["找入口：考试在哪、作业中心怎么进", "学用法：怎么组卷、怎么备份数据", "排故障：按钮为什么灰、学生看不到考试", "不确定时：说清楚你要完成什么事，我给你最接近的入口"],
+                "checks": [], "features": [], "action": None,
+                "followups": self._examples(role), "sources": [],
+                "confidence": 1.0, "engine": "local", "lang": "en" if is_en else "zh",
+                "intent": "smalltalk",
+            }
+        return None
+
+    def _out_of_scope_answer(self, question: str, role: str, locale: str) -> dict[str, Any] | None:
+        raw = normalize(question)
+        if not raw:
+            return None
+        is_en = locale.startswith("en")
+        for key in sorted(_OUT_OF_SCOPE, key=len, reverse=True):
+            if key in raw:
+                title, lead, fids = _OUT_OF_SCOPE[key]
+                feats = [
+                    self._feature_payload(self.all_features[fid], role, locale)
+                    for fid in fids
+                    if fid in self.all_features and role in self.effective_roles(self.all_features[fid])
+                ]
+                return {
+                    "mode": "out_of_scope",
+                    "title": title,
+                    "lead": lead,
+                    "steps": [], "checks": [], "features": feats, "action": None,
+                    "followups": self._examples(role)[:3], "sources": [],
+                    "confidence": 0.6, "engine": "local", "lang": "en" if is_en else "zh",
+                    "intent": "out_of_scope", "reason": "out_of_scope",
+                }
+        if raw in _GRADE_WORDS:
+            feats = [
+                self._feature_payload(self.all_features[fid], role, locale)
+                for fid in ("curriculum", "analytics", "exam")
+                if fid in self.all_features and role in self.effective_roles(self.all_features[fid])
+            ]
+            return {
+                "mode": "out_of_scope",
+                "title": "这是一个年级词",
+                "lead": "我猜你想找课程或学情。可以在问题里加上要做的动作，例如「二年级课程在哪」「怎么查看班级学情」。",
+                "steps": [], "checks": [], "features": feats, "action": None,
+                "followups": self._examples(role)[:3], "sources": [],
+                "confidence": 0.5, "engine": "local", "lang": "en" if is_en else "zh",
+                "intent": "out_of_scope", "reason": "grade_word",
+            }
+        return None
+
+    def _permission_match(self, question: str, role: str, path: str | None, intent: str) -> tuple[float, dict[str, Any]] | None:
+        """找出“其实存在、但当前角色没权限”的功能；用于给出解释而不是“换个说法”。"""
+        q = strip_fillers(question)
+        q_raw = normalize(question)
+        variants = [q] if (not q_raw or q_raw == q) else [q, q_raw]
+        best: tuple[float, dict[str, Any]] | None = None
+        for f in self.features:
+            allowed = self.effective_roles(f)
+            if not allowed or role in allowed:
+                continue
+            s = max(self._feature_score(v, bigrams(self.expand(v)), f, allowed[0], path, intent) for v in variants)
+            if s >= 0.44 and (best is None or s > best[0]):
+                best = (s, f)
+        return best
+
+    def suggestions(self, role: Any, path: str | None = None) -> dict[str, Any]:
+        self.refresh_if_needed()
+        role = role_name(role)
+        page = self.find_by_path(path or "", role)
+        return {
+            "role": role,
+            "questions": self._examples(role),
+            "page": self._feature_payload(page, role, "zh-CN") if page else None,
+        }
+
     # ── 答案组装 ──
     def _feature_payload(self, f: dict[str, Any], role: str, locale: str) -> dict[str, Any]:
         title = f.get("title_en") if locale.startswith("en") and f.get("title_en") else f.get("title", "")
@@ -492,7 +725,17 @@ class GuideIndex:
             "level": int(f.get("level") or 1),
             "ui_text": f.get("ui_text", ""),
             "order": f.get("order", 999),
+            "usage": f.get("usage", ""),
+            "actions": self._actions_for(f, role),
+            "requires": f.get("requires") or f.get("prerequisites") or [],
         }
+
+    def _actions_for(self, f: dict[str, Any], role: str) -> list[dict[str, Any]]:
+        if role == "student" and f.get("actions_student"):
+            return list(f["actions_student"])
+        if role != "student" and f.get("actions_staff"):
+            return list(f["actions_staff"])
+        return list(f.get("actions") or [])
 
     def _followups(self, feature_id: str, role: str, exclude_doc: str = "") -> list[dict[str, str]]:
         out: list[dict[str, str]] = []
@@ -531,6 +774,7 @@ class GuideIndex:
     def answer(self, question: str, role: Any, path: str | None = None, locale: str = "zh-CN") -> dict[str, Any]:
         role = role_name(role)
         locale = (locale or "zh-CN").lower()
+        is_en = locale.startswith("en")
         res = self.search(question, role, path)
         feats: list[tuple[float, dict[str, Any]]] = res["features"]
         docs: list[tuple[float, dict[str, Any]]] = res["docs"]
@@ -538,11 +782,29 @@ class GuideIndex:
 
         top_fs, top_f = (feats[0] if feats else (0.0, {}))
         top_ds, top_d = (docs[0] if docs else (0.0, {}))
-        is_en = locale.startswith("en")
+
+        # 0) 问候 / 感谢 / 能力介绍：不要落到“换个说法”
+        small = self._smalltalk_answer(question, role, locale)
+        if small:
+            return small
+
+        # 纯年级词先兜住，避免被正文里偶尔出现的“年级”蹭中
+        if normalize(question) in _GRADE_WORDS:
+            oos = self._out_of_scope_answer(question, role, locale)
+            if oos:
+                return oos
+
+        # 0.5) 平台明确没有的功能 / 纯年级词：只在没有明显命中时接管
+        if top_fs < 0.44 and top_ds < 0.46:
+            oos = self._out_of_scope_answer(question, role, locale)
+            if oos:
+                return oos
 
         # 1) 故障/步骤类问题，优先给指南正文；纯名词则优先目录入口
         raw_q = normalize(question)
-        title_strong = bool(top_d) and len(raw_q) >= 4 and _phrase_score(raw_q, [top_d.get("title", ""), *top_d.get("aliases", [])]) >= 0.80
+        title_strong = bool(top_d) and len(raw_q) >= 4 and _phrase_score(
+            raw_q, [top_d.get("title", ""), *top_d.get("aliases", [])]
+        ) >= 0.80
         if intent in ("why_not", "how"):
             # “怎么…”本来就是指南的主场，允许正文比目录低一点也优先给步骤
             doc_ok = bool(top_d) and top_ds >= 0.46 and top_ds >= top_fs - 0.15
@@ -554,22 +816,39 @@ class GuideIndex:
             doc_ok = bool(top_d) and top_ds >= 0.50 and title_strong and top_ds >= top_fs + 0.02
         else:
             doc_ok = False
+        top_title_hit = _phrase_score(
+            raw_q, [top_d.get("title", ""), *top_d.get("aliases", [])]
+        ) if top_d else 0.0
+        # 标题完全不沾边时，只有目录分数也低才让正文兜底；
+        # 避免“怎么看课程”被“平台里有课表吗”这类正文蹭走。
+        if doc_ok and top_title_hit <= 0 and top_fs >= 0.55:
+            doc_ok = False
         if doc_ok:
             feature = self.all_features.get(top_d.get("feature") or "") or {}
             steps = list(top_d.get("steps") or [])
             lead = top_d.get("lead", "")
             if not steps and feature:
                 steps = self._menu_steps(feature, role, is_en)
+                if feature.get("usage"):
+                    steps.append(f"这一页可以：{feature['usage']}")
+            checks = list(top_d.get("checks") or [])
+            for x in (feature.get("requires") or feature.get("prerequisites") or []):
+                item = f"前置：{x}"
+                if item not in checks:
+                    checks.append(item)
             action = None
             target = feature.get("path")
-            if target and ":" not in str(target):
+            # 通用说明类指南挂在首页上，但没有“去首页”这个动作意义
+            if target and ":" not in str(target) and not (
+                feature.get("id") == "dashboard" and top_d.get("type") == "concept"
+            ):
                 action = {"type": "navigate", "to": target, "ui_text": feature.get("ui_text", "")}
             return {
                 "mode": "doc",
                 "title": top_d["title"],
                 "lead": lead,
                 "steps": steps,
-                "checks": list(top_d.get("checks") or []),
+                "checks": checks,
                 "features": [self._feature_payload(feature, role, locale)] if feature else [],
                 "action": action,
                 "followups": self._followups(feature.get("id", ""), role, top_d["id"]) if feature else [],
@@ -580,7 +859,61 @@ class GuideIndex:
                 "intent": intent,
             }
 
-        # 2) 功能类问题：给菜单路径 + 一句话
+        # 2) 权限：功能存在但当前角色没入口，先解释清楚
+        perm = self._permission_match(question, role, path, intent)
+        if perm and perm[0] >= 0.52 and (top_fs < 0.44 or perm[0] >= top_fs + 0.15):
+            pscore, pf = perm
+            ptitle = pf.get("title", "")
+            allowed = self.effective_roles(pf)
+            allowed_label = "、".join(ROLE_LABEL.get(x, x) for x in allowed) or "其他角色"
+            notice = f"「{ptitle}」仅{allowed_label}可用；当前账号是{ROLE_LABEL.get(role, role)}。"
+            alts: list[dict[str, Any]] = []
+            group = pf.get("group")
+            for f in self.visible(role):
+                if f["id"] == pf.get("id") or f.get("group") != group:
+                    continue
+                alts.append(self._feature_payload(f, role, locale))
+                if len(alts) >= 3:
+                    break
+            return {
+                "mode": "permission",
+                "title": f"{ptitle}（{allowed_label}功能）",
+                "lead": f"这个入口不在你的菜单里。{notice}如果确实需要，请联系管理员开通或代为操作。",
+                "notice": notice,
+                "steps": [],
+                "checks": ["需要管理员或对应角色账号才能进入；教师可在任教班级范围内处理学生问题。"],
+                "features": alts,
+                "action": None,
+                "followups": self._examples(role)[:3],
+                "sources": [],
+                "confidence": round(min(0.99, pscore), 2),
+                "engine": "local",
+                "lang": "en" if is_en else "zh",
+                "intent": intent,
+                "reason": "permission",
+            }
+
+        # 3) 歧义：Top1/Top2 很接近时让用户选，不要硬猜
+        if (top_fs >= 0.38 and top_fs < 0.62 and len(feats) >= 2
+                and feats[1][0] >= 0.36 and (top_fs - feats[1][0]) <= 0.035):
+            return {
+                "mode": "clarify",
+                "title": "你是指哪一个？",
+                "lead": "我找到几个相近入口，点一个继续；也可以补充一句具体要做什么。",
+                "steps": [],
+                "checks": [],
+                "features": [self._feature_payload(f, role, locale) for _, f in feats[:3]],
+                "action": None,
+                "followups": [],
+                "sources": [],
+                "confidence": round(min(0.99, top_fs), 2),
+                "engine": "local",
+                "lang": "en" if is_en else "zh",
+                "intent": intent,
+                "reason": "ambiguous",
+            }
+
+        # 4) 功能类问题：给菜单路径 + 一句话
         if top_f and top_fs >= 0.44:
             menu = self.menu_for(top_f, role)
             payload = self._feature_payload(top_f, role, locale)
@@ -588,14 +921,15 @@ class GuideIndex:
                 lead = f"「{payload['title']}」在「{' → '.join(menu)}」。" + str(top_f.get("summary") or "")
             else:
                 lead = f"「{payload['title']}」：{top_f.get('summary', '')}"
-            checks = []
-            if top_f.get("prerequisites"):
-                checks = [f"前置：{x}" for x in top_f["prerequisites"]]
+            steps = self._menu_steps(top_f, role, is_en)
+            if top_f.get("usage"):
+                steps.append(f"这一页可以：{top_f['usage']}")
+            checks = [f"前置：{x}" for x in (top_f.get("requires") or top_f.get("prerequisites") or [])]
             return {
                 "mode": "catalog",
                 "title": payload["title"],
                 "lead": lead,
-                "steps": self._menu_steps(top_f, role, is_en),
+                "steps": steps,
                 "checks": checks,
                 "features": [payload],
                 "action": ({"type": "navigate", "to": top_f["path"], "ui_text": top_f.get("ui_text", "")}
@@ -608,7 +942,7 @@ class GuideIndex:
                 "intent": intent,
             }
 
-        # 3) 学科问题：不硬答，交给 AI 学伴/知识问答
+        # 5) 学科问题：不硬答，交给 AI 学伴/知识问答
         if looks_like_subject(question):
             return {
                 "mode": "handoff",
@@ -626,25 +960,15 @@ class GuideIndex:
                 "intent": intent,
             }
 
-        # 4) 没命中：先判断是“真没有”还是“当前角色没权限”
+        # 6) 没命中：给最接近的候选 + 反馈入口
         reason = "no_match"
-        try:
-            q = res.get("query", "")
-            qb = bigrams(self.expand(q))
-            for f in self.all_features.values():
-                if f.get("hidden"):
-                    continue
-                if self._feature_score(q, qb, f, "admin", path, intent) >= 0.44:
-                    reason = "permission"
-                    break
-        except Exception:  # noqa: BLE001
-            reason = "no_match"
-
+        if perm:
+            reason = "permission"
         suggestions = [
             self._feature_payload(f, role, locale)
             for s, f in feats[:3] if s >= 0.2
         ]
-        lead = "没有找到对应的功能。可以换一种说法，或从下面的常用入口里找。"
+        lead = "没有找到对应的功能。可以换一种说法，或从下面的常用入口里找；也可以点「反馈给小K」把问题发给管理员。"
         if suggestions:
             lead = "没有完全匹配，但可能是这些功能："
         return {
@@ -655,7 +979,7 @@ class GuideIndex:
             "checks": [],
             "features": suggestions,
             "action": None,
-            "followups": [],
+            "followups": self._examples(role)[:3],
             "sources": [],
             "confidence": round(min(0.99, top_fs), 2) if top_fs else 0.0,
             "engine": "local",
@@ -694,6 +1018,9 @@ class GuideIndex:
                 "ui_text": f.get("ui_text", ""),
                 "order": f.get("order", 999),
                 "mobile": bool(f.get("mobile")),
+                "usage": f.get("usage", ""),
+                "actions": self._actions_for(f, role),
+                "requires": f.get("requires") or f.get("prerequisites") or [],
             })
         return {"version": 1, "role": role, "features": items, "count": len(items)}
 

@@ -32,5 +32,9 @@
   "hiddenHint": "已隐藏 · Ctrl+K 打开",
   "loadFailed": "向导目录加载失败，请检查网络后重试",
   "retry": "重试",
-  "dragHint": "拖动标题移动，双击复位"
+  "dragHint": "拖动标题移动，双击复位",
+  "pageActions": "本页可以做什么",
+  "hot": "大家常问",
+  "available": "你可以用这些入口",
+  "feedback": "没找到？反馈给小K"
 }

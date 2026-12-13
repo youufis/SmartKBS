@@ -6,7 +6,7 @@ roles: [teacher, admin]
 version: 9.4.0
 updated: 2026-12-06
 owner: 教学
-aliases: [上传资源, 共享给学生, 共享文件]
+aliases: [上传资源, 共享给学生, 共享文件, 上传课件, 上传资料]
 title: 怎么上传资源并共享给学生
 ---
 

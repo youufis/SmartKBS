@@ -1,0 +1,377 @@
+[
+  {
+    "q": "怎么交作业",
+    "role": "student",
+    "expect": "tasks"
+  },
+  {
+    "q": "作业在哪",
+    "role": "student",
+    "expect": "tasks"
+  },
+  {
+    "q": "我的作业没交成功",
+    "role": "student",
+    "expect": "tasks"
+  },
+  {
+    "q": "怎么看成绩",
+    "role": "student",
+    "expect": "exam.results"
+  },
+  {
+    "q": "成绩单在哪",
+    "role": "student",
+    "expect": "exam.results"
+  },
+  {
+    "q": "怎么看排名",
+    "role": "student",
+    "expect": "exam.results"
+  },
+  {
+    "q": "考试进不去",
+    "role": "student",
+    "expect": "exam.list"
+  },
+  {
+    "q": "考试打不开",
+    "role": "student",
+    "expect": "exam.list"
+  },
+  {
+    "q": "错题怎么复习",
+    "role": "student",
+    "expect": "wrong-book"
+  },
+  {
+    "q": "积分怎么获得",
+    "role": "student",
+    "expect": "score.main"
+  },
+  {
+    "q": "怎么换头像",
+    "role": "student",
+    "expect": "score"
+  },
+  {
+    "q": "怎么改密码",
+    "role": "student",
+    "expect": "user-mgmt"
+  },
+  {
+    "q": "忘记密码",
+    "role": "student",
+    "expect": "user-mgmt"
+  },
+  {
+    "q": "课表在哪",
+    "role": "student",
+    "expect": "lesson-list"
+  },
+  {
+    "q": "怎么看课程",
+    "role": "student",
+    "expect": "curriculum"
+  },
+  {
+    "q": "课程视频在哪",
+    "role": "student",
+    "expect": "curriculum"
+  },
+  {
+    "q": "作业截止时间",
+    "role": "student",
+    "expect": "tasks"
+  },
+  {
+    "q": "作业提交不了",
+    "role": "student",
+    "expect": "tasks"
+  },
+  {
+    "q": "每日一练在哪",
+    "role": "student",
+    "expect": "daily-discovery"
+  },
+  {
+    "q": "怎么参加闯关",
+    "role": "student",
+    "expect": "quest"
+  },
+  {
+    "q": "AI学伴怎么用",
+    "role": "student",
+    "expect": "companion-settings"
+  },
+  {
+    "q": "怎么和AI对话",
+    "role": "student",
+    "expect": "chat"
+  },
+  {
+    "q": "上传图片问问题",
+    "role": "student",
+    "expect": "chat"
+  },
+  {
+    "q": "你好",
+    "role": "student",
+    "expect": "mode:smalltalk"
+  },
+  {
+    "q": "小学",
+    "role": "student",
+    "expect": "mode:out_of_scope"
+  },
+  {
+    "q": "怎么布置作业",
+    "role": "teacher",
+    "expect": "tasks"
+  },
+  {
+    "q": "怎么批改作业",
+    "role": "teacher",
+    "expect": "tasks"
+  },
+  {
+    "q": "怎么出卷",
+    "role": "teacher",
+    "expect": "exam"
+  },
+  {
+    "q": "试卷怎么排版",
+    "role": "teacher",
+    "expect": "exam"
+  },
+  {
+    "q": "怎么发布考试",
+    "role": "teacher",
+    "expect": "exam.list"
+  },
+  {
+    "q": "考试怎么设置时间",
+    "role": "teacher",
+    "expect": "exam"
+  },
+  {
+    "q": "怎么导入学生",
+    "role": "teacher",
+    "expect": "user-mgmt"
+  },
+  {
+    "q": "学生密码忘了怎么办",
+    "role": "teacher",
+    "expect": "user-mgmt"
+  },
+  {
+    "q": "怎么点名",
+    "role": "teacher",
+    "expect": "rollcall.tool"
+  },
+  {
+    "q": "怎么随机抽人",
+    "role": "teacher",
+    "expect": "class-question"
+  },
+  {
+    "q": "怎么发起投票",
+    "role": "teacher",
+    "expect": "quick-poll"
+  },
+  {
+    "q": "怎么用白板",
+    "role": "teacher",
+    "expect": "whiteboard"
+  },
+  {
+    "q": "怎么上传课件",
+    "role": "teacher",
+    "expect": "shared.browse"
+  },
+  {
+    "q": "资源怎么共享给学生",
+    "role": "teacher",
+    "expect": "shared.browse"
+  },
+  {
+    "q": "学生看不到资源",
+    "role": "teacher",
+    "expect": "shared.manage"
+  },
+  {
+    "q": "学生收不到通知",
+    "role": "teacher",
+    "expect": "notifications"
+  },
+  {
+    "q": "怎么看班级学情",
+    "role": "teacher",
+    "expect": "analytics.class"
+  },
+  {
+    "q": "怎么导出成绩",
+    "role": "teacher",
+    "expect": "summary-export"
+  },
+  {
+    "q": "怎么生成教学简报",
+    "role": "teacher",
+    "expect": "briefing"
+  },
+  {
+    "q": "知识库怎么建",
+    "role": "teacher",
+    "expect": "kb.docs"
+  },
+  {
+    "q": "怎么用AI出题",
+    "role": "teacher",
+    "expect": "qb.ai"
+  },
+  {
+    "q": "怎么开互动课堂",
+    "role": "teacher",
+    "expect": "openmaic"
+  },
+  {
+    "q": "怎么发起分组讨论",
+    "role": "teacher",
+    "expect": "discussion"
+  },
+  {
+    "q": "怎么用课堂清单备课",
+    "role": "teacher",
+    "expect": "lesson.active"
+  },
+  {
+    "q": "怎么设置课堂积分",
+    "role": "teacher",
+    "expect": "score"
+  },
+  {
+    "q": "怎么用抢答",
+    "role": "teacher",
+    "expect": "quick-quiz"
+  },
+  {
+    "q": "怎么用闯关",
+    "role": "teacher",
+    "expect": "quest"
+  },
+  {
+    "q": "AI 能力",
+    "role": "teacher",
+    "expect": "mode:permission"
+  },
+  {
+    "q": "怎么新增用户",
+    "role": "admin",
+    "expect": "user-mgmt"
+  },
+  {
+    "q": "怎么修改用户密码",
+    "role": "admin",
+    "expect": "user-mgmt"
+  },
+  {
+    "q": "怎么备份数据",
+    "role": "admin",
+    "expect": "config.backup"
+  },
+  {
+    "q": "怎么恢复备份",
+    "role": "admin",
+    "expect": "config.backup"
+  },
+  {
+    "q": "怎么升级系统",
+    "role": "admin",
+    "expect": "config.upgrade"
+  },
+  {
+    "q": "怎么配置AI模型",
+    "role": "admin",
+    "expect": "config.ai"
+  },
+  {
+    "q": "怎么查看日志",
+    "role": "admin",
+    "expect": "config.logs"
+  },
+  {
+    "q": "怎么发布公告",
+    "role": "admin",
+    "expect": "announcements"
+  },
+  {
+    "q": "怎么导入学生名单",
+    "role": "admin",
+    "expect": "user-mgmt"
+  },
+  {
+    "q": "系统配置在哪",
+    "role": "admin",
+    "expect": "system-config"
+  },
+  {
+    "q": "怎么设置学校名称",
+    "role": "admin",
+    "expect": "config.global"
+  },
+  {
+    "q": "怎么限制学生登录",
+    "role": "admin",
+    "expect": "config.global"
+  },
+  {
+    "q": "怎么清理缓存",
+    "role": "admin",
+    "expect": "config.global"
+  },
+  {
+    "q": "磁盘满了怎么办",
+    "role": "admin",
+    "expect": "config.logs"
+  },
+  {
+    "q": "怎么用学生端",
+    "role": "teacher",
+    "expect": "general.role-difference"
+  },
+  {
+    "q": "怎么参加闯关",
+    "role": "student",
+    "expect": "quest"
+  },
+  {
+    "q": "怎么创建闯关",
+    "role": "teacher",
+    "expect": "quest"
+  },
+  {
+    "q": "怎么管理插件",
+    "role": "admin",
+    "expect": "config.plugins"
+  },
+  {
+    "q": "怎么配置技能与场景",
+    "role": "admin",
+    "expect": "config.skills"
+  },
+  {
+    "q": "怎么新增用户",
+    "role": "teacher",
+    "expect": "teacher.user-add-permission"
+  },
+  {
+    "q": "知识库配置",
+    "role": "student",
+    "expect": "mode:permission"
+  },
+  {
+    "q": "日志在哪",
+    "role": "teacher",
+    "expect": "mode:permission"
+  }
+]
