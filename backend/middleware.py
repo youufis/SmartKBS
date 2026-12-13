@@ -7,6 +7,7 @@ FastAPI 中间件
 from typing import Optional
 
 from fastapi import FastAPI, Request, HTTPException
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.datastructures import Headers
 from starlette.middleware.gzip import GZipMiddleware, GZipResponder
@@ -104,7 +105,8 @@ class AuthMiddleware(BaseHTTPMiddleware):
         if token:
             # A2/A3: 统一走 verify_token —— 校验签名 + 账号真实存在 + 版本号一致,
             # 并用数据库里的 role 覆盖令牌里的 role(防止旧令牌角色残留与伪造提权)
-            payload, code = verify_token(token)
+            # 验令牌要读一次数据库；放在线程池里，避免把事件循环卡住
+            payload, code = await run_in_threadpool(verify_token, token)
             if payload:
                 request.state.user = payload
                 set_current_user(payload)

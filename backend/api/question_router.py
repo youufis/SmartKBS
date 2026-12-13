@@ -740,7 +740,7 @@ def _parse_ai_response(text: str) -> list[dict[str, Any]]:
 # ── 题库 CRUD ──
 
 @router.get("")
-async def list_questions(
+def list_questions(
     request: Request,
     type: str = Query(None, description="筛选题型"),
     keyword: str = Query(None, description="关键词搜索(题目/知识点)"),
@@ -908,6 +908,12 @@ async def list_questions(
         for row in rows:
             exam_refs, practice_refs = refs.get(int(row["id"]), ([], []))
             row["ref_count"] = len(exam_refs) + len(practice_refs)
+            # 明细一起返回：前端把引用数字做成可点的 popover，直接跳到考试/练习。
+            # 数据本来就在这两条查询里，不增加查询次数。
+            row["refs"] = {
+                "exams": [{k: v for k, v in r.items() if k != "question_id"} for r in exam_refs],
+                "practices": [{k: v for k, v in r.items() if k != "question_id"} for r in practice_refs],
+            }
 
     return {
         "questions": rows,
@@ -988,7 +994,7 @@ def _question_analytics_meta() -> dict[str, Any]:
 
 
 @router.get("/analytics/meta", summary="题库统计筛选元数据")
-async def question_analytics_meta(request: Request):
+def question_analytics_meta(request: Request):
     user = get_current_user(request)
     if user.get("role", 2) == 2:
         raise HTTPException(status_code=403, detail="学生无权访问题库统计")
@@ -996,7 +1002,7 @@ async def question_analytics_meta(request: Request):
 
 
 @router.get("/analytics", summary="题库统计分析")
-async def question_analytics(
+def question_analytics(
     request: Request,
     subject: str = Query("", description="学科"),
     type: str = Query("", description="题型"),
@@ -1624,14 +1630,14 @@ def _questions_refs_map(ids: list[int]) -> dict[int, tuple[list, list]]:
     ph = ",".join("?" for _ in ids)
     params = tuple(ids)
     exam_rows = execute_query(
-        f"""SELECT DISTINCT eq.question_id, e.id, e.title, e.status
+        f"""SELECT DISTINCT eq.question_id, e.id, e.title, e.status, e.creator_username
             FROM exams e
             JOIN exam_questions eq ON eq.exam_id = e.id
             WHERE eq.question_id IN ({ph})""",
         params,
     )
     prac_rows = execute_query(
-        f"""SELECT DISTINCT psq.question_id, ps.id, ps.title, ps.status
+        f"""SELECT DISTINCT psq.question_id, ps.id, ps.title, ps.status, ps.creator_username
             FROM practice_sessions ps
             JOIN practice_session_questions psq ON psq.session_id = ps.id
             WHERE psq.question_id IN ({ph})""",

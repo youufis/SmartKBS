@@ -715,6 +715,39 @@ function renderInlineMathSegments(src: string): React.ReactNode[] | null {
   return out
 }
 
+/**
+ * 列表预览专用：只跑行内公式，不跑 Markdown 完整管线。
+ *
+ * 试题管理一屏 50 行里，约 20 行题干会被判定为“需要完整 Markdown 管线”，
+ * 每行一次 unified 解析 + rehype + KaTeX，是翻页卡顿的主要来源之一。
+ * 列表只需要一眼能看懂的摘要，完整排版留给展开行 / 详情弹窗。
+ */
+const PREVIEW_NOISE: Array<[RegExp, string]> = [
+  [/!\[([^\]]*)\]\([^)]*\)/g, '$1'],
+  [/\[([^\]]+)\]\([^)]*\)/g, '$1'],
+  [/`{1,3}([^`]*)`{1,3}/g, '$1'],
+  [/\*\*([^*]+)\*\*/g, '$1'],
+  [/__([^_]+)__/g, '$1'],
+  [/~~([^~]+)~~/g, '$1'],
+]
+
+/** 去掉最碍眼的 Markdown 标记，保留可读文字（不改公式内容） */
+function plainPreviewText(src: string): string {
+  let out = src || ''
+  for (const [re, rep] of PREVIEW_NOISE) out = out.replace(re, rep)
+  return out
+}
+
+export const InlineFormulaText: React.FC<{ content: string }> = ({ content }) => {
+  const source = React.useMemo(
+    () => normalizeMath(plainPreviewText(content || '').replace(/\$\$/g, '$')),
+    [content],
+  )
+  if (!source) return null
+  const body = renderInlineMathSegments(source) ?? source
+  return <span className="formula-inline">{body}</span>
+}
+
 const FormulaRendererInner: React.FC<FormulaRendererProps> = ({ content, inline = false, components, gfm = true, breaks = false }) => {
   const source = React.useMemo(() => {
     const normalized = normalizeMath(content || '')

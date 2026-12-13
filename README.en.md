@@ -7,7 +7,7 @@
 > It covers the five tracks **teach · learn · practise · assess · manage**, with one chapter per track across the 54 feature areas and 60+ capabilities:
 >
 > - 🏠 **Entry · Home and To-Dos** — role-aware dashboard, student task list (multi-facet filters · views · focus mode), always-visible lesson checklist, global platform guide (Kai · find features · how-to · one-click jump)
-> - 🧑‍🏫 **Teach · Teaching and Resources** — course syllabus (five-level tree · three view modes · role-aware knowledge-point resources), AI lesson cast, AI podcast, AI interactive classroom (OpenMAIC cloud engine · multi-agent lessons · lesson materials · cloud import), AI teaching assistant (teaching snapshot), smart question bank (generate / extract / manual entry / id link · cross-subject formula and chemical-equation rendering · unified long-stem and option layout · adaptive previews), deterministic figure rendering (function graphs / charts / geometry) with tag maintenance, online exams (AI exam creation · pre-publish checklist · zero-attempt unpublish · per-student question & option shuffling), paper composing with Word export (native formulas, no dropped questions), AI resource recommendations, AI-generated HTML resources (2D canvas / 3D interactive scenes), resource centre and management (tree table · filters · bulk delete), file centre (bulk delete), local library (standalone knowledge base · AI summary & tags)
+> - 🧑‍🏫 **Teach · Teaching and Resources** — course syllabus (five-level tree · three view modes · role-aware knowledge-point resources), AI lesson cast, AI podcast, AI interactive classroom (OpenMAIC cloud engine · multi-agent lessons · lesson materials · cloud import), AI teaching assistant (teaching snapshot), smart question bank (generate / extract / manual entry / id link · reference links · cross-subject formula and chemical-equation rendering · unified long-stem and option layout · list thumbnails · adaptive previews), deterministic figure rendering (function graphs / charts / geometry) with tag maintenance, online exams (AI exam creation · pre-publish checklist · zero-attempt unpublish · per-student question & option shuffling), paper composing with Word export (native formulas, no dropped questions), AI resource recommendations, AI-generated HTML resources (2D canvas / 3D interactive scenes), resource centre and management (tree table · filters · bulk delete), file centre (bulk delete), local library (standalone knowledge base · AI summary & tags)
 > - 🎓 **Learn · Learning and Practice** — AI knowledge Q&A, AI learning companion (profile · memory · care), explore canvas (AI-powered infinite canvas), course exercises, targeted practice (AI-graded subjective answers · roster reminders), wrong-answer review, daily picks and trending news, code practice
 > - 🎪 **Practise · Classroom Activities** — class quiz (AI-graded subjective answers · manual re-grading · pick from question bank), classroom voting, question management, class drill, class ladder, buzzer rounds, group discussions, collaborative whiteboard, smart roll call and attendance, knowledge quests, assignments (chat / files · auto-grade on submission · top-up / forced regrade · expected roster & reminders), lesson checklist (four states · modal editor · evidence-based completion · AI checkpoints · scores · progress matrix)
 > - 📊 **Assess · Analytics and Motivation** — AI learning analytics, AI class summary (all activities), AI class reports (participation / supervision / resources), teaching briefing, progress and activity monitoring, data export, growth portfolio and the AI portrait, hall of glory (AI citations), plus 12-level titles, achievement badges and the automatic points engine
@@ -15,7 +15,7 @@
 >
 > SSE streaming and WebSocket channels carry classroom concurrency. AI runs on Alibaba Cloud DashScope (Qwen / Wanxiang), DeepSeek or a local Ollama engine, switchable across cloud / hybrid / local tiers; every byte of data stays in local SQLite files and local directories, so the platform can run fully offline.
 >
-> This build also unifies how questions, options and formulas are rendered: long stems read consistently across quick quiz, quest, wrong-answer review, question bank and exam results; question-manager previews fill the available width without horizontal overflow, formula blocks in explanations render as blocks again, and explanations and feedback stay readable in dark themes.
+> This build keeps the unified display rules for questions, options and formulas, and further speeds up opening and paging the question bank: lightweight stem previews, 20 rows per page remembered per user, server-generated thumbnails, and reference counts that expand into exams / practices with direct links.
 
 **Version 9.4.0** ｜ **Backend FastAPI** ｜ **Frontend React 19 + TypeScript** ｜ **License AGPL-3.0**
 
@@ -35,6 +35,9 @@
 
 > 📌 **Highlights of V9.4.0** (outline · grouped by feature)
 >
+> - ⚡ **Question bank opening & paging**: lightweight stem previews, 20 rows per page remembered per user; server-side thumbnails keep the first screen and page changes light
+> - 🔗 **Reference links**: reference counts expand into exam / practice details with direct links; expanded rows show the same list
+> - 🧵 **Responsiveness & stability**: question bank, analytics and curriculum hot paths no longer block the event loop; reference lookups are indexed; database concurrency is steadier
 > - 📝 **Question display & formula rendering**: unified long-stem and option layout across quick quiz, quest, wrong-answer review, question bank and exam results; fixed inline formulas, two-line clamping and the no-answer state; question-manager previews adapt to the dialog width and formula blocks in explanations render again
 > - 🎨 **Theme & details**: unified theme colors for explanation blocks, selected / correct options, class drill, polls and quest feedback; questions and explanations stay readable in dark themes
 > - 🔗 **Course resource opening**: fixed knowledge-point resources doing nothing in narrow / drawer layouts; exams, quizzes, polls and code practice now enter the correct entry by role and state; lesson casts, news and lesson materials carry working links
@@ -69,7 +72,7 @@
 
 **One account, one pipeline.** Teachers build a course in the syllabus, bind lesson casts, practice, exams, polls, code practice and files to knowledge points, then use the lesson checklist to orchestrate resources and activities into every stage of a lesson; in class, roll-call, cold-call, quiz and whiteboard data land in the database in real time; after class, assignments are graded automatically on submission, practice and exam results flow back, and learning analytics and student profiles update with them; by the next round of preparation, the system already knows which concept this class has not fully grasped. Teaching, learning, practice, assessment and administration are not five modules bolted together — they are five segments of the same pipeline. The global "Kai" guide (floating button / Ctrl+K / avatar menu) lets anyone search features, ask how to use them and jump straight there, so a new teacher does not need the manual first.
 
-Questions, options and formulas share the same layout rules: long stems read consistently across quick quiz, quest, wrong-answer review, question bank and exam results, without page-specific clipping or blank space; question-manager previews fill the available width, with wide formulas and code scrolling inside the preview.
+Questions, options and formulas share the same layout rules: long stems read consistently across quick quiz, quest, wrong-answer review, question bank and exam results, without page-specific clipping or blank space; question-manager previews fill the available width, with wide formulas and code scrolling inside the preview. The question bank follows the same rule: paged loading, server-side thumbnails and reference links, so it stays fast as the bank grows.
 
 **Subject-agnostic by configuration, stages built in.** Subject lists, grades, classes, question types, titles, AI models and prompt templates all come from configuration; switching the course system means changing configuration, not code. Subject display order can also be dragged directly in the Curriculum sidebar (admins only, applies school-wide). The platform itself started from a single "Artificial Intelligence" course and was later generalised into a multi-subject layout — "zero subject hard-coding" is a delivered fact, not a slogan. Three stages are preset — primary, junior secondary and senior secondary — with 12 grades from Grade 1 to Senior 3. A teacher can hold a multi-grade teaching scope such as `高一|高二` (Senior 1 | Senior 2), and all reads and writes are confined to that scope; courses, exercise submission and resource sharing open on the grade intersection.
 
@@ -152,7 +155,7 @@ The six chapters map one-to-one onto the tracks listed in the preface (🏠 Entr
 | Track | Chapter | Covers | Areas |
 | --- | --- | --- | :---: |
 | 🏠 Entry | [Home and To-Dos](#ch-home) | Role-aware dashboard, aggregated student to-dos | 2 |
-| 🧑‍🏫 Teach | [Teaching and Resources](#ch-teach) | Course syllabus (drag-to-order subjects and courses · role-aware knowledge-point resources), AI lesson cast, AI interactive classroom (OpenMAIC cloud engine · materials · cloud import · archive export), AI podcast, AI teaching assistant (teaching snapshot · structured output), question bank management (generate / extract / manual entry / id link · cross-subject formulas · unified long-stem and option layout · figure management) and tag maintenance (with recycle bin), exam publishing (AI exam creation · per-student shuffling · pre-publish checklist), smart paper generation and Word export (with figures), AI teaching resource recommendations, AI-generated HTML resources (2D / 3D scenes), resource centre, resource management (tree table · filters · bulk delete · in-app preview), file centre (bulk delete · in-app preview), local library (AI summary & tags) | 14 |
+| 🧑‍🏫 Teach | [Teaching and Resources](#ch-teach) | Course syllabus (drag-to-order subjects and courses · role-aware knowledge-point resources), AI lesson cast, AI interactive classroom (OpenMAIC cloud engine · materials · cloud import · archive export), AI podcast, AI teaching assistant (teaching snapshot · structured output), question bank management (generate / extract / manual entry / id link · reference links · cross-subject formulas · unified long-stem and option layout · list thumbnails · figure management) and tag maintenance (with recycle bin), exam publishing (AI exam creation · per-student shuffling · pre-publish checklist), smart paper generation and Word export (with figures), AI teaching resource recommendations, AI-generated HTML resources (2D / 3D scenes), resource centre, resource management (tree table · filters · bulk delete · in-app preview), file centre (bulk delete · in-app preview), local library (AI summary & tags) | 14 |
 | 🎓 Learn | [Learning and Practice](#ch-learn) | AI chat, AI companion (profile · long-term memory · care), explore canvas, course exercises, targeted practice, wrong-answer review, daily picks and news, code practice | 8 |
 | 🎪 Practise | [Classroom Activities](#ch-practice) | Class quiz, voting, questions, class drill, class ladder, buzzer rounds, discussions, whiteboard, attendance and roll call, assignments (chat / files · auto-grade on submission · top-up / forced regrade), knowledge quests, lesson checklist (four states · modal editor · evidence-based completion · AI checkpoints · scores · progress) | 10 |
 | 📊 Assess | [Analytics and Motivation](#ch-assess) | Learning analytics, class summary (all activities), AI class reports (participation / supervision / resources), teaching briefing, progress, activity monitoring, view tracking, exports, points, classroom points, hall of glory (AI citations), growth portfolio, My portrait | 12 |
@@ -298,11 +301,11 @@ AI-powered smart question management system supporting manual entry, AI generati
   - Off-canvas, degenerate, answer-leaking or raw-LaTeX figures are blocked before saving
   - Tongyi Wanxiang for realistic images, placeholder management and concurrent generation
   - Manual upload is the single entry (click / drag); legacy inline images are visible and deletable, and deleting one removes its text references
-- **📂 Question Bank Management**: filtering, search, edit, delete; sort by ID / difficulty / created; the list shows **subject** and **reference count** (how many exams or practices use it, visible before deleting); filters are written to the URL so refresh and sharing keep them; quality items in analytics (no explanation / no media / pending media) drill straight into the matching list; **multi-select bulk deletion** with the same rules as single delete (others' questions and ones in use are skipped with per-row reasons, 500 per call)
+- **📂 Question Bank Management**: filtering, search, edit, delete; sort by ID / difficulty / created; the list shows **subject** and **reference count** (how many exams or practices use it, visible before deleting; click the count to expand and jump to them); filters are written to the URL so refresh and sharing keep them; quality items in analytics (no explanation / no media / pending media) drill straight into the matching list; **multi-select bulk deletion** with the same rules as single delete (others' questions and ones in use are skipped with per-row reasons, 500 per call)
 - **🏷️ Tag maintenance**: filter by tag status to see only untagged questions (one definition across list, analytics and the header badge); dedupe and AI tagging live in the **Maintenance** menu
 - **🧹 Duplicate cleanup**: preview before executing; each group keeps the **most complete** copy (media / explanation / knowledge points first) and lists which IDs are kept or removed
 - **🗑 Recycle bin**: soft-deleted questions can be **restored** to the bank from the recycle-bin view (media folders and knowledge-point links come back with them), or **deleted permanently** (a preview lists what will be removed together and what cannot be removed) — the backlog count on the view switch updates immediately after deletion
-- **📐 Compact list**: fixed table layout with a sticky header and measured column widths — the stem column takes the remaining space, media thumbnails shrink, rows lose about 30% height, and expanded previews fill the available width
+- **📐 Compact list & opening speed**: fixed table layout with a sticky header and measured column widths — the stem column takes the remaining space, server-side media thumbnails keep rows light, rows lose about 30% height; 20 rows per page by default (remembered), so the first screen and page changes stay light; expanded previews fill the available width
 - **🔄 AI Image Generation**: Automatically generates images for subjective question SVG/image placeholders
 
 > **Available to Admin and Teacher**
@@ -1313,6 +1316,26 @@ Git-based online incremental upgrade system:
 ## Changelog
 
 Current version **9.4.0**. Only changes a reader can notice are listed; per-commit detail lives in the git history. Everything up to v9.2.0 is merged into one section below.
+
+### Question bank performance and reference links
+
+**⚡ Question bank opening and paging**
+
+- Lightweight stem previews; 20 rows per page, remembered per user
+- Server-side thumbnails for list media; lighter first screen and page changes
+- Full content rendered on demand in expanded rows
+
+**🔗 Reference links**
+
+- Reference counts expand into exam / practice details with direct links
+- Expanded rows show the same reference list
+- Reference lookups are indexed
+
+**🧵 Responsiveness and stability**
+
+- Question bank, analytics and curriculum hot paths no longer block each other
+- Reference lookups are indexed
+- Database initialisation is steadier under concurrent reads
 
 ### 2026-12-12 · Question display & theme fixes
 

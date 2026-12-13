@@ -7,8 +7,8 @@ import { join } from 'node:path'
 // 后端 API 代理端口：默认 8086，可用 SMARTKB_PORT 环境变量覆盖
 // （与 desktop/main.js、backend/config.py 同一口径，改了后端监听端口后开发代理不会指错）
 const API_PORT = process.env.SMARTKB_PORT || '8086'
-const API_TARGET = `http://localhost:${API_PORT}`
-const WS_TARGET = `ws://localhost:${API_PORT}`
+const API_TARGET = `http://127.0.0.1:${API_PORT}`
+const WS_TARGET = `ws://127.0.0.1:${API_PORT}`
 
 /**
  * 翻译文件的缓存破坏值：由 public/locales 的内容本身决定（短哈希），不是构建时间戳。

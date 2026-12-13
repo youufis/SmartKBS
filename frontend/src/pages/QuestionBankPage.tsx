@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { Layout, Card, Table, Button, Modal, Form, Input, Select, Segmented, InputNumber, Tag, Space, Typography, Tooltip, Popconfirm, Row, Col, Divider, Empty, Tabs, Upload, Image, DatePicker, Dropdown, Badge, theme } from 'antd'
+import { Layout, Card, Table, Button, Modal, Form, Input, Select, Segmented, InputNumber, Tag, Space, Typography, Tooltip, Popconfirm, Popover, Row, Col, Divider, Empty, Tabs, Upload, DatePicker, Dropdown, Badge, theme } from 'antd'
 import { message, modalApi } from '../utils/feedback'
 import {
   PlusOutlined, ReloadOutlined, EditOutlined, DeleteOutlined, ClearOutlined,
@@ -7,7 +7,7 @@ import {
   BarChartOutlined, ExclamationCircleOutlined, UndoOutlined,
   PictureOutlined, UpOutlined, ToolOutlined,
 } from '@ant-design/icons'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import dayjs, { type Dayjs } from 'dayjs'
 import * as questionsApi from '../api/questions'
 import apiClient from '../api/client'
@@ -23,7 +23,7 @@ import PageHeader from '../components/PageHeader'
 import AiRuntimeChips from '../components/AiRuntimeChips'
 import AnswerLine from '../components/AnswerLine'
 import QuestionFormModal from '../components/QuestionFormModal'
-import FormulaRenderer from '../components/FormulaRenderer'
+import FormulaRenderer, { InlineFormulaText } from '../components/FormulaRenderer'
 import { truncateRichText } from '../utils/richTextPreview'
 import SVGViewer from '../components/SVGViewer'
 import MediaDisplay from '../components/MediaDisplay'
@@ -64,6 +64,25 @@ const DIFFICULTY_LABELS: Record<string, string> = {
 type SortField = 'created_at' | 'updated_at' | 'id' | 'difficulty'
 interface SortState { sortBy: SortField; order: 'asc' | 'desc' }
 const SORT_FIELDS: SortField[] = ['created_at', 'updated_at', 'id', 'difficulty']
+
+/** 每页条数：20 条是"一屏看得完"和"渲染量"的平衡点，用户改过就记住 */
+const PAGE_SIZE_KEY = 'smartkb_qb_page_size'
+const PAGE_SIZE_OPTIONS = [20, 50, 100]
+
+/** 缩略图 URL：后端按 ?w= 生成小图并强缓存，格子只有 60×30，没必要下原图 */
+function withThumb(url: string, width = 160): string {
+  // 只对本站题库配图加 ?w=；历史导入里可能有外链，别给外链乱加参数
+  if (!url.startsWith('/api/files/question_media/')) return url
+  const sep = url.includes('?') ? '&' : '?'
+  return `${url}${sep}w=${width}`
+}
+
+interface QuestionRefItem {
+  id: number
+  title?: string
+  status?: string
+  creator_username?: string
+}
 
 /** 列表筛选条件（同时是 URL 下钻参数的载体，见 filtersFromQuery） */
 interface QBFilters {
@@ -179,7 +198,13 @@ const QuestionBankPage: React.FC = () => {
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(true)
   const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(50)
+  const [pageSize, setPageSize] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem(PAGE_SIZE_KEY))
+      if (PAGE_SIZE_OPTIONS.includes(saved)) return saved
+    } catch { /* 隐私模式下 localStorage 可能不可用 */ }
+    return 20
+  })
   const [filters, setFilters] = useState<QBFilters>(() => filtersFromQuery(queryString))
   const [keywordInput, setKeywordInput] = useState(() => filtersFromQuery(queryString).keyword || '')
   const [dateRange, setDateRange] = useState<[Dayjs | null, Dayjs | null] | null>(() => rangeFromQuery(queryString))
@@ -187,6 +212,8 @@ const QuestionBankPage: React.FC = () => {
   /** 题库里实际出现过的学科（可能包含已从配置移除的历史值，如"生物"） */
   const [metaSubjects, setMetaSubjects] = useState<string[]>([])
   const [sort, setSort] = useState<SortState>(() => sortFromQuery(queryString))
+  /** 配图缩略图点开看原图（一个 Modal 复用到所有行，避免每行挂 antd Image） */
+  const [previewImage, setPreviewImage] = useState<{ src: string; alt: string } | null>(null)
 
   // 创建者筛选项 + 未标注角标：与统计页共用同一份元数据，页面本来就拉一次，不多打请求
   const [untaggedCount, setUntaggedCount] = useState(0)
@@ -413,7 +440,24 @@ const QuestionBankPage: React.FC = () => {
       setRecycleTotal(res.total ?? 0)
     } catch { /* 次要数据：拿不到就不显示数字，不影响列表 */ }
   }, [])
-  useEffect(() => { void loadRecycleTotal() }, [loadRecycleTotal])
+  // 回收站计数只是页签上的角标，晚一点再查：打开页面时先让列表请求拿到通道
+  useEffect(() => {
+    const w = window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+      cancelIdleCallback?: (id: number) => void
+    }
+    let idleId = 0
+    let timerId = 0
+    if (typeof w.requestIdleCallback === 'function') {
+      idleId = w.requestIdleCallback(() => { void loadRecycleTotal() }, { timeout: 2500 })
+    } else {
+      timerId = window.setTimeout(() => { void loadRecycleTotal() }, 1500)
+    }
+    return () => {
+      if (idleId && w.cancelIdleCallback) w.cancelIdleCallback(idleId)
+      if (timerId) window.clearTimeout(timerId)
+    }
+  }, [loadRecycleTotal])
 
   // 列表一变（翻页/改筛选/删完刷新）就把不在这一页的 id 从选择里剔掉：
   // 否则"已选 30 道"里混着一屏看不见的题，删除结果永远对不上号
@@ -876,6 +920,47 @@ const QuestionBankPage: React.FC = () => {
     })
   }
 
+  // ── 引用明细：数字点开就是可跳转的考试/练习列表 ──
+  const refKindLabel = (kind: 'exam' | 'practice') => (kind === 'exam' ? t('refKindExam') : t('refKindPractice'))
+  const refHref = (kind: 'exam' | 'practice', id: number) => (
+    kind === 'exam' ? `/exam-compose/${id}` : `/practice?open=${id}`
+  )
+  const refStatusLabel = (status?: string) => {
+    if (!status) return ''
+    const key = `refStatus_${status}`
+    const label = t(key)
+    return label === key ? status : label
+  }
+  const renderRefLink = (kind: 'exam' | 'practice', r: QuestionRefItem) => (
+    <Link
+      key={`${kind}-${r.id}`}
+      to={refHref(kind, r.id)}
+      style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '3px 0', color: 'inherit' }}
+    >
+      <Tag color={kind === 'exam' ? 'purple' : 'cyan'} style={{ marginInlineEnd: 0 }}>
+        {refKindLabel(kind)}
+      </Tag>
+      <span
+        title={r.title || `#${r.id}`}
+        style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+      >
+        {r.title || `#${r.id}`}
+      </span>
+      <span style={{ fontSize: 12, color: 'var(--text-tertiary)' }}>
+        {[
+          refStatusLabel(r.status),
+          r.creator_username && r.creator_username !== user?.username ? r.creator_username : '',
+        ].filter(Boolean).join(' · ')}
+      </span>
+    </Link>
+  )
+  const renderRefList = (record: QuestionInfo) => (
+    <div style={{ display: 'flex', flexDirection: 'column', maxWidth: 380 }}>
+      {(record.refs?.exams || []).map((r) => renderRefLink('exam', r))}
+      {(record.refs?.practices || []).map((r) => renderRefLink('practice', r))}
+    </div>
+  )
+
   // ── 表格列定义 ──
   const rawColumns = [
     {
@@ -922,7 +1007,8 @@ const QuestionBankPage: React.FC = () => {
           {/* 省略号交给列宽（CSS），这里只限制送进 KaTeX 的字符数：
               247 字的长题干整段渲染会让 50 行的表格明显变卡 */}
           <span style={{ cursor: 'pointer' }}>
-            <FormulaRenderer content={truncateRichText(text, 120)} inline />
+            {/* 列表只跑行内公式，不走 Markdown 完整管线：完整排版在展开行里 */}
+            <InlineFormulaText content={truncateRichText(text, 120)} />
           </span>
         </Tooltip>
       ),
@@ -935,13 +1021,11 @@ const QuestionBankPage: React.FC = () => {
       ellipsis: true,
       // 知识点最长 46 字，列宽只兜得住 p90（15 字）：截断时悬浮看全，别让人去展开行翻
       render: (text: string) => text ? (
-        <Tooltip title={text}>
-          <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>{text}</span>
-        </Tooltip>
+        <span title={text} style={{ fontSize: 13, color: 'var(--text-secondary)' }}>{text}</span>
       ) : (
-        <Tooltip title={t('kpUnlabeledTip')}>
-          <Tag color="default" style={{ marginInlineEnd: 0, fontSize: 12 }}>{t('kpUnlabeled')}</Tag>
-        </Tooltip>
+        <Tag color="default" title={t('kpUnlabeledTip')} style={{ marginInlineEnd: 0, fontSize: 12 }}>
+          {t('kpUnlabeled')}
+        </Tag>
       ),
     },
     {
@@ -987,12 +1071,18 @@ const QuestionBankPage: React.FC = () => {
         if (has_svg && record.svg_content) {
           return <SVGViewer svgCode={record.svg_content} description={t('preview')} thumbHeight={30} />
         }
-        // 有万相/上传的图片 → 显示第一张缩略图
+        // 有万相/上传的图片 → 显示缩略图（点击看原图）
         if (mf.length > 0 && mf[0].url) {
           return (
             <div style={{ width: 60, height: 30, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-              <Image src={authedFileUrl(mf[0].url)} alt="" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
-                preview={{ mask: null }} />
+              <img
+                src={authedFileUrl(withThumb(mf[0].url))}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                onClick={() => setPreviewImage({ src: authedFileUrl(mf[0].url), alt: mf[0].alt || '' })}
+                style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', cursor: 'zoom-in' }}
+              />
             </div>
           )
         }
@@ -1014,13 +1104,41 @@ const QuestionBankPage: React.FC = () => {
       key: 'ref_count',
       width: 56,
       align: 'center' as const,
-      render: (n: number) => (n > 0 ? (
-        <Tooltip title={t('refCountTip', { count: n })}>
-          <Tag color="blue" style={{ marginInlineEnd: 0 }}>{n}</Tag>
-        </Tooltip>
-      ) : (
-        <span style={{ color: token.colorTextQuaternary }}>—</span>
-      )),
+      render: (n: number, record: QuestionInfo) => {
+        if (!(n > 0)) return <span style={{ color: token.colorTextQuaternary }}>—</span>
+        const examRefs = record.refs?.exams || []
+        const practiceRefs = record.refs?.practices || []
+        const total = examRefs.length + practiceRefs.length
+        // 只有一条引用时点数字直接跳，省掉一次展开
+        if (total === 1) {
+          const kind: 'exam' | 'practice' = examRefs.length ? 'exam' : 'practice'
+          const only = examRefs[0] || practiceRefs[0]
+          return (
+            <Tooltip title={t('refJumpTip', { title: only.title || `#${only.id}` })}>
+              <Tag
+                color="blue"
+                style={{ marginInlineEnd: 0, cursor: 'pointer' }}
+                onClick={() => navigate(refHref(kind, only.id))}
+              >
+                {n}
+              </Tag>
+            </Tooltip>
+          )
+        }
+        if (total > 1) {
+          return (
+            <Popover title={t('refDetailTitle')} content={renderRefList(record)} trigger="click" placement="left">
+              <Tag color="blue" title={t('refDetailTitle')} style={{ marginInlineEnd: 0, cursor: 'pointer' }}>{n}</Tag>
+            </Popover>
+          )
+        }
+        // 老响应没有 refs 明细时保持原来的只读提示
+        return (
+          <Tooltip title={t('refCountTip', { count: n })}>
+            <Tag color="blue" style={{ marginInlineEnd: 0 }}>{n}</Tag>
+          </Tooltip>
+        )
+      },
     },
     {
       title: t('time'),
@@ -1034,9 +1152,9 @@ const QuestionBankPage: React.FC = () => {
         // 同一年的题只显示"月-日 时:分"，跨年才补年份；完整时间戳收进 Tooltip
         const compact = v.slice(0, 4) === dayjs().format('YYYY') ? v.slice(5, 16) : v.slice(0, 10)
         return (
-          <Tooltip title={v.slice(0, 19)}>
-            <span style={{ fontSize: 12, color: 'var(--text-tertiary)', whiteSpace: 'nowrap' }}>{compact}</span>
-          </Tooltip>
+          <span title={v.slice(0, 19)} style={{ fontSize: 12, color: 'var(--text-tertiary)', whiteSpace: 'nowrap' }}>
+            {compact}
+          </span>
         )
       },
     },
@@ -1569,6 +1687,7 @@ const QuestionBankPage: React.FC = () => {
           </Col>
           <Col xs={24} sm={12} md={6}>
             <KnowledgePointSelect
+              lazy
               subject={filters.subject || ''}
               value={splitKps(filters.knowledge_points || '')}
               onChange={(v) => applyFilters({
@@ -1710,6 +1829,7 @@ const QuestionBankPage: React.FC = () => {
             const ps = pag.pageSize || pageSize
             if (ps !== pageSize) {
               setPageSize(ps)
+              try { localStorage.setItem(PAGE_SIZE_KEY, String(ps)) } catch { /* ignore */ }
               setPage(1)
               writeUrl(filters, 1, sort)
               return
@@ -1766,6 +1886,14 @@ const QuestionBankPage: React.FC = () => {
                     </div>
                   )}
                 </div>
+                {((record.refs?.exams?.length || 0) + (record.refs?.practices?.length || 0)) > 0 && (
+                  <div style={{ marginTop: 6 }}>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      {t('refDetailTitle')}：
+                    </Typography.Text>
+                    {renderRefList(record)}
+                  </div>
+                )}
                 <div style={{ marginTop: 4, fontSize: 12, color: 'var(--text-tertiary)' }}>
                   {t('knowledgePointColon')}{record.knowledge_points || '-'} | {t('creator')}：{record.creator_username || record.creator_name}
                 </div>
@@ -1786,6 +1914,23 @@ const QuestionBankPage: React.FC = () => {
         onClose={() => { setFormOpen(false); setFormReadOnly(false) }}
         onSaved={() => { loadQuestions(); void loadMeta() }}
       />
+
+      {/* 配图缩略图点开看原图：全页共用一个 Modal，不给每行挂 antd Image */}
+      <Modal
+        open={!!previewImage}
+        footer={null}
+        onCancel={() => setPreviewImage(null)}
+        width={760}
+        centered
+      >
+        {previewImage && (
+          <img
+            src={previewImage.src}
+            alt={previewImage.alt}
+            style={{ display: 'block', width: '100%', borderRadius: 6 }}
+          />
+        )}
+      </Modal>
 
       {/* ── 生成进度弹窗（已改为内联显示） ── */}
 

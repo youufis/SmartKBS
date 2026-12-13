@@ -43,10 +43,16 @@ const SVGViewer: React.FC<SVGViewerProps> = ({
     setImgError(false)
   }, [svgCode])
 
-  if (!svgCode) return null
-
   // SVG → data: URI（最可靠的跨浏览器渲染方式）
-  const svgDataUri = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgCode)
+  // 试题管理一屏可能有多张 SVG 缩略图：编码结果按 svgCode 缓存，翻页/勾选时
+  // 不再对同一段 SVG 反复 encodeURIComponent。
+  // 注意：hook 必须在任何 return 之前调用（svgCode 可能从空变成有值）。
+  const svgDataUri = React.useMemo(
+    () => (svgCode ? 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgCode) : ''),
+    [svgCode],
+  )
+
+  if (!svgCode) return null
 
   // AI 生成的 SVG 通常只写 viewBox、不写 width/height，浏览器给的固有尺寸是 300×150
   // （在自适应宽度的容器里甚至会直接塌成 0×0）。这里按 viewBox 反推宽高比，
@@ -95,6 +101,8 @@ const SVGViewer: React.FC<SVGViewerProps> = ({
     <img
       src={svgDataUri}
       alt={description || 'SVG'}
+      loading="lazy"
+      decoding="async"
       onError={() => setImgError(true)}
       style={fluid
         ? { width: Math.round(ratio * fluidHeight), height: 'auto', maxWidth: '100%', maxHeight: fluidHeight, objectFit: 'contain', display: 'block' }

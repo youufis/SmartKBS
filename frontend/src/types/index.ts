@@ -230,6 +230,11 @@ export interface QuestionInfo {
   media_files?: MediaFile[];
   /** 被考试/练习引用的次数（列表 include_refs=1 时返回） */
   ref_count?: number;
+  /** 引用明细：前端直接渲染成可跳转的考试/练习链接 */
+  refs?: {
+    exams: { id: number; title?: string; status?: string; creator_username?: string }[];
+    practices: { id: number; title?: string; status?: string; creator_username?: string }[];
+  };
   /** 配图统计（出题/生图接口返回，用于提示哪些图没成功） */
   media_summary?: { placeholders: number; media_files: number; done: number; pending: number; failed: number };
 }
