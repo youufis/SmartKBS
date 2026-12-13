@@ -155,6 +155,8 @@ def init_question_db():
                 c.execute("CREATE INDEX IF NOT EXISTS idx_exam_creator ON exams(creator_username)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_exam_status ON exams(status)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_eq_exam ON exam_questions(exam_id)")
+                # 题库列表按 question_id IN (...) 查引用；没有它只能全表扫
+                c.execute("CREATE INDEX IF NOT EXISTS idx_eq_question ON exam_questions(question_id)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_ea_exam ON exam_attempts(exam_id)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_ea_student ON exam_attempts(student_username)")
             except sqlite3.OperationalError:
@@ -271,6 +273,7 @@ def init_question_db():
             )""")
             try:
                 c.execute("CREATE INDEX IF NOT EXISTS idx_psq_session ON practice_session_questions(session_id)")
+                c.execute("CREATE INDEX IF NOT EXISTS idx_psq_question ON practice_session_questions(question_id)")
             except sqlite3.OperationalError:
                 pass
 
@@ -540,6 +543,9 @@ def init_question_db():
         raise
 
 
+_wal_ready_paths: set[str] = set()
+
+
 @contextmanager
 def get_connection():
     """获取试题库数据库连接的上下文管理器
@@ -549,7 +555,12 @@ def get_connection():
     try:
         conn = sqlite3.connect(str(DB_PATH), timeout=30, check_same_thread=False)
         conn.row_factory = sqlite3.Row  # 支持按列名访问
-        conn.execute("PRAGMA journal_mode=WAL")
+        # journal_mode 是数据库级持久设置：每个新连接都再写一次会反复抢写锁，
+        # 并发请求下反而把读请求串行化。进程内首个连接设置一次即可。
+        _db_key = str(DB_PATH)
+        if _db_key not in _wal_ready_paths:
+            conn.execute("PRAGMA journal_mode=WAL")
+            _wal_ready_paths.add(_db_key)
         conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute("PRAGMA busy_timeout=30000")
         yield conn

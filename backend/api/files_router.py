@@ -8,6 +8,8 @@
 
 import os
 
+import hashlib
+
 import uuid
 
 import shutil
@@ -19,6 +21,7 @@ from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Query
+from starlette.concurrency import run_in_threadpool
 
 from fastapi.responses import FileResponse, HTMLResponse
 
@@ -30,7 +33,7 @@ from backend.utils import path_within
 
 from backend.auth import is_admin
 
-from backend.config import BASE_DIR, STORAGE_DIR, TEMP_UPLOAD_ROOT, CHAT_ASSET_ROOT
+from backend.config import BASE_DIR, STORAGE_DIR, TEMP_UPLOAD_ROOT, CHAT_ASSET_ROOT, MEDIA_ROOT
 
 from backend.api.config_router import get_config_value
 
@@ -508,6 +511,62 @@ def _parse_file_owner_and_type(rel_path: str):
 
     return None, None
 
+# ── 题库配图缩略图 ──────────────────────────────────────────────
+# 列表里只有 60×30 的格子，却加载 1024×1024 的原图（实测单张 1.4MB）。
+# 首次请求时生成小图落盘缓存，后续直接发缓存；宽度走白名单，避免变成
+# 任意尺寸的图片处理器。
+_THUMB_WIDTHS = (120, 160, 240, 320, 480, 640)
+# 放在 question_media/ 下（该目录整体被 .gitignore 忽略）；.thumbs 不是数字目录，
+# sweep_orphan_dirs 不会把它当孤儿题图目录回收
+_THUMB_CACHE_DIR = MEDIA_ROOT / ".thumbs"
+_IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif")
+
+
+def _thumb_cache_path(rel_path: str, src: Path, width: int) -> Path:
+    st = src.stat()
+    key = hashlib.sha1(
+        f"{rel_path}|{st.st_mtime_ns}|{st.st_size}|{width}".encode("utf-8")
+    ).hexdigest()[:24]
+    return _THUMB_CACHE_DIR / f"{key}_{width}.jpg"
+
+
+def _thumb_for(src: Path, rel_path: str, width: int) -> Path | None:
+    """生成/复用缩略图；失败返回 None，调用方回落到原图。"""
+    try:
+        dest = _thumb_cache_path(rel_path, src, width)
+    except OSError:
+        return None
+    if dest.is_file() and dest.stat().st_size > 0:
+        return dest
+    tmp = None
+    try:
+        from PIL import Image, ImageOps
+        _THUMB_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        with Image.open(src) as im:
+            im = ImageOps.exif_transpose(im)
+            im.thumbnail((width, width), Image.LANCZOS)
+            if im.mode in ("RGBA", "LA", "P"):
+                rgba = im.convert("RGBA")
+                bg = Image.new("RGB", rgba.size, (255, 255, 255))
+                bg.paste(rgba, mask=rgba.split()[-1])
+                im = bg
+            elif im.mode != "RGB":
+                im = im.convert("RGB")
+            # 并发请求同一张图时不能共用同一个临时文件，否则会互相覆盖/替换失败
+            tmp = dest.with_name(f"{dest.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+            im.save(tmp, "JPEG", quality=82, optimize=True, progressive=True)
+        os.replace(tmp, dest)
+        return dest
+    except Exception as exc:
+        logger.warning(f"[files] 生成缩略图失败({rel_path} w={width}): {exc}")
+        if tmp is not None:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        return None
+
+
 @router.get("/{path:path}")
 
 async def serve_static_file(path: str, request: Request):
@@ -751,6 +810,24 @@ async def serve_static_file(path: str, request: Request):
 
     
 
+    # 题库配图：列表缩略图（?w=160）走缓存，避免 60×30 的格子下载 1.4MB 原图
+    thumb_w = request.query_params.get("w")
+    if (thumb_w and rel_path.startswith("question_media/")
+            and requested_path.lower().endswith(_IMAGE_EXTS)):
+        try:
+            width = int(thumb_w)
+        except (TypeError, ValueError):
+            width = 0
+        if width in _THUMB_WIDTHS:
+            # 首次生成要解码/缩放图片，放线程池，别阻塞事件循环
+            thumb = await run_in_threadpool(_thumb_for, Path(requested_path), rel_path, width)
+            if thumb is not None:
+                return FileResponse(
+                    str(thumb),
+                    media_type="image/jpeg",
+                    headers={"Cache-Control": "private, max-age=31536000, immutable"},
+                )
+
     # 白板图片按内容哈希命名，永不变化：给一年强缓存，学生只下一次。
 
     if rel_path.startswith(("question_media/whiteboard_assets/", "question_media/explore_canvas_assets/")):
@@ -806,6 +883,10 @@ async def serve_static_file(path: str, request: Request):
         except OSError:
 
             return FileResponse(requested_path)
+
+    # 题库配图文件名是 uuid，内容不会再变；一天内复用本地缓存，少一次往返
+    if rel_path.startswith("question_media/") and requested_path.lower().endswith(_IMAGE_EXTS):
+        return FileResponse(requested_path, headers={"Cache-Control": "private, max-age=86400"})
 
     return FileResponse(requested_path)
 

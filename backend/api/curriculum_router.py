@@ -963,7 +963,7 @@ def _split_section_to_kps(sec_name: str, original_kp: dict[str, Any]) -> list[di
 # ═══════════════════════════════════════════════════════════
 
 @router.get("/tree", summary="获取全部课程完整树形结构")
-async def get_curriculum_tree(request: Request):
+def get_curriculum_tree(request: Request):
     """返回课程→章→节→知识点的完整嵌套结构，学生视图会注入学习进度"""
     user = get_current_user(request)
     username = user["username"]

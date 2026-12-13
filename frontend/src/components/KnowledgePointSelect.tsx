@@ -104,6 +104,12 @@ interface Props {
   extraOptions?: (string | KpOption)[]
   allowClear?: boolean
   disabled?: boolean
+  /**
+   * 延迟到第一次展开下拉时才拉课程树。
+   * 试题管理这类“筛选器只是偶尔用”的页面，打开页面就为它多打一个
+   * /api/curriculum/tree（29KB + 后端约 300ms）并不划算。
+   */
+  lazy?: boolean
   placeholder?: string
   style?: React.CSSProperties
   className?: string
@@ -112,16 +118,18 @@ interface Props {
 const KnowledgePointSelect: React.FC<Props> = ({
   value, onChange, subject = '', multiple = true,
   extraOptions, maxCount, maxTagCount,
-  allowClear = true, disabled = false, placeholder, style, className,
+  allowClear = true, disabled = false, lazy = false, placeholder, style, className,
 }) => {
   // 提示语统一由控件给出（common:knowledgePointHint*），调用点不必各写一份
   const { t } = useTranslation('common')
   const [all, setAll] = useState<KpOption[]>(_cache || [])
+  const [loadRequested, setLoadRequested] = useState(() => !lazy)
   useEffect(() => {
+    if (!loadRequested) return
     let alive = true
     loadKnowledgePoints().then((opts) => { if (alive) setAll(opts) })
     return () => { alive = false }
-  }, [])
+  }, [loadRequested])
 
   const options = useMemo(() => {
     const filtered = subject ? all.filter((o) => o.subject === subject) : all
@@ -188,6 +196,7 @@ const KnowledgePointSelect: React.FC<Props> = ({
       options={options}
       value={arr}
       onChange={handle}
+      onOpenChange={(open) => { if (open && !loadRequested) setLoadRequested(true) }}
       style={style}
       className={className}
     />

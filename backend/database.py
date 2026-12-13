@@ -3309,6 +3309,9 @@ def init_db():
         raise
 
 
+_wal_ready_paths: set[str] = set()
+
+
 @contextmanager
 def get_connection():
     """获取数据库连接的上下文管理器
@@ -3321,7 +3324,12 @@ def get_connection():
     conn = None
     try:
         conn = sqlite3.connect(str(DB_PATH), timeout=30, check_same_thread=False)
-        conn.execute("PRAGMA journal_mode=WAL")
+        # journal_mode 是数据库级持久设置：每个新连接都再写一次会反复抢写锁，
+        # 并发请求下反而把读请求串行化。进程内首个连接设置一次即可。
+        _db_key = str(DB_PATH)
+        if _db_key not in _wal_ready_paths:
+            conn.execute("PRAGMA journal_mode=WAL")
+            _wal_ready_paths.add(_db_key)
         conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute("PRAGMA busy_timeout=30000")
         yield conn
@@ -3378,7 +3386,10 @@ def get_transaction():
     适用于批量导入等需要多次操作统一提交的场景
     """
     conn = sqlite3.connect(str(DB_PATH), timeout=30)
-    conn.execute("PRAGMA journal_mode=WAL")
+    _db_key = str(DB_PATH)
+    if _db_key not in _wal_ready_paths:
+        conn.execute("PRAGMA journal_mode=WAL")
+        _wal_ready_paths.add(_db_key)
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.execute("PRAGMA busy_timeout=30000")
     try:
