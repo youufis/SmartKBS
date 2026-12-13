@@ -1317,9 +1317,9 @@ Git-based online incremental upgrade system:
 
 Current version **9.4.0**. Only changes a reader can notice are listed; per-commit detail lives in the git history. Everything up to v9.2.0 is merged into one section below.
 
-### Question bank performance and reference links
+### Question bank and display
 
-**⚡ Question bank opening and paging**
+**⚡ Opening and paging**
 
 - Lightweight stem previews; 20 rows per page, remembered per user
 - Server-side thumbnails for list media; lighter first screen and page changes
@@ -1329,15 +1329,6 @@ Current version **9.4.0**. Only changes a reader can notice are listed; per-comm
 
 - Reference counts expand into exam / practice details with direct links
 - Expanded rows show the same reference list
-- Reference lookups are indexed
-
-**🧵 Responsiveness and stability**
-
-- Question bank, analytics and curriculum hot paths no longer block each other
-- Reference lookups are indexed
-- Database initialisation is steadier under concurrent reads
-
-### 2026-12-12 · Question display & theme fixes
 
 **📝 Question display**
 
@@ -1350,7 +1341,13 @@ Current version **9.4.0**. Only changes a reader can notice are listed; per-comm
 - Unified theme colors for explanation blocks, selected / correct options, class drill, polls and quest feedback
 - Questions, explanations and feedback blocks stay readable in dark themes
 
-### 2026-12-11 · Course resource opening
+**🧵 Responsiveness and stability**
+
+- Question bank, analytics and curriculum hot paths no longer block each other
+- Reference lookups are indexed
+- Database initialisation is steadier under concurrent reads
+
+### Course resource opening
 
 **🔗 Resource opening**
 
@@ -1358,7 +1355,7 @@ Current version **9.4.0**. Only changes a reader can notice are listed; per-comm
 - Exams, quizzes, polls and code practice now enter the correct entry by role and state
 - Lesson casts and news now open; lesson materials preview carries auth
 
-### 2026-12-10 · Assignment auto-grading
+### Assignments
 
 **🤖 Auto grading**
 
@@ -1370,7 +1367,7 @@ Current version **9.4.0**. Only changes a reader can notice are listed; per-comm
 - Assignment list columns reordered, single-line dates, reset under ⋯, short requirement tooltip
 - System configuration adds the auto-grade master switch, interval, batch size and retries; homework grading has its own output budget
 
-### 2026-12-09 · AI assistance & generation
+### AI assistance and generation
 
 **📊 Reports and content**
 
