@@ -340,6 +340,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "AI_JSON_OBJECT_MODE": False,          # 强制 response_format=json_object（个别网关不支持，失败会自动降级）
     "AI_STRICT_PARSE": True,               # 严格解析：不接受截断救回的残缺结果，并逐题做字段体检
     "IMAGE_EXTRACT_MAX_TOKENS": 8000,      # 单次图片识别（题目提取）的 token 预算，长图/多图可上调
+    # ── 文档试题导入（docx 公式 OCR / PDF 页面视觉）──
+    "DOCX_OCR_WORKERS": 4,                 # Word 公式图片转 LaTeX 的并发数（1~8）
+    "PDF_RENDER_DPI": 200,                 # PDF 页面渲染分辨率，越高公式越清晰、token 越贵
+    "PDF_MAX_PAGES": 30,                   # 单份 PDF 最多处理页数，超出部分忽略
     # 出题链路（试题管理 / 同步练习 / 课堂闯关 / AI 补全）的输出 token 预算：
     # 每道题按 PER_ITEM 估，整批不低于 MIN、不高于 MAX；含配图自动 x2。改完下一轮出题生效。
     # 腰斩的典型症状：整批缺答案、解析里的公式只剩半截 rac{2}{2}。
@@ -787,6 +791,9 @@ _NUM_RANGES: dict[str, tuple[float, float]] = {
     "AI_REQUEST_TIMEOUT": (5, 900),
     # 图片题目提取的 token 预算：下限防呆，上限按住模型上下文（超出只会白等一次超时）
     "IMAGE_EXTRACT_MAX_TOKENS": (500, 32000),
+    "DOCX_OCR_WORKERS": (1, 8),
+    "PDF_RENDER_DPI": (120, 300),
+    "PDF_MAX_PAGES": (1, 100),
     # 出题 token 预算：必须在此登记，否则配置页改了保存不生效（未知键会被丢弃）
     "QUESTION_GEN_TOKENS_PER_ITEM": (200, 8000),
     "QUESTION_GEN_TOKENS_MIN": (500, 32000),

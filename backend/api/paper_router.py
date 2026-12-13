@@ -12,6 +12,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from backend.api.dependencies import get_current_user
+from backend.ai_budget import budget
 from backend.auth import is_admin
 from backend.ai_task_manager import task_manager
 from backend.logger import logger
@@ -954,7 +955,7 @@ async def _build_exam_plan(req: ExamPlanRequest, subject: str, username: str) ->
             text = await call_ai_async(
                 prompt, api_key, json_mode=True,
                 kb_query=f"{subject} {'、'.join(kps)}".strip() or subject,
-                max_tokens=1800,
+                max_tokens=budget("exam_plan_template"),
             )
             raw = _plan_parse_json(text)
             if raw:
@@ -1090,7 +1091,7 @@ async def _build_exam_requirements(req: ExamRequirementRequest, subject: str,
         text = await call_ai_async(
             prompt, api_key, json_mode=False,
             kb_query=f"{subject} {'、'.join(kps)}".strip() or subject,
-            max_tokens=320,
+            max_tokens=budget("exam_requirements"),
         )
         cleaned = _requirements_clean(text)
         if cleaned:

@@ -52,6 +52,11 @@ BUDGETS: dict[str, dict[str, Any]] = {
     # 数值原样搬进表里，行为不变，只是从此可在配置页调、也不会再被全仓扫描判红。
     "openmaic_idea":    {"default": 900,   "key": "AI_TOKENS_OPENMAIC_IDEA",    "note": "互动课堂 AI 辅助需求描述"},
     # ── 出题链路（按题量估，见 ai_service.estimate_question_tokens）──
+    # 智能组卷 · AI 创建考试（模板 JSON / 一句话附加要求），原先硬编码在 paper_router
+    "exam_plan_template": {"default": 1800, "key": "AI_TOKENS_EXAM_PLAN",
+                           "note": "AI 创建考试：考试模板/结构 JSON"},
+    "exam_requirements":  {"default": 320,  "key": "AI_TOKENS_EXAM_REQUIREMENTS",
+                           "note": "AI 创建考试：附加要求（一句话）"},
     "question_per_item": {"default": 1400, "key": "QUESTION_GEN_TOKENS_PER_ITEM", "note": "出题单题预算（含配图自动 x2）"},
     "question_min":      {"default": 4000, "key": "QUESTION_GEN_TOKENS_MIN",      "note": "出题单次下限"},
     "question_max":      {"default": 16000, "key": "QUESTION_GEN_TOKENS_MAX",     "note": "出题单次上限"},
