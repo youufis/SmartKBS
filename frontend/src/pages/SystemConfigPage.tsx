@@ -536,6 +536,12 @@ const GLOBAL_CONFIG_FIELDS: ConfigField[] = [
   { key: 'QUESTION_GEN_TOKENS_MIN', labelKey: 'field_QUESTION_GEN_TOKENS_MIN', descKey: 'field_QUESTION_GEN_TOKENS_MIN_desc', bucket: 'aiBucketQuestion', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
   { key: 'QUESTION_GEN_TOKENS_MAX', labelKey: 'field_QUESTION_GEN_TOKENS_MAX', descKey: 'field_QUESTION_GEN_TOKENS_MAX_desc', longDescKey: 'field_QUESTION_GEN_TOKENS_MAX_tip', bucket: 'aiBucketQuestion', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
   { key: 'IMAGE_EXTRACT_MAX_TOKENS', labelKey: 'field_IMAGE_EXTRACT_MAX_TOKENS', descKey: 'field_IMAGE_EXTRACT_MAX_TOKENS_desc', bucket: 'aiBucketQuestion', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
+  { key: 'AI_TOKENS_EXAM_PLAN', labelKey: 'field_AI_TOKENS_EXAM_PLAN', descKey: 'field_AI_TOKENS_EXAM_PLAN_desc', bucket: 'aiBucketQuestion', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
+  { key: 'AI_TOKENS_EXAM_REQUIREMENTS', labelKey: 'field_AI_TOKENS_EXAM_REQUIREMENTS', descKey: 'field_AI_TOKENS_EXAM_REQUIREMENTS_desc', bucket: 'aiBucketQuestion', type: 'number', group: 'aioutput', level: 'advanced', required: false, unitKey: 'unitToken' },
+  // 文档试题导入：Word 公式 OCR 并发 / PDF 渲染参数
+  { key: 'DOCX_OCR_WORKERS', labelKey: 'field_DOCX_OCR_WORKERS', descKey: 'field_DOCX_OCR_WORKERS_desc', bucket: 'aiBucketQuestion', type: 'number', group: 'aioutput', required: false, unitKey: 'unitThread' },
+  { key: 'PDF_RENDER_DPI', labelKey: 'field_PDF_RENDER_DPI', descKey: 'field_PDF_RENDER_DPI_desc', bucket: 'aiBucketQuestion', type: 'number', group: 'aioutput', required: false },
+  { key: 'PDF_MAX_PAGES', labelKey: 'field_PDF_MAX_PAGES', descKey: 'field_PDF_MAX_PAGES_desc', bucket: 'aiBucketQuestion', type: 'number', group: 'aioutput', required: false, unitKey: 'unitPage' },
   // ── aiBucketLongtext ──
   { key: 'AI_TOKENS_LESSON_PLAN', labelKey: 'field_AI_TOKENS_LESSON_PLAN', descKey: 'field_AI_TOKENS_LESSON_PLAN_desc', bucket: 'aiBucketLongtext', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
   { key: 'AI_TOKENS_COURSEWARE_HTML', labelKey: 'field_AI_TOKENS_COURSEWARE_HTML', descKey: 'field_AI_TOKENS_COURSEWARE_HTML_desc', bucket: 'aiBucketLongtext', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },

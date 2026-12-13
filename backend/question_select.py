@@ -73,8 +73,13 @@ _STOP_WORDS = {"的", "地", "得", "与", "和", "及", "以及", "及其", "�
 _SUFFIX_STRIP = re.compile(r"(原理|方法|技术|概述|应用|优化|算法|设计|实现|介绍|基础|入门|进阶|实战|及其\w*|的\w*)$")
 
 
+#: 导入时插在题干里的插图占位（docx 通道），查重时必须忽略，否则同一道题从
+#: docx 与 PDF 各导一次会因"有没有这个标记"被判成两道不同的题
+_FIG_TOKEN_RE = re.compile(r"⟦FIG:[0-9a-f]{8,40}⟧")
+
+
 def norm(s: Any) -> str:
-    t = str(s or "")
+    t = _FIG_TOKEN_RE.sub("", str(s or ""))
     for ch in _PUNCT:
         t = t.replace(ch, "")
     return t.lower()

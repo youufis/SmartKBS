@@ -15,7 +15,7 @@
 >
 > SSE streaming and WebSocket channels carry classroom concurrency. AI runs on Alibaba Cloud DashScope (Qwen / Wanxiang), DeepSeek or a local Ollama engine, switchable across cloud / hybrid / local tiers; every byte of data stays in local SQLite files and local directories, so the platform can run fully offline.
 >
-> This build keeps the unified display rules for questions, options and formulas, and further speeds up opening and paging the question bank: lightweight stem previews, 20 rows per page remembered per user, server-generated thumbnails, and reference counts that expand into exams / practices with direct links.
+> This build keeps the unified display rules for questions, options and formulas, and further speeds up opening and paging the question bank: lightweight stem previews, 20 rows per page remembered per user, server-generated thumbnails, and reference counts that expand into exams / practices with direct links. Question import now covers Word and PDF: MathType equations become LaTeX and figures attach to their questions; PDFs are recognised page by page, keeping formulas and layout intact with figures mapped to the right question.
 
 **Version 9.4.0** ｜ **Backend FastAPI** ｜ **Frontend React 19 + TypeScript** ｜ **License AGPL-3.0**
 
@@ -36,6 +36,8 @@
 > 📌 **Highlights of V9.4.0** (outline · grouped by feature)
 >
 > - ⚡ **Question bank opening & paging**: lightweight stem previews, 20 rows per page remembered per user; server-side thumbnails keep the first screen and page changes light
+> - 📄 **Word / PDF question import**: MathType equations to LaTeX with figures attached per question; PDFs read page by page with formulas and layout preserved; long files run as background tasks
+> - ⚙️ **Import & budget settings**: Word formula concurrency plus PDF render DPI / page limit are configurable; AI exam-creation budgets join the shared budget table
 > - 🔗 **Reference links**: reference counts expand into exam / practice details with direct links; expanded rows show the same list
 > - 🧵 **Responsiveness & stability**: question bank, analytics and curriculum hot paths no longer block the event loop; reference lookups are indexed; database concurrency is steadier
 > - 📝 **Question display & formula rendering**: unified long-stem and option layout across quick quiz, quest, wrong-answer review, question bank and exam results; fixed inline formulas, two-line clamping and the no-answer state; question-manager previews adapt to the dialog width and formula blocks in explanations render again
@@ -72,7 +74,7 @@
 
 **One account, one pipeline.** Teachers build a course in the syllabus, bind lesson casts, practice, exams, polls, code practice and files to knowledge points, then use the lesson checklist to orchestrate resources and activities into every stage of a lesson; in class, roll-call, cold-call, quiz and whiteboard data land in the database in real time; after class, assignments are graded automatically on submission, practice and exam results flow back, and learning analytics and student profiles update with them; by the next round of preparation, the system already knows which concept this class has not fully grasped. Teaching, learning, practice, assessment and administration are not five modules bolted together — they are five segments of the same pipeline. The global "Kai" guide (floating button / Ctrl+K / avatar menu) lets anyone search features, ask how to use them and jump straight there, so a new teacher does not need the manual first.
 
-Questions, options and formulas share the same layout rules: long stems read consistently across quick quiz, quest, wrong-answer review, question bank and exam results, without page-specific clipping or blank space; question-manager previews fill the available width, with wide formulas and code scrolling inside the preview. The question bank follows the same rule: paged loading, server-side thumbnails and reference links, so it stays fast as the bank grows.
+Questions, options and formulas share the same layout rules: long stems read consistently across quick quiz, quest, wrong-answer review, question bank and exam results, without page-specific clipping or blank space; question-manager previews fill the available width, with wide formulas and code scrolling inside the preview. The question bank follows the same rule: paged loading, server-side thumbnails and reference links, so it stays fast as the bank grows. Question import covers Word and PDF — equations become LaTeX, figures attach to their questions, and imported stems follow the same rendering rules.
 
 **Subject-agnostic by configuration, stages built in.** Subject lists, grades, classes, question types, titles, AI models and prompt templates all come from configuration; switching the course system means changing configuration, not code. Subject display order can also be dragged directly in the Curriculum sidebar (admins only, applies school-wide). The platform itself started from a single "Artificial Intelligence" course and was later generalised into a multi-subject layout — "zero subject hard-coding" is a delivered fact, not a slogan. Three stages are preset — primary, junior secondary and senior secondary — with 12 grades from Grade 1 to Senior 3. A teacher can hold a multi-grade teaching scope such as `高一|高二` (Senior 1 | Senior 2), and all reads and writes are confined to that scope; courses, exercise submission and resource sharing open on the grade intersection.
 
@@ -155,7 +157,7 @@ The six chapters map one-to-one onto the tracks listed in the preface (🏠 Entr
 | Track | Chapter | Covers | Areas |
 | --- | --- | --- | :---: |
 | 🏠 Entry | [Home and To-Dos](#ch-home) | Role-aware dashboard, aggregated student to-dos | 2 |
-| 🧑‍🏫 Teach | [Teaching and Resources](#ch-teach) | Course syllabus (drag-to-order subjects and courses · role-aware knowledge-point resources), AI lesson cast, AI interactive classroom (OpenMAIC cloud engine · materials · cloud import · archive export), AI podcast, AI teaching assistant (teaching snapshot · structured output), question bank management (generate / extract / manual entry / id link · reference links · cross-subject formulas · unified long-stem and option layout · list thumbnails · figure management) and tag maintenance (with recycle bin), exam publishing (AI exam creation · per-student shuffling · pre-publish checklist), smart paper generation and Word export (with figures), AI teaching resource recommendations, AI-generated HTML resources (2D / 3D scenes), resource centre, resource management (tree table · filters · bulk delete · in-app preview), file centre (bulk delete · in-app preview), local library (AI summary & tags) | 14 |
+| 🧑‍🏫 Teach | [Teaching and Resources](#ch-teach) | Course syllabus (drag-to-order subjects and courses · role-aware knowledge-point resources), AI lesson cast, AI interactive classroom (OpenMAIC cloud engine · materials · cloud import · archive export), AI podcast, AI teaching assistant (teaching snapshot · structured output), question bank management (generate / Word·PDF import / manual entry / id link · reference links · cross-subject formulas · unified long-stem and option layout · list thumbnails · figure management) and tag maintenance (with recycle bin), exam publishing (AI exam creation · per-student shuffling · pre-publish checklist), smart paper generation and Word export (with figures), AI teaching resource recommendations, AI-generated HTML resources (2D / 3D scenes), resource centre, resource management (tree table · filters · bulk delete · in-app preview), file centre (bulk delete · in-app preview), local library (AI summary & tags) | 14 |
 | 🎓 Learn | [Learning and Practice](#ch-learn) | AI chat, AI companion (profile · long-term memory · care), explore canvas, course exercises, targeted practice, wrong-answer review, daily picks and news, code practice | 8 |
 | 🎪 Practise | [Classroom Activities](#ch-practice) | Class quiz, voting, questions, class drill, class ladder, buzzer rounds, discussions, whiteboard, attendance and roll call, assignments (chat / files · auto-grade on submission · top-up / forced regrade), knowledge quests, lesson checklist (four states · modal editor · evidence-based completion · AI checkpoints · scores · progress) | 10 |
 | 📊 Assess | [Analytics and Motivation](#ch-assess) | Learning analytics, class summary (all activities), AI class reports (participation / supervision / resources), teaching briefing, progress, activity monitoring, view tracking, exports, points, classroom points, hall of glory (AI citations), growth portfolio, My portrait | 12 |
@@ -288,7 +290,7 @@ AI-powered teaching tool assistant for teachers and administrators:
 AI-powered smart question management system supporting manual entry, AI generation and smart extraction across question types and multimedia:
 
 - **🤖 One-Click AI Generation**: Automatically generate questions by subject, type, knowledge point, difficulty, and quantity
-- **📤 Smart Extraction**: Supports pasting text or uploading .docx/JSON files, automatically identifies types, options, and answers
+- **📤 Smart Extraction**: Supports pasting text or uploading Word / PDF / JSON; Word parses MathType equations to LaTeX and attaches figures per question, including tables, options and text boxes; PDFs are read page by page with formulas and layout preserved and in-page figures mapped to questions; long files run as background tasks
 - **✍️ Manual Entry**: shares one form with editing — click the circle / checkbox to set the answer, option letters are generated automatically, true/false uses a switch, and "Save & Continue" supports batch entry
 - **🎯 Direct question link**: from wrong-answer review, practice detail or class drill, click the question id to jump back to it; your own questions open editable, others open read-only, recycled ones switch to the recycle view
 - **🧱 One door into the bank**: AI generation, smart extraction and every practice / quiz backfill share the same entry point — validate, dedup, one transaction, link knowledge points after commit; ungradeable questions are turned away at the door with a reason. One write path per question, so grading, duplicate checks and question selection agree from the source onward, and a future gate only has to be added in one place
@@ -1316,6 +1318,23 @@ Git-based online incremental upgrade system:
 ## Changelog
 
 Current version **9.4.0**. Only changes a reader can notice are listed; per-commit detail lives in the git history. Everything up to v9.2.0 is merged into one section below.
+
+### Smart question import
+
+**📄 Word structure parsing**
+
+- MathType equations to LaTeX, restored from the source text
+- Figures attached per question; tables, options and text boxes handled
+
+**📕 PDF page recognition**
+
+- Page-by-page recognition with formulas and layout preserved
+- In-page figures mapped to questions; long files run as background tasks
+
+**⚙️ Settings and budgets**
+
+- Word formula concurrency, PDF render DPI and page limit are configurable
+- AI exam-creation budgets join the shared budget table; hard-coded limits removed
 
 ### Question bank and display
 

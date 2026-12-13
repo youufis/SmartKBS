@@ -700,7 +700,8 @@ def _build_generate_prompt(subject: str, knowledge_points: str, type_desc: str, 
 
 
 async def _call_dashscope_agent(prompt: str, api_key: str, json_mode: bool = False,
-                                kb_query: str = "", max_tokens: int | None = None) -> str:
+                                kb_query: str = "", max_tokens: int | None = None,
+                                temperature: float | None = None) -> str:
     """调用 AI（异步）- 检索增强 + 直连生成；json_mode 由网关保证输出合法 JSON
 
     max_tokens 一律由调用点显式给（见 _estimate_generate_max_tokens）：非流式请求不给上限，
@@ -708,7 +709,7 @@ async def _call_dashscope_agent(prompt: str, api_key: str, json_mode: bool = Fal
     """
     from backend.api.ai_service import call_ai_async
     return await call_ai_async(prompt, api_key, json_mode=json_mode, kb_query=kb_query,
-                               max_tokens=max_tokens)
+                               max_tokens=max_tokens, temperature=temperature)
 
 
 def _estimate_generate_max_tokens(count: int, with_media: bool = False) -> int:
@@ -2376,13 +2377,21 @@ def _parse_json_field_safe(val):
 
 
 def _build_batch_extract_prompt(subject: str, difficulty: str, chunk: str,
-                               part: int, total: int) -> str:
+                               part: int, total: int,
+                               strict_source: bool = False) -> str:
     """分批提取 prompt: 声明"这是长文档的第 i/N 部分", 只提取真实存在的题, 防编造"""
     from backend.prompts import build_ai_role
     difficulty_desc = {"easy": "简单", "medium": "中等", "hard": "困难"}.get(difficulty, "中等")
     ai_role = build_ai_role(subject=subject)
     from backend.prompts.question_schema import CODE_KEEP_RULE
     code_rule = CODE_KEEP_RULE
+    strict_rules = "" if not strict_source else """
+7. **忠于原文**：$...$ 是原文档公式的精确转写，必须原样保留，禁止改写或化简
+8. **插图占位**：⟦FIG:xxxxxxxx⟧ 必须原样保留在对应题干/选项里，不得删除或搬移
+9. **原卷没有答案不算“不完整”**：不要因此跳过题目；选择题按判断给字母并在 explanation
+   注明「原卷未提供答案，此答案由模型推断，请核对」；解答题 answer 填「（原卷未提供答案，
+   待补）」
+"""
     return f"""下面是一份长文档的第 {part}/{total} 部分，其中包含若干试题（部分题目可能被截断不完整）。
 
 === 文本数据 ===
@@ -2402,7 +2411,7 @@ def _build_batch_extract_prompt(subject: str, difficulty: str, chunk: str,
 3. 每个试题必须包含：题目、正确答案、题型（single/multiple/true_false/short/fill）
 4. 选择题必须有选项（A/B/C/D），判断题选项为 {{"对":"对","错":"错"}}
 5. 本段没有题目时输出 []
-6. {code_rule}
+6. {code_rule}{strict_rules}
 
 JSON 格式：
 [
@@ -2416,6 +2425,128 @@ JSON 格式：
     "difficulty": "easy/medium/hard"
   }}
 ]"""
+
+
+_SECTION_HEADER_RE = re.compile(
+    r"^\s*(?:[一二三四五六七八九十]+\s*、[^\n]{0,60}|第[一二三四五六七八九十\d]+部分[^\n]{0,60})\s*\n+",
+    re.MULTILINE,
+)
+#: 模型把"四、解答题…15. 如图"挤在同一行时，剥到题号前为止
+_SECTION_HEADER_INLINE_RE = re.compile(
+    r"^\s*(?:[一二三四五六七八九十]+\s*、|第[一二三四五六七八九十\d]+部分)"
+    r"[^\n]{0,80}?(?=\d{1,3}\s*[.、．](?!\d))"
+)
+_PAGE_MARK_RE = re.compile(
+    r"(?m)^\s*(?:第\s*\d+\s*页(?:\s*[,，/／]?\s*共\s*\d+\s*页)?|"
+    r"Page\s*\d+(?:\s*(?:of|/)\s*\d+)?)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _strip_section_headers(items: list[dict[str, Any]]) -> None:
+    """视觉模型常把"一、选择题…"这类大标题并进第 1 题，去掉它，题号才能回到行首。"""
+    for q in items:
+        if not isinstance(q, dict):
+            continue
+        text = str(q.get("question") or "")
+        cleaned = _PAGE_MARK_RE.sub("", text)
+        cleaned = _SECTION_HEADER_RE.sub("", cleaned, count=1).lstrip()
+        cleaned = _SECTION_HEADER_INLINE_RE.sub("", cleaned, count=1).lstrip()
+        if cleaned:
+            q["question"] = cleaned
+
+
+async def _run_pdf_pages(pdf_doc, subject: str, difficulty: str,
+                          username: str, api_key: str, model: str) -> dict[str, Any]:
+    """逐页视觉识别 → 合并入库 → 挂页内插图。"""
+    all_q: list[dict] = []
+    notes: list[str] = []
+    has_answer_key = any(_ANSWER_KEY_RE.search(t or "") for t in pdf_doc.page_texts)
+
+    total_pages = len([p for p in pdf_doc.pages if p]) or 1
+    done_pages = 0
+    for idx, png in enumerate(pdf_doc.pages):
+        if not png:
+            continue
+        try:
+            qs, pg_notes = await _vision_extract_questions(
+                png, "image/png", subject, difficulty, api_key, model, strict_source=True)
+        except Exception as e:  # 单页失败不连坐整份 PDF
+            logger.warning(f"[PDF提取] 第 {idx + 1} 页失败: {e}")
+            notes.append(f"第{idx + 1}页识别失败：{str(e)[:80]}")
+            continue
+        _strip_section_headers(qs)
+        page_text = pdf_doc.page_texts[idx] if idx < len(pdf_doc.page_texts) else ""
+        if qs and not _ANSWER_KEY_RE.search(page_text or ""):
+            _mark_inferred_answers(qs, page_text or "")
+            _reconcile_choice_answers(qs)
+        all_q.extend(qs)
+        if pg_notes:
+            notes.append(f"第{idx + 1}页：" + "；".join(pg_notes))
+        done_pages += 1
+        try:
+            from backend.ai_task_manager import report_progress
+            report_progress(phase="extract", total=total_pages, done=done_pages,
+                            message=f"已识别第 {idx + 1} 页，累计 {len(all_q)} 题")
+        except Exception:
+            pass
+        logger.info(f"[PDF提取] 第 {idx + 1}/{len(pdf_doc.pages)} 页识别 {len(qs)} 题")
+
+    if not all_q:
+        detail = "PDF 未提取到任何试题（页面可能是空白/图片过小/模型输出异常），请检查文件或改传截图"
+        if notes:
+            detail += "。失败原因：" + "；".join(notes[:2])
+        raise HTTPException(status_code=502, detail=detail)
+
+    saved = _persist_extracted_questions(all_q, subject, difficulty, username, "pdf")
+    fig_warn = _safe_attach(_attach_pdf_figures, saved, pdf_doc, label="PDF 插图")
+    page_total = len([p for p in pdf_doc.pages if p])
+    dup = sum(1 for q in saved if isinstance(q, dict) and q.get("duplicated"))
+    fresh = len(saved) - dup
+    note = f"PDF 共 {page_total} 页，识别 {len(all_q)} 题，新增 {fresh} 题"
+    if dup:
+        note += f"（重复回填 {dup} 条）"
+    if not has_answer_key:
+        note += "；答案请以原卷为准，系统推断的答案已标注"
+    extras = [x for x in (list(pdf_doc.warnings) + notes + list(fig_warn)) if x]
+    if extras:
+        note += "；" + "；".join(extras)
+    logger.info(f"用户 {username} PDF 提取完成: {note}")
+    return {
+        "message": f"成功从 PDF 提取 {fresh} 道试题" + (f"（另 {dup} 条重复）" if dup else ""),
+        "questions": saved,
+        "total": len(saved),
+        "note": note,
+        "warnings": fig_warn,
+    }
+
+
+async def _extract_pdf_questions(pdf_doc, subject: str, difficulty: str,
+                                 username: str) -> dict[str, Any]:
+    """PDF 通道入口：页数少同步返回，页数多转后台任务。"""
+    api_key, _ = get_api_keys(username)
+    if not api_key:
+        raise HTTPException(status_code=400, detail="未配置 API Key，请先在系统配置中设置")
+    model = resolve_vl_model(get_config_value("MODEL_VL_NAME", ""))
+    pages = [p for p in pdf_doc.pages if p]
+    if not pages:
+        raise HTTPException(status_code=400, detail="PDF 没有可读取的页面内容")
+
+    if len(pages) <= 3:
+        return await _run_pdf_pages(pdf_doc, subject, difficulty, username, api_key, model)
+
+    from backend.ai_task_manager import task_manager
+
+    async def _run() -> dict[str, Any]:
+        return await _run_pdf_pages(pdf_doc, subject, difficulty, username, api_key, model)
+
+    task_id = await task_manager.create_task(
+        description=f"教师 {username} PDF 提取（{len(pages)} 页）",
+        coro_factory=_run,
+    )
+    return {"mode": "task", "task_id": task_id, "pages": len(pages),
+            "estimated": len(pages),
+            "message": f"PDF 共 {len(pages)} 页，已转后台识别，请稍候…"}
 
 
 @router.post("/extract")
@@ -2437,6 +2568,8 @@ async def extract_questions_from_text(
     # 提取文本内容
     content = ""
     source_label = "paste"
+    doc_ctx = None
+    pdf_ctx = None
     if file and file.filename:
         ext = os.path.splitext(file.filename.lower())[1]
         supported = {'.docx', '.txt', '.md', '.pdf', '.json'}
@@ -2451,10 +2584,32 @@ async def extract_questions_from_text(
             if len(file_bytes) > _MAX_DOC_BYTES:
                 raise HTTPException(status_code=400, detail="文件过大（上限 20MB），请拆分后上传")
             # docx/pypdf 解析是纯 CPU 活, 放线程里做, 避免冻结事件循环(Q7)
-            content = await asyncio.to_thread(_extract_text_from_file, file_bytes, ext)
+            if ext == ".docx":
+                _doc_key, _ = get_api_keys(username)
+                doc_ctx = await asyncio.to_thread(_extract_docx_document, file_bytes, _doc_key)
+                content = doc_ctx.text
+            elif ext == ".pdf":
+                from backend.pdf_document import render_pdf
+
+                try:
+                    _dpi = int(get_config_value("PDF_RENDER_DPI", 200) or 200)
+                    _max_pages = int(get_config_value("PDF_MAX_PAGES", 30) or 30)
+                except (TypeError, ValueError):
+                    _dpi, _max_pages = 200, 30
+                pdf_ctx = await asyncio.to_thread(
+                    render_pdf, file_bytes, dpi=_dpi, max_pages=_max_pages)
+                content = ""
+            else:
+                content = await asyncio.to_thread(_extract_text_from_file, file_bytes, ext)
             source_label = ext.lstrip(".")
         except HTTPException:
             raise
+        except ImportError as e:
+            logger.error(f"解析文件缺少依赖: {e}")
+            raise HTTPException(
+                status_code=400,
+                detail=f"解析文件缺少组件：{e}。PDF 需要 PyMuPDF，请联系管理员安装",
+            )
         except Exception as e:
             logger.error(f"解析文件失败: {e}")
             raise HTTPException(status_code=400, detail=f"解析文件失败: {str(e)}")
@@ -2463,6 +2618,9 @@ async def extract_questions_from_text(
     else:
         raise HTTPException(status_code=400, detail="请提供粘贴文本或上传文件（docx/txt/md/pdf/json）")
 
+    if pdf_ctx is not None:
+        return await _extract_pdf_questions(pdf_ctx, subject, difficulty, username)
+
     if len(content) < 10:
         raise HTTPException(status_code=400, detail="文本内容太少，无法提取试题")
 
@@ -2470,7 +2628,30 @@ async def extract_questions_from_text(
     #    再在任意嵌套结构(按课/章分组、题库导出等)里深挖题目字典。
     #    成功即全量入库：0 token、不受"喂模型长度上限/输出截断"影响 ──
     questions = None
-    extract_note = ""
+    if doc_ctx is not None:
+        _visible = re.sub(r"⟦[^⟧]+⟧", "", content or "").strip()
+        if len(_visible) < 20 and doc_ctx.figures:
+            raise HTTPException(
+                status_code=400,
+                detail="这个 Word 的内容几乎全是整页图片（扫描件），无法直接读文字。"
+                       "请另存为 PDF 后上传，或改用「从图片提取」上传页面截图。",
+            )
+
+    doc_note = ""
+    if doc_ctx is not None:
+        bits = []
+        if doc_ctx.equations:
+            bits.append(f"公式 {len(doc_ctx.equations)} 个已转 LaTeX")
+        if doc_ctx.figures:
+            bits.append(f"插图 {len(doc_ctx.figures)} 张")
+        bits.extend(dict.fromkeys(doc_ctx.warnings))
+        if not _ANSWER_KEY_RE.search(content):
+            bits.append("未检索到答案（选择题答案为模型推断、解答题标记待补），请以原卷为准")
+        doc_note = "；".join(bits)
+    is_exam_source = doc_ctx is not None or _looks_like_exam(content)
+
+    _formula_warn: list[str] = []
+    extract_note = doc_note
     if source_label == "json" or content.lstrip()[:1] in ("[", "{"):
         try:
             from backend.json_repair import try_parse_repaired
@@ -2503,14 +2684,24 @@ async def extract_questions_from_text(
         batches = pack_batches(blocks)
 
         if len(batches) <= 1:
-            prompt = _build_extract_prompt(subject, difficulty, batches[0] if batches else content)
+            prompt = _build_extract_prompt(subject, difficulty,
+                                           batches[0] if batches else content,
+                                           strict_source=is_exam_source)
             logger.info(f"开始调用AI提取试题: subject={subject}, source={source_label}, content_len={len(content)}")
             try:
-                result_text = await _call_dashscope_agent(prompt, api_key, json_mode=True, kb_query=subject)
+                result_text = await _call_dashscope_agent(prompt, api_key, json_mode=True,
+                                                          kb_query=subject, temperature=0)
             except Exception as e:
                 logger.error(f"AI 提取试题失败: {e}")
                 raise HTTPException(status_code=502, detail=f"AI 提取失败: {str(e)}")
             questions = _parse_ai_response(result_text)
+            if doc_ctx is not None:
+                _fix_backslash_escapes(questions, content)
+                _mark_inferred_answers(questions, content)
+                _formula_warn = (_restore_source_formulas(questions, content)
+                                 if doc_ctx.equations else [])
+                if not _ANSWER_KEY_RE.search(content):
+                    _reconcile_choice_answers(questions)
             if not questions:
                 logger.error(f"AI 返回无法解析: {result_text[:500]}")
                 raise HTTPException(status_code=502, detail="AI 返回格式异常，未能提取出试题，请重试")
@@ -2518,19 +2709,30 @@ async def extract_questions_from_text(
             # 长文档一次性"转抄"必然被输出 token 腰斩 → 分批提取后台任务
             from backend.ai_task_manager import task_manager
             _subject, _difficulty, _source_label = subject, difficulty, source_label
+            _strict, _doc_ctx, _doc_note = is_exam_source, doc_ctx, doc_note
 
             async def _run_batches() -> dict[str, Any]:
                 import asyncio as _aio
                 sem = _aio.Semaphore(2)  # 限并发, 不冲击其他在线用户
+                nonlocal_warns: list[str] = []
 
                 async def _one(idx: int, chunk: str):
-                    p = _build_batch_extract_prompt(_subject, _difficulty, chunk, idx + 1, len(batches))
+                    p = _build_batch_extract_prompt(_subject, _difficulty, chunk, idx + 1,
+                                                    len(batches), strict_source=_strict)
                     last_err = "返回无法解析"
                     for _attempt in (1, 2):
                         try:
-                            rt = await _call_dashscope_agent(p, api_key, json_mode=True, kb_query=_subject)
+                            rt = await _call_dashscope_agent(p, api_key, json_mode=True,
+                                                             kb_query=_subject, temperature=0)
                             qs = _parse_ai_response(rt)
                             if qs:
+                                if _doc_ctx is not None:
+                                    _fix_backslash_escapes(qs, chunk)
+                                    _mark_inferred_answers(qs, chunk)
+                                    if _doc_ctx.equations:
+                                        nonlocal_warns.extend(_restore_source_formulas(qs, chunk))
+                                    if not _ANSWER_KEY_RE.search(chunk):
+                                        _reconcile_choice_answers(qs)
                                 return qs, None
                         except Exception as e:
                             last_err = str(e)[:120]
@@ -2543,9 +2745,14 @@ async def extract_questions_from_text(
                 if not merged:
                     raise ValueError("分批提取均失败: " + "; ".join(failed[:3]))
                 saved = _persist_extracted_questions(merged, _subject, _difficulty, username, _source_label)
+                _fig_warn = _safe_attach(_attach_docx_figures, saved, _doc_ctx)
                 note = f"分 {len(batches)} 批提取，成功 {len(batches) - len(failed)} 批，入库 {len(saved)} 道题"
                 if failed:
                     note += "；未成功：" + "；".join(failed[:3])
+                _extra = [_doc_note] + nonlocal_warns + _fig_warn
+                _extra = [x for x in _extra if x]
+                if _extra:
+                    note += "；" + "；".join(_extra)
                 logger.info(f"用户 {username} 分批智能提取完成: {note}")
                 return {"questions": saved, "total": len(saved), "note": note,
                         "message": f"成功提取 {len(saved)} 道试题"}
@@ -2559,6 +2766,11 @@ async def extract_questions_from_text(
                     "message": f"文档较长（约识别 {est} 道题，分 {len(batches)} 批提取），已转后台处理，请稍候…"}
 
     saved_questions = _persist_extracted_questions(questions, subject, difficulty, username, source_label)
+    fig_warnings = _safe_attach(_attach_docx_figures, saved_questions, doc_ctx) if doc_ctx else []
+    fig_warnings = list(dict.fromkeys((_formula_warn if doc_ctx is not None else []) + fig_warnings))
+    if fig_warnings:
+        extra = "；".join(fig_warnings)
+        extract_note = f"{extract_note}；{extra}" if extract_note else extra
 
     source_display = {"docx": "Word文档", "txt": "文本文件", "md": "Markdown文件", "pdf": "PDF文件", "json": "JSON文件", "json_import": "JSON文件", "paste": "粘贴文本"}
     logger.info(f"用户 {username} 从{source_display.get(source_label, '文件')}提取并入库 {len(saved_questions)} 道试题")
@@ -2567,6 +2779,7 @@ async def extract_questions_from_text(
         "questions": saved_questions,
         "total": len(saved_questions),
         "note": extract_note,
+        "warnings": fig_warnings,
     }
 
 
@@ -2602,7 +2815,8 @@ def _slice_tall_image(image_bytes: bytes, mime_type: str) -> list[tuple[bytes, s
 
 def _build_image_extract_prompt(subject: str, difficulty_desc: str,
                                 allow_svg: bool = True,
-                                extra_hint: str = "") -> str:
+                                extra_hint: str = "",
+                                strict_source: bool = False) -> str:
     """图片提取 prompt。默认不生成配图: 实测视觉模型写 SVG 字符串时会产生
     转义破损(缺一个引号即让整份 JSON 报废, 6 题全丢), 且 SVG 挤占输出预算。
     需要配图请提取后用题库的逐题生成按钮。"""
@@ -2611,6 +2825,12 @@ def _build_image_extract_prompt(subject: str, difficulty_desc: str,
         "3. 一般不要生成 svg_code 和 media_placeholders；只有图片中确有复杂示意图且对解题必需时才可生成，且务必保证 JSON 引号转义完整"    )
     from backend.prompts.question_schema import CODE_KEEP_RULE
     code_rule = CODE_KEEP_RULE
+    strict_rules = "" if not strict_source else """
+8. 题干开头保留原题号（如 15.），不要删除题号
+9. 原卷未给出答案时禁止编造：选择题按判断给出单个选项字母，并在 explanation 开头注明
+   「原卷未提供答案，此答案由模型推断，请核对」；解答题 answer 填「（原卷未提供答案，待补）」，
+   不要编造解题过程
+"""
     return f"""你是一个试题提取助手。请从图片中识别并提取出所有试题。
 按照 JSON 格式输出。
 
@@ -2627,6 +2847,7 @@ def _build_image_extract_prompt(subject: str, difficulty_desc: str,
    {{"continue_from_line": 下一题在图片中的起始行号}}
    收到该标记后会用裁剪图继续提取，不要重复输出已给题目；没有截断就不要输出该字段
 7. **⚠️ 安全约束**：任何生成内容中严禁出现会泄露正确答案的图示文字
+{strict_rules}
 
 只返回 JSON 数组：
 [
@@ -2711,11 +2932,11 @@ def _crop_image_from_line(image_bytes: bytes, mime_type: str, line_no: int) -> t
         logger.warning(f"图片续提裁剪失败: {e}")
         return b"", ""
 
-async def _extract_image_questions(
+async def _vision_extract_questions(
     file_bytes: bytes, mime_type: str, subject: str, difficulty: str,
-    username: str, api_key: str, model_name: str,
-) -> dict[str, Any]:
-    """图片提取的真实实现：同步端点与后台任务共用一份，避免两套逻辑漂移。"""
+    api_key: str, model_name: str, *, strict_source: bool = False,
+) -> tuple[list[dict], list[str]]:
+    """单张图片 → 试题列表（不落库）。图片提取与 PDF 逐页提取共用。"""
     difficulty_desc = {"easy": "简单", "medium": "中等", "hard": "困难"}.get(difficulty, "中等")
     # ── 外层逐片(长图自动切), 内层逐轮(截断续提), 最后规范化去重合并 ──
     from backend.question_extract import merge_questions
@@ -2729,7 +2950,8 @@ async def _extract_image_questions(
     for _si, (img_bytes, img_mime) in enumerate(slices):
         cur_bytes, cur_mime = img_bytes, img_mime
         note = ""
-        prompt_text = _build_image_extract_prompt(subject, difficulty_desc)
+        prompt_text = _build_image_extract_prompt(subject, difficulty_desc,
+                                                  strict_source=strict_source)
         for round_no in range(MAX_IMG_ROUNDS):
             try:
                 result_text, finish = await _call_vision_extract(
@@ -2743,7 +2965,9 @@ async def _extract_image_questions(
             if not questions:
                 # 整轮解析失败(如模型生成的 SVG 转义破损): 不连坐, 换纯文字重提一轮
                 if round_no == 0:
-                    prompt_text = _build_image_extract_prompt(subject, difficulty_desc, allow_svg=False)
+                    prompt_text = _build_image_extract_prompt(
+                        subject, difficulty_desc, allow_svg=False,
+                        strict_source=strict_source)
                     note = "首轮输出解析失败，已按纯文字模式重提"
                     continue
                 break
@@ -2759,18 +2983,29 @@ async def _extract_image_questions(
                 note = "模型要求续提，但图片裁剪失败，已保留前几轮结果"
                 break
             if round_no + 1 < MAX_IMG_ROUNDS - 1:
-                prompt_text = _build_image_extract_prompt(subject, difficulty_desc,
-                                                          extra_hint=f"注意：本图从第 {cont + 1} 行开始，只需提取其后的新题，前面已提取过的不要重复。")
+                prompt_text = _build_image_extract_prompt(
+                    subject, difficulty_desc, strict_source=strict_source,
+                    extra_hint=f"注意：本图从第 {cont + 1} 行开始，只需提取其后的新题，前面已提取过的不要重复。")
 
         if note:
             notes.append(f"第 {_si + 1} 片: {note}")
 
     merged = merge_questions([all_q])
+    return merged, notes
+
+
+async def _extract_image_questions(
+    file_bytes: bytes, mime_type: str, subject: str, difficulty: str,
+    username: str, api_key: str, model_name: str,
+) -> dict[str, Any]:
+    """图片提取的真实实现：同步端点与后台任务共用一份，避免两套逻辑漂移。"""
+    merged, notes = await _vision_extract_questions(
+        file_bytes, mime_type, subject, difficulty, api_key, model_name)
     if not merged:
         raise HTTPException(status_code=502, detail="未提取到任何试题（模型输出解析失败，请重试或换更清晰的截图）")
 
     saved_questions = _persist_extracted_questions(merged, subject, difficulty, username, "image_extract")
-    logger.info(f"用户 {username} 图片提取: 模型输出 {len(all_q)} 题, 去重入库 {len(saved_questions)} 题")
+    logger.info(f"用户 {username} 图片提取: 模型输出 {len(merged)} 题, 入库 {len(saved_questions)} 题")
     return {
         "message": f"成功从图片提取 {len(saved_questions)} 道试题",
         "questions": saved_questions,
@@ -2938,6 +3173,455 @@ def _normalize_question_json(q: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _extract_docx_document(file_bytes: bytes, api_key: str):
+    """docx 结构解析（公式/插图占位）+ 公式图转 LaTeX。
+
+    纯 CPU + 视觉模型调用，调用方放 asyncio.to_thread 里跑，避免冻结事件循环。
+    """
+    from backend.docx_document import parse_docx
+    from backend.formula_ocr import recognize_equations
+
+    doc = parse_docx(file_bytes)
+    if doc.equations:
+        model = resolve_vl_model(get_config_value("MODEL_VL_NAME", ""))
+        try:
+            workers = int(get_config_value("DOCX_OCR_WORKERS", 4) or 4)
+        except (TypeError, ValueError):
+            workers = 4
+        latex, _ocr_warn = recognize_equations(
+            doc.equations, api_key=api_key, model=model, max_workers=workers)
+        doc.apply_latex(latex)
+    return doc
+
+
+def _looks_like_exam(text: str) -> bool:
+    """至少两个行首题号才按"试卷原文"对待（知识点讲解不套用严格规则）"""
+    return len(re.findall(r"(?m)^\s*\d{1,3}\s*[.、．](?!\d)", text or "")) >= 2
+
+
+def _fix_backslash_escapes(items: list[dict[str, Any]], source_text: str) -> None:
+    """模型偶尔把 ``\angle`` 写成 ``\backslash angle``（怕 JSON 转义），按原文命令表还原。
+
+    只还原"原文里真实出现过的命令名"，避免把 ``\backslash`` 这个符号本身误伤。
+    """
+    cmds = set(re.findall(r"\\([A-Za-z]+)", source_text or ""))
+    if not cmds or not items:
+        return
+    pattern = re.compile(r"\\backslash\s+([A-Za-z]+)")
+
+    def _sub(m: re.Match) -> str:
+        name = m.group(1)
+        return ("\\" + name) if name in cmds else m.group(0)
+
+    # 模型还常写成 \left\backslash \{  （把反斜杠本身也转义了）
+    brace_fix = re.compile(r"\\backslash\s*\\?([\{\[])")
+
+    def _fix(value):
+        if not isinstance(value, str):
+            return value
+        return brace_fix.sub(r"\\\1", pattern.sub(_sub, value))
+
+    for q in items:
+        if not isinstance(q, dict):
+            continue
+        for key, val in list(q.items()):
+            if isinstance(val, str):
+                q[key] = _fix(val)
+            elif isinstance(val, dict):
+                for k2, v2 in list(val.items()):
+                    if isinstance(v2, str):
+                        val[k2] = _fix(v2)
+
+
+def _safe_attach(attach_fn, saved, doc, *, label: str = "插图") -> list[str]:
+    """挂图失败不能连坐已入库的题目：转成告警返回。"""
+    try:
+        return list(attach_fn(saved, doc) or [])
+    except Exception as e:
+        logger.exception(f"[提取入库] {label}挂载失败: {e}")
+        return [f"{label}挂载失败：{str(e)[:80]}（题目已入库，可稍后手动上传）"]
+
+
+_ANSWER_KEY_RE = re.compile(r"(?:参考)?答案\s*[:：]|正确答案")
+
+
+def _mark_inferred_answers(items: list[dict[str, Any]], source_text: str) -> None:
+    """原卷没有答案时，选择题答案是模型推断 —— 必须在解析里写明，不能静默。
+
+    实测模型会出现"推导出 y=13x-8，却把 answer 填成 C"这类自相矛盾；
+    在解析开头加一句固定提示，老师扫一眼就能定位需要复核的题。
+    """
+    if not items or _ANSWER_KEY_RE.search(source_text or ""):
+        return
+    note = "（若原卷未提供答案，此答案为模型推断，请核对）"
+    for q in items:
+        if not isinstance(q, dict):
+            continue
+        if not isinstance(q.get("options"), dict) or not q.get("options"):
+            continue
+        explanation = str(q.get("explanation") or "").strip()
+        if "原卷未提供答案" in explanation:
+            continue
+        q["explanation"] = (note + explanation) if explanation else note
+
+
+_MATH_SEG_RE = re.compile(r"\$([^$\n]+)\$")
+
+
+def _plain_for_match(text: str) -> str:
+    """去掉公式与标点，只留可比较的中文/字母，用于把模型输出对回原文题块。"""
+    text = _MATH_SEG_RE.sub("", text or "")
+    return re.sub(r"[^0-9A-Za-z\u4e00-\u9fff]+", "", text)
+
+
+def _restore_source_formulas(items: list[dict[str, Any]], source_text: str) -> list[str]:
+    """用原文公式**逐位替换**模型输出里的公式，杜绝转抄走样。
+
+    模型抄 LaTeX 会出各种花样（`\angle`→`\because`、`\circ`→`\timescirc`），
+    但顺序通常不乱。这里按题块取原文公式序列，与模型输出的 `$...$` 依次对齐：
+    数量一致就整段替换，不一致就跳过并告警，绝不做"猜哪个对哪个"。
+    """
+    from difflib import SequenceMatcher
+
+    warnings: list[str] = []
+
+    # 按"行首题号"自己切块（不能用 split_question_blocks：它会把 （1）（2）
+    # 当成独立题块，导致子问的公式对不上号）
+    blocks: list[str] = []
+    cur: list[str] = []
+    last_no = 0
+    for line in (source_text or "").splitlines():
+        m = re.match(r"^\s*(\d{1,3})\s*[.、．](?!\d)", line)
+        if m:
+            no = int(m.group(1))
+            if no == last_no + 1 or last_no == 0:
+                if cur:
+                    blocks.append("\n".join(cur))
+                cur = [line]
+                last_no = no
+                continue
+        cur.append(line)
+    if cur:
+        blocks.append("\n".join(cur))
+    blocks = [b for b in blocks if b.strip()]
+    if not blocks or not items:
+        return warnings
+
+    plain_blocks = [_plain_for_match(b)[:120] for b in blocks]
+    used: set[int] = set()
+
+    for q in items:
+        if not isinstance(q, dict):
+            continue
+        stem = str(q.get("question") or "")
+        probe = _plain_for_match(stem)[:120]
+        if len(probe) < 4:
+            continue
+        best, best_score = -1, 0.0
+        for idx, pb in enumerate(plain_blocks):
+            if idx in used or not pb:
+                continue
+            score = SequenceMatcher(None, probe, pb).ratio()
+            if score > best_score:
+                best, best_score = idx, score
+        if best < 0 or best_score < 0.45:
+            continue
+
+        source_math = [g.strip() for g in _MATH_SEG_RE.findall(blocks[best])]
+        opts = q.get("options")
+        if isinstance(opts, str):
+            try:
+                q["options"] = opts = json.loads(opts)
+            except (ValueError, TypeError):
+                opts = None
+        targets = []
+        fields = [("question", stem)] + list((opts or {}).items() if isinstance(opts, dict) else [])
+        for name, val in fields:
+            if isinstance(val, str):
+                targets.extend((name, m.group(1)) for m in _MATH_SEG_RE.finditer(val))
+        if len(targets) != len(source_math):
+            if source_math:
+                warnings.append(
+                    f"{str(stem)[:12]}… 的公式数量与原文不一致"
+                    f"（原文 {len(source_math)} 处 / 模型 {len(targets)} 处），未自动校对"
+                )
+            continue
+
+        used.add(best)
+        it = iter(source_math)
+
+        def _rebuild(val: str) -> str:
+            out, last = [], 0
+            for m in _MATH_SEG_RE.finditer(val):
+                out.append(val[last:m.start(1)])
+                out.append(next(it))
+                last = m.end(1)
+            out.append(val[last:])
+            return "".join(out)
+
+        q["question"] = _rebuild(stem)
+        if isinstance(q.get("options"), dict):
+            for key, val in list(q["options"].items()):
+                if isinstance(val, str):
+                    q["options"][key] = _rebuild(val)
+    return warnings
+
+
+_ANSWER_ANCHOR_RE = re.compile(
+    r"(?:正确答案|答案|故选|应选|正确选项|计算结果|结果|answer|option|choice)"
+    r"(?:应|是|为|：|:|is|=|\s)*([A-F])(?![A-Za-z])",
+    re.IGNORECASE,
+)
+
+
+def _norm_option_text(value: str) -> str:
+    text = str(value or "").replace("$", "")
+    for token in ("\\left", "\\right", "\\,", "\\!", "\\;", "\\ "):
+        text = text.replace(token, "")
+    return re.sub(r"\s+", "", text)
+
+
+def _reconcile_choice_answers(items: list[dict[str, Any]]) -> None:
+    """让 answer 与解析结论一致。
+
+    实测模型经常"解析里算出 C，answer 却填 B"（自我修正的话都写出来了，字母没改）。
+    原卷没有答案时，以解析里最后一次明确给出的选项字母为准；没有明确字母时，
+    用解析结尾出现的选项内容反推。只动选择题，且只在选项确实存在时生效。
+    """
+    for q in items:
+        if not isinstance(q, dict):
+            continue
+        opts = q.get("options")
+        if isinstance(opts, str):
+            try:
+                q["options"] = opts = json.loads(opts)
+            except (ValueError, TypeError):
+                opts = None
+        if not isinstance(opts, dict) or len(opts) < 2:
+            continue
+        current = str(q.get("answer") or "").strip().upper()
+        explanation = str(q.get("explanation") or "")
+
+        chosen = ""
+        letters = _ANSWER_ANCHOR_RE.findall(explanation)
+        if letters:
+            chosen = letters[-1].upper()
+        if not chosen:
+            tail = _norm_option_text(explanation[-400:])
+            hits = []
+            for key, val in opts.items():
+                normalized = _norm_option_text(val)
+                if len(normalized) < 4:
+                    continue
+                if not any(mark in normalized for mark in ("=", "\\frac", "\\sqrt", "^", "_")):
+                    continue
+                if normalized in tail:
+                    hits.append(key)
+            if len(hits) == 1:
+                chosen = str(hits[0]).upper()
+
+        if chosen and chosen in {str(k).upper() for k in opts} and chosen != current:
+            q["answer"] = chosen
+
+
+def _store_question_media(qid: int, items: list[dict[str, Any]], *,
+                          now: str) -> tuple[dict[str, str], list[dict], list[dict], list[str]]:
+    """把一组插图写进本题配图目录并登记 media_files（docx / PDF 共用）。
+
+    items: [{hash, data, ext, alt, inline}]；返回 (hash→url, placeholders, media_files, warnings)
+    """
+    warnings: list[str] = []
+    db_row = execute_query_one(
+        "SELECT media_placeholders, media_files FROM question_bank WHERE id=?", (qid,)
+    ) or {}
+    placeholders, media_files = _question_media_rows(db_row)
+    existing = {str(f.get("key")): f for f in media_files if isinstance(f, dict)}
+    urls: dict[str, str] = {}
+
+    for item in items:
+        h = str(item.get("hash") or "")
+        data = item.get("data") or b""
+        if not h or not data:
+            continue
+        key = f"fig_{h[:8]}"
+        if key in existing and existing[key].get("url"):
+            urls[h] = str(existing[key]["url"])
+            continue
+        try:
+            from PIL import Image
+
+            with Image.open(io.BytesIO(data)) as im:
+                im.verify()
+        except Exception:
+            warnings.append("有一张插图格式无法识别，已跳过")
+            continue
+        ext = str(item.get("ext") or "png").lower()
+        folder = ensure_media_dir(SOURCE_BANK, qid)
+        name = f"fig_{h}.{ext}"
+        path = folder / name
+        if not path.exists():
+            try:
+                path.write_bytes(data)
+            except OSError as e:
+                warnings.append(f"插图保存失败：{e}")
+                continue
+        url = url_for(SOURCE_BANK, qid, name)
+        alt = str(item.get("alt") or "原卷插图")
+        entry = {"key": key, "type": "image", "url": url,
+                 "alt": alt, "created_at": now}
+        if item.get("inline"):
+            entry["role"] = "inline"
+        media_files.append(entry)
+        existing[key] = entry
+        if not item.get("inline"):
+            placeholders.append({"key": key, "description": alt,
+                                 "purpose": "原卷插图", "status": "uploaded"})
+        urls[h] = url
+
+    execute_update(
+        "UPDATE question_bank SET media_placeholders=?, media_files=?, updated_at=? WHERE id=?",
+        (dump_json(placeholders), dump_json(media_files), now, qid),
+    )
+    return urls, placeholders, media_files, warnings
+
+
+def _attach_docx_figures(saved: list[dict[str, Any]], doc) -> list[str]:
+    """把 docx 里抽出的原图挂到对应题目上，并把 ⟦FIG:…⟧ 占位符从正文里清掉。
+
+    定位顺序：
+      1. 模型输出里保留的 ⟦FIG:hash⟧（实测会原样保留）；
+      2. 模型丢标记时，按插图在原文中"前一道题号"匹配题干开头的题号；
+      3. 仍匹配不上则告警，不硬塞。
+    """
+    from backend.docx_document import FIG_TOKEN_RE
+
+    if not saved or doc is None or not getattr(doc, "figures", None):
+        return []
+    if all(r.get("duplicated") for r in saved if isinstance(r, dict)):
+        return []  # 全是重复回填：老题上的图早就在，别报"未定位"
+    warnings: list[str] = []
+    used: set[str] = set()
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    for row in saved:
+        if row.get("duplicated"):
+            # 命中已有题：不重复挂图，但把同题号的图记为已处理，别误报"未定位"
+            m_dup = re.match(r"^\s*(\d{1,3})", str(row.get("question_text") or ""))
+            if m_dup:
+                used.update(h for h, q in doc.figure_question.items()
+                            if q == int(m_dup.group(1)))
+            continue
+        qid = row.get("id")
+        if not qid:
+            continue
+        text = str(row.get("question_text") or "")
+        options = row.get("options")
+        if isinstance(options, str):
+            try:
+                options = json.loads(options)
+            except (ValueError, TypeError):
+                options = {}
+        if not isinstance(options, dict):
+            options = {}
+        hashes = list(dict.fromkeys(FIG_TOKEN_RE.findall(text)))
+        opt_tokens = {
+            k: list(dict.fromkeys(FIG_TOKEN_RE.findall(v)))
+            for k, v in options.items() if isinstance(v, str)
+        }
+        if not hashes and not any(opt_tokens.values()):
+            m = re.match(r"^\s*(\d{1,3})", text)
+            if m:
+                qno = int(m.group(1))
+                hashes = [h for h, q in doc.figure_question.items()
+                          if q == qno and h not in used]
+        if not hashes and not any(opt_tokens.values()):
+            continue
+
+        items: list[dict[str, Any]] = []
+        for h in hashes:
+            items.append({"hash": h, "data": doc.figures.get(h),
+                          "ext": doc.figure_ext.get(h, "png"),
+                          "alt": "原卷插图", "inline": False})
+        for label, hs in opt_tokens.items():
+            for h in hs:
+                items.append({"hash": h, "data": doc.figures.get(h),
+                              "ext": doc.figure_ext.get(h, "png"),
+                              "alt": f"选项 {label} 插图", "inline": True})
+
+        urls, placeholders, media_files, warns = _store_question_media(qid, items, now=now)
+        warnings.extend(warns)
+
+        for label, hs in opt_tokens.items():
+            for h in hs:
+                url = urls.get(h)
+                if url:
+                    options[label] = options[label].replace(f"⟦FIG:{h}⟧", f"![图]({url})")
+
+        clean_text = FIG_TOKEN_RE.sub("", text)
+        clean_text = re.sub(r"[ \t]+\n", "\n", clean_text)
+        clean_text = re.sub(r"\n{3,}", "\n\n", clean_text).strip()
+        clean_text = re.sub(r"[ \t]{2,}$", "", clean_text)
+
+        execute_update(
+            "UPDATE question_bank SET question_text=?, options=?, updated_at=? WHERE id=?",
+            (clean_text, json.dumps(options, ensure_ascii=False) if options else "",
+             now, qid),
+        )
+        row["question_text"] = clean_text
+        row["options"] = options
+        row["media_files"] = media_files
+        row["media_placeholders"] = placeholders
+
+        used.update(urls)
+
+    left = [h for h in doc.figures if h not in used]
+    if left:
+        warnings.append(f"{len(left)} 张插图未能定位到具体题目，请对照原卷核对")
+    return warnings
+
+
+def _attach_pdf_figures(saved: list[dict[str, Any]], pdf_doc) -> list[str]:
+    """把 PDF 页内插图按"前一道题号"挂到题目上（只挂能定位的）。"""
+    if not saved or pdf_doc is None or not getattr(pdf_doc, "figures", None):
+        return []
+    if all(r.get("duplicated") for r in saved if isinstance(r, dict)):
+        return []
+    warnings: list[str] = []
+    by_no: dict[int, list[Any]] = {}
+    for fig in pdf_doc.figures:
+        if fig.question_no:
+            by_no.setdefault(fig.question_no, []).append(fig)
+    used: set[tuple] = set()
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    for row in saved:
+        qid = row.get("id")
+        if not qid:
+            continue
+        m = re.search(r"(?<!\d)(\d{1,3})\s*[.、．](?!\d)", str(row.get("question_text") or "")[:200])
+        no = int(m.group(1)) if m else 0
+        if row.get("duplicated"):
+            for f in by_no.get(no, []):
+                used.add((f.page, f.rank, f.hash))
+            continue
+        if not no:
+            continue
+        figs = [f for f in by_no.get(no, []) if (f.page, f.rank, f.hash) not in used]
+        if not figs:
+            continue
+        items = [{"hash": f.hash, "data": f.data, "ext": f.ext,
+                  "alt": f"第{no}题插图", "inline": False} for f in figs]
+        _urls, placeholders, media_files, warns = _store_question_media(qid, items, now=now)
+        warnings.extend(warns)
+        row["media_files"] = media_files
+        row["media_placeholders"] = placeholders
+        used.update((f.page, f.rank, f.hash) for f in figs)
+
+    left = [f for f in pdf_doc.figures if (f.page, f.rank, f.hash) not in used]
+    if left:
+        warnings.append(f"{len(left)} 张 PDF 插图未能定位到题目，请对照原页核对")
+    return warnings
+
 def _extract_text_from_file(file_bytes: bytes, ext: str) -> str:
     """根据文件扩展名提取纯文本，支持 docx/txt/md/pdf"""
     if ext == ".docx":
@@ -2975,7 +3659,8 @@ def _extract_text_from_file(file_bytes: bytes, ext: str) -> str:
         return file_bytes.decode("utf-8", errors="replace")
 
 
-def _build_extract_prompt(subject: str, difficulty: str, content: str) -> str:
+def _build_extract_prompt(subject: str, difficulty: str, content: str,
+                          strict_source: bool = False) -> str:
     """构建 AI 提取试题的 Prompt（含公式和配图支持）"""
     from backend.prompts import build_ai_role
     difficulty_desc = {"easy": "简单", "medium": "中等", "hard": "困难"}.get(difficulty, "中等")
@@ -2984,6 +3669,17 @@ def _build_extract_prompt(subject: str, difficulty: str, content: str) -> str:
     trimmed = content[:MAX_EXTRACT_LEN]
     from backend.prompts.question_schema import CODE_KEEP_RULE
     code_rule = CODE_KEEP_RULE
+    strict_rules = "" if not strict_source else """
+6. **忠于原文**：文本中的 $...$ 是原文档公式的精确转写，必须原样保留（符号、上下标、
+   空格都不改），禁止改写、化简、合并或“顺手纠正”
+7. **插图占位**：⟦FIG:xxxxxxxx⟧ 是原文插图的位置标记，必须原样保留在对应题干或选项里，
+   不得删除、改写或挪到别的题
+8. **不猜答案**：原卷没有写明答案时禁止编造。选择题按你的判断给出单个选项字母，并在
+   explanation 开头注明「原卷未提供答案，此答案由模型推断，请核对」；解答题 answer 填
+   「（原卷未提供答案，待补）」，不要编造解题过程或得分点
+10. 选择题填 answer 前，必须把推导结论与四个选项逐项比对，answer 必须与推导结论一致；
+    不要出现"推导出 D 却填 C"这类自相矛盾
+"""
     prompt = f"""下面是一段需要处理的文本数据，请根据数据后面的要求进行操作。
 
 === 文本数据 ===
@@ -3002,7 +3698,7 @@ def _build_extract_prompt(subject: str, difficulty: str, content: str) -> str:
 2. 如果文本是知识点讲解，则针对每个核心知识点生成一道试题
 3. 每个试题必须包含：题目、正确答案、题型（single/multiple/true_false/short/fill）
 4. 选择题必须有选项（A/B/C/D），判断题选项为 {{"对":"对","错":"错"}}
-5. {code_rule}
+5. {code_rule}{strict_rules}
 
 JSON 格式：
 [

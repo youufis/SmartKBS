@@ -663,7 +663,7 @@ const INLINE_P: Components['p'] = ({ children }) => (
 const INLINE_COMPONENTS: Components = {
   p: INLINE_P,
   img: ({ src, alt }) => (
-    <img src={src} alt={alt || ''} style={{ maxWidth: 120, maxHeight: 80, verticalAlign: 'middle', margin: '0 4px', borderRadius: 4 }} />
+    <img src={src} alt={alt || ''} style={{ maxWidth: 220, maxHeight: 140, verticalAlign: 'middle', margin: '0 4px', borderRadius: 4 }} />
   ),
 }
 
