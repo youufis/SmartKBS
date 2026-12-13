@@ -22,7 +22,7 @@ import {
   QuestionCircleOutlined,
   SearchOutlined,
 } from '@ant-design/icons'
-import { askGuide, getGuideCatalog, trackGuide, type GuideAnswer, type GuideCatalog, type GuideFeature } from '../../api/guide'
+import { askGuide, getGuideCatalog, getGuideSuggestions, trackGuide, type GuideAnswer, type GuideCatalog, type GuideFeature, type GuideSuggestions } from '../../api/guide'
 import { useAuthStore } from '../../stores/authStore'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import { message } from '../../utils/feedback'
@@ -218,6 +218,7 @@ const GuideDock: React.FC = () => {
   const [open, setOpen] = useState(false)
   const [catalog, setCatalog] = useState<GuideCatalog | null>(null)
   const [catalogError, setCatalogError] = useState(false)
+  const [suggestions, setSuggestions] = useState<GuideSuggestions | null>(null)
   const [query, setQuery] = useState('')
   const [answer, setAnswer] = useState<GuideAnswer | null>(null)
   const [loading, setLoading] = useState(false)
@@ -246,6 +247,16 @@ const GuideDock: React.FC = () => {
         else setCatalogError(true)
       })
   }, [open, catalog, catalogError])
+
+  // 热门问题与本页入口：打开面板时拉一次，失败不影响主流程
+  useEffect(() => {
+    if (!open) return
+    let alive = true
+    getGuideSuggestions(location.pathname + location.search)
+      .then((data) => { if (alive) setSuggestions(data) })
+      .catch(() => { /* 失败就继续用本地常用入口 */ })
+    return () => { alive = false }
+  }, [open, location.pathname, location.search])
 
   // 任何地方（用户菜单等）都可以通过事件打开小K
   useEffect(() => {
@@ -525,7 +536,7 @@ const GuideDock: React.FC = () => {
     const seen = new Set<string>()
     return (catalog?.features || [])
       .filter((f) => {
-        const hay = [f.title, f.summary, ...(f.aliases || []), ...(f.menu_path || [])].join(' ').toLowerCase()
+        const hay = [f.title, f.summary, f.usage || '', ...(f.aliases || []), ...(f.menu_path || []), ...((f.actions || []).map((x) => x.title))].join(' ').toLowerCase()
         return hay.includes(q)
       })
       .sort((a, b) => scoreOf(b) - scoreOf(a) || (b.level || 1) - (a.level || 1))
@@ -612,6 +623,20 @@ const GuideDock: React.FC = () => {
     },
     [answer, query, location.pathname, t],
   )
+
+  const feedback = useCallback(() => {
+    if (!answer) return
+    trackGuide('feedback', {
+      rating: -1,
+      question: query,
+      path: location.pathname,
+      mode: answer.mode,
+      result_id: (answer.sources || [{}])[0]?.id || '',
+      confidence: answer.confidence,
+      comment: '未解决',
+    })
+    message.success(t('feedbackThanks'))
+  }, [answer, query, location.pathname, t])
 
   if (hidden || !user) return null
 
@@ -744,6 +769,7 @@ const GuideDock: React.FC = () => {
               onGo={go}
               onAction={runAction}
               onFollowup={(q) => doAsk(q)}
+              onFeedback={feedback}
             />
           ) : query.trim() ? (
             <div className="guide-section">
@@ -763,6 +789,19 @@ const GuideDock: React.FC = () => {
                 <div className="guide-section guide-page">
                   <div className="guide-label">{t('pageTitle', { name: pageFeature.title })}</div>
                   <div className="guide-muted">{pageFeature.summary}</div>
+                  {pageFeature.usage && <div className="guide-muted" style={{ marginTop: 4 }}>{pageFeature.usage}</div>}
+                  {(pageFeature.actions || []).length > 0 && (
+                    <>
+                      <div className="guide-label" style={{ marginTop: 10 }}>{t('pageActions')}</div>
+                      <div className="guide-chips">
+                        {(pageFeature.actions || []).slice(0, 4).map((a, i) => (
+                          <button key={i} type="button" className="guide-chip" onClick={() => doAsk(a.question || a.title)}>
+                            {a.title}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
                   {family.items.length > 0 && (
                     <>
                       <div className="guide-label" style={{ marginTop: 10 }}>
@@ -773,6 +812,19 @@ const GuideDock: React.FC = () => {
                       ))}
                     </>
                   )}
+                </div>
+              )}
+
+              {(suggestions?.questions || []).length > 0 && (
+                <div className="guide-section">
+                  <div className="guide-label">{t('hot')}</div>
+                  <div className="guide-chips">
+                    {(suggestions?.questions || []).slice(0, 6).map((q) => (
+                      <button key={q.title} type="button" className="guide-chip" onClick={() => doAsk(q.question || q.title)}>
+                        {q.title}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
 
@@ -830,10 +882,12 @@ const AnswerCard: React.FC<{
   onGo: (f: GuideFeature) => void
   onAction: () => void
   onFollowup: (q: string) => void
-}> = ({ answer, t, rated, onRate, onGo, onAction, onFollowup }) => (
+  onFeedback: () => void
+}> = ({ answer, t, rated, onRate, onGo, onAction, onFollowup, onFeedback }) => (
   <div className="guide-answer">
     <div className="guide-answer-title">{answer.title}</div>
     <div className="guide-answer-lead">{answer.lead}</div>
+    {answer.notice && <div className="guide-notice">{answer.notice}</div>}
 
     {answer.steps.length > 0 && (
       <ol className="guide-steps">
@@ -860,13 +914,19 @@ const AnswerCard: React.FC<{
       </Button>
     )}
 
-    {answer.mode === 'none' && answer.features.length > 0 && (
+    {['none', 'permission', 'clarify', 'out_of_scope'].includes(answer.mode) && answer.features.length > 0 && (
       <div className="guide-section">
-        <div className="guide-label">{t('candidates')}</div>
+        <div className="guide-label">{answer.mode === 'permission' ? t('available') : t('candidates')}</div>
         {answer.features.map((f) => (
           <FeatureRow key={f.id} feature={f} onGo={onGo} />
         ))}
       </div>
+    )}
+
+    {(answer.mode === 'none' || answer.mode === 'out_of_scope') && (
+      <Button block icon={<QuestionCircleOutlined />} onClick={onFeedback} style={{ marginTop: 8 }}>
+        {t('feedback')}
+      </Button>
     )}
 
     {answer.followups.length > 0 && (

@@ -6,7 +6,7 @@ roles: [admin]
 version: 9.4.0
 updated: 2026-12-06
 owner: 管理员
-aliases: [AI配置, 模型配置, 引擎配置]
+aliases: [AI配置, 模型配置, 引擎配置, AI引擎怎么配置, AI怎么配置, 怎么换模型]
 title: AI 引擎和模型怎么配置
 ---
 

@@ -17,6 +17,9 @@ export interface GuideFeature {
   ui_text?: string
   order?: number
   mobile?: boolean
+  usage?: string
+  actions?: { title: string; question?: string }[]
+  requires?: string[]
 }
 
 export interface GuideAction {
@@ -27,9 +30,10 @@ export interface GuideAction {
 }
 
 export interface GuideAnswer {
-  mode: 'catalog' | 'doc' | 'llm' | 'handoff' | 'none'
+  mode: 'catalog' | 'doc' | 'llm' | 'handoff' | 'none' | 'smalltalk' | 'permission' | 'clarify' | 'out_of_scope'
   title: string
   lead: string
+  notice?: string
   steps: string[]
   checks: string[]
   features: GuideFeature[]
@@ -60,8 +64,24 @@ export async function getGuideCatalog(): Promise<GuideCatalog> {
   return data
 }
 
-export async function askGuide(question: string, path: string, locale: string): Promise<GuideAnswer> {
-  const { data } = await apiClient.post('/api/guide/ask', { question, path, locale }, { timeout: 10000 })
+export async function askGuide(question: string, path: string, locale: string, contextId = ''): Promise<GuideAnswer> {
+  const { data } = await apiClient.post('/api/guide/ask', { question, path, locale, context_id: contextId }, { timeout: 10000 })
+  return data
+}
+
+export interface GuideSuggestions {
+  role: string
+  questions: { title: string; question?: string }[]
+  page: GuideFeature | null
+}
+
+export async function getGuideSuggestions(path: string): Promise<GuideSuggestions> {
+  const { data } = await apiClient.get('/api/guide/suggestions', { params: { path }, timeout: 5000 })
+  return data
+}
+
+export async function suggestGuide(q: string): Promise<{ features: GuideFeature[]; docs: { id: string; title: string }[] }> {
+  const { data } = await apiClient.get('/api/guide/suggest', { params: { q }, timeout: 5000 })
   return data
 }
 

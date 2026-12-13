@@ -359,3 +359,15 @@
   0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary-color) 0%, transparent); }
   35% { box-shadow: 0 0 0 8px color-mix(in srgb, var(--primary-color) 18%, transparent); }
 }
+
+/* 权限/范围提示：和正文区分开，但不抢“带我去”的主按钮 */
+.guide-notice {
+  margin: -4px 0 12px;
+  padding: 8px 10px;
+  border: 1px solid rgba(250, 173, 20, 0.45);
+  border-radius: 8px;
+  background: rgba(250, 173, 20, 0.10);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+}

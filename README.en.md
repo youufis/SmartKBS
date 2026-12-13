@@ -6,7 +6,7 @@
 >
 > It covers the five tracks **teach · learn · practise · assess · manage**, with one chapter per track across the 54 feature areas and 60+ capabilities:
 >
-> - 🏠 **Entry · Home and To-Dos** — role-aware dashboard, student task list (multi-facet filters · views · focus mode), always-visible lesson checklist, global platform guide (Kai · find features · how-to · one-click jump)
+> - 🏠 **Entry · Home and To-Dos** — role-aware dashboard, student task list (multi-facet filters · views · focus mode), always-visible lesson checklist, global platform guide (Kai · colloquial search · permission notes · one-click jump)
 > - 🧑‍🏫 **Teach · Teaching and Resources** — course syllabus (five-level tree · three view modes · role-aware knowledge-point resources), AI lesson cast, AI podcast, AI interactive classroom (OpenMAIC cloud engine · multi-agent lessons · lesson materials · cloud import), AI teaching assistant (teaching snapshot), smart question bank (generate / extract / manual entry / id link · reference links · cross-subject formula and chemical-equation rendering · unified long-stem and option layout · list thumbnails · adaptive previews), deterministic figure rendering (function graphs / charts / geometry) with tag maintenance, online exams (AI exam creation · pre-publish checklist · zero-attempt unpublish · per-student question & option shuffling), paper composing with Word export (native formulas, no dropped questions), AI resource recommendations, AI-generated HTML resources (2D canvas / 3D interactive scenes), resource centre and management (tree table · filters · bulk delete), file centre (bulk delete), local library (standalone knowledge base · AI summary & tags)
 > - 🎓 **Learn · Learning and Practice** — AI knowledge Q&A, AI learning companion (profile · memory · care), explore canvas (AI-powered infinite canvas), course exercises, targeted practice (AI-graded subjective answers · roster reminders), wrong-answer review, daily picks and trending news, code practice
 > - 🎪 **Practise · Classroom Activities** — class quiz (AI-graded subjective answers · manual re-grading · pick from question bank), classroom voting, question management, class drill, class ladder, buzzer rounds, group discussions, collaborative whiteboard, smart roll call and attendance, knowledge quests, assignments (chat / files · auto-grade on submission · top-up / forced regrade · expected roster & reminders), lesson checklist (four states · modal editor · evidence-based completion · AI checkpoints · scores · progress matrix)
@@ -15,7 +15,7 @@
 >
 > SSE streaming and WebSocket channels carry classroom concurrency. AI runs on Alibaba Cloud DashScope (Qwen / Wanxiang), DeepSeek or a local Ollama engine, switchable across cloud / hybrid / local tiers; every byte of data stays in local SQLite files and local directories, so the platform can run fully offline.
 >
-> This build keeps the unified display rules for questions, options and formulas, and further speeds up opening and paging the question bank: lightweight stem previews, 20 rows per page remembered per user, server-generated thumbnails, and reference counts that expand into exams / practices with direct links. Question import now covers Word and PDF: MathType equations become LaTeX and figures attach to their questions; PDFs are recognised page by page, keeping formulas and layout intact with figures mapped to the right question.
+> This build keeps the unified display rules for questions, options and formulas, and further speeds up opening and paging the question bank: lightweight stem previews, 20 rows per page remembered per user, server-generated thumbnails, and reference counts that expand into exams / practices with direct links. Question import now covers Word and PDF: MathType equations become LaTeX and figures attach to their questions; PDFs are recognised page by page, keeping formulas and layout intact with figures mapped to the right question. The Kai guide is upgraded in step: local hybrid retrieval, role-aware permission notes, popular questions and page actions, with more high-frequency tasks and troubleshooting guides.
 
 **Version 9.4.0** ｜ **Backend FastAPI** ｜ **Frontend React 19 + TypeScript** ｜ **License AGPL-3.0**
 
@@ -56,7 +56,7 @@
 > - 📊 **Progress & teacher efficiency**: full-roster matrix, item completion rate and unfinished-item filter, per-student evidence, reminders and export; four tabs + one primary action + ⋯ menu per card
 > - 🧹 **Unified reset**: the checklist joins the shared activity reset — clears progress / ticks / points, keeps structure and checkpoints; shows only "Finish and close" when there is nothing to reset
 > - 🎓 **Student experience**: overview bar (completion / remaining / minutes / continue), completion standard up front, collapsible stages, sticky mobile overview
-> - 🧭 **Platform guide (Kai)**: global popup / Ctrl+K; find features, read how-to and jump in; role filtering, in-page anchors, draggable and hideable
+> - 🧭 **Platform guide (Kai)**: local hybrid retrieval and synonym expansion; role-aware permission notes, greetings and out-of-scope fallbacks; popular questions, page actions and candidate disambiguation; guides expanded to 67 with regression coverage
 > - 🖥 **In-app file preview**: one preview across resource centre, file centre, resource management and course resources; PDFs read in-app, Office prompts download
 > - 🖼 **Unified figures**: the figure panel is the single manual upload entry; legacy inline images are visible and deletable, deleting cleans references; Word papers carry figures
 > - ⬇️ **Steadier exports**: report exports download with auth, no 401 on desktop; expired sessions redirect to login
@@ -72,7 +72,7 @@
 
 **SmartKBS** is an AI-powered teaching platform for primary, junior secondary and senior secondary schools. Deploy it once and lesson preparation, classroom teaching, practice, exams, analytics and motivation all run on one data pipeline — no stitching five or six tools together, and no separate account for every role.
 
-**One account, one pipeline.** Teachers build a course in the syllabus, bind lesson casts, practice, exams, polls, code practice and files to knowledge points, then use the lesson checklist to orchestrate resources and activities into every stage of a lesson; in class, roll-call, cold-call, quiz and whiteboard data land in the database in real time; after class, assignments are graded automatically on submission, practice and exam results flow back, and learning analytics and student profiles update with them; by the next round of preparation, the system already knows which concept this class has not fully grasped. Teaching, learning, practice, assessment and administration are not five modules bolted together — they are five segments of the same pipeline. The global "Kai" guide (floating button / Ctrl+K / avatar menu) lets anyone search features, ask how to use them and jump straight there, so a new teacher does not need the manual first.
+**One account, one pipeline.** Teachers build a course in the syllabus, bind lesson casts, practice, exams, polls, code practice and files to knowledge points, then use the lesson checklist to orchestrate resources and activities into every stage of a lesson; in class, roll-call, cold-call, quiz and whiteboard data land in the database in real time; after class, assignments are graded automatically on submission, practice and exam results flow back, and learning analytics and student profiles update with them; by the next round of preparation, the system already knows which concept this class has not fully grasped. Teaching, learning, practice, assessment and administration are not five modules bolted together — they are five segments of the same pipeline. The global "Kai" guide (floating button / Ctrl+K / avatar menu) finds features in colloquial language, explains permissions by role, troubleshoots common issues and jumps straight there, so a new teacher does not need the manual first.
 
 Questions, options and formulas share the same layout rules: long stems read consistently across quick quiz, quest, wrong-answer review, question bank and exam results, without page-specific clipping or blank space; question-manager previews fill the available width, with wide formulas and code scrolling inside the preview. The question bank follows the same rule: paged loading, server-side thumbnails and reference links, so it stays fast as the bank grows. Question import covers Word and PDF — equations become LaTeX, figures attach to their questions, and imported stems follow the same rendering rules.
 
@@ -163,6 +163,8 @@ The six chapters map one-to-one onto the tracks listed in the preface (🏠 Entr
 | 📊 Assess | [Analytics and Motivation](#ch-assess) | Learning analytics, class summary (all activities), AI class reports (participation / supervision / resources), teaching briefing, progress, activity monitoring, view tracking, exports, points, classroom points, hall of glory (AI citations), growth portfolio, My portrait | 12 |
 | ⚙️ Manage | [System Management](#ch-manage) | Users (incl. grade promotion & graduation archive by class of), announcements, configuration (cloud/local dual engine · external engine plugins), skills, notifications (AI summary), upgrade, about, other services | 8 |
 
+> The global guide (Kai) works across chapters: colloquial entry finding, role-aware permission notes, troubleshooting, page actions and one-click jumps.
+>
 > The **permission note** at the end of each section states which roles can reach that feature; the full matrix is in the [Permissions Overview](#permissions).
 
 ### Mobile access
@@ -1436,9 +1438,10 @@ Current version **9.4.0**. Only changes a reader can notice are listed; per-comm
 
 **🧭 Platform Guide (Kai)**
 
-- 🧭 **Global entry**: floating button / Ctrl+K / avatar menu; draggable, hideable and remembered
-- 🔎 **Search & jump**: catalogue + guide index, multi-level features, role filtering, colloquial aliases and "take me there" deep links
-- 💬 **Q&A & operations**: local-first with zero tokens; unanswered questions collected for content ops
+- 🧭 **Retrieval & understanding**: phrase, alias and BM25 hybrid recall; exact title matches win; colloquial and long queries supported
+- 💬 **Answer strategy**: role-aware permission notes; greetings, capability help, out-of-scope questions and close candidates handled separately
+- 🗂 **Content & entries**: guides expanded to 67 and synonyms to 70 groups; popular questions and page actions per role
+- 📈 **Operations loop**: unanswered and down-voted questions collected; a separate evaluation set guards regressions
 
 **🖥 File Preview and Figure Export**
 

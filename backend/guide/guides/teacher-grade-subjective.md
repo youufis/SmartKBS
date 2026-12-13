@@ -6,7 +6,7 @@ roles: [teacher, admin]
 version: 9.4.0
 updated: 2026-12-06
 owner: 教学
-aliases: [作业批改, 批改作业, 主观题, 改卷]
+aliases: [作业批改, 批改作业, 作业怎么批改, 主观题, 改卷]
 title: 主观题怎么批改
 ---
 
