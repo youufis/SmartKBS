@@ -5,7 +5,7 @@ import {
   PlusOutlined, ReloadOutlined, EditOutlined, DeleteOutlined, ClearOutlined,
   LoadingOutlined, BookOutlined, FilterOutlined, FileTextOutlined, UploadOutlined, TagsOutlined,
   BarChartOutlined, ExclamationCircleOutlined, UndoOutlined,
-  PictureOutlined, UpOutlined, ToolOutlined,
+  PictureOutlined, UpOutlined, ToolOutlined, DownloadOutlined,
 } from '@ant-design/icons'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import dayjs, { type Dayjs } from 'dayjs'
@@ -23,6 +23,7 @@ import PageHeader from '../components/PageHeader'
 import AiRuntimeChips from '../components/AiRuntimeChips'
 import AnswerLine from '../components/AnswerLine'
 import QuestionFormModal from '../components/QuestionFormModal'
+import QuestionExportModal from '../components/QuestionExportModal'
 import FormulaRenderer, { InlineFormulaText } from '../components/FormulaRenderer'
 import { truncateRichText } from '../utils/richTextPreview'
 import SVGViewer from '../components/SVGViewer'
@@ -258,7 +259,8 @@ const QuestionBankPage: React.FC = () => {
       if (!next[key]) delete next[key]
     }
     const p = opts?.keepPage ? page : 1
-    if ((next.status || '') !== (filters.status || '')) setSelectedRowKeys([])
+    // 翻页保留选择（导出要跨页手选）；改筛选/切换在用-回收站才清空
+    if (!sameFilters(next, filters)) setSelectedRowKeys([])
     setFilters(next)
     if (p !== page) setPage(p)
     writeUrl(next, p, sort)
@@ -310,9 +312,32 @@ const QuestionBankPage: React.FC = () => {
     writeUrl({}, 1, sort)
   }
 
-  // 多选批量删除：只作用于当前页可见行（翻页后自动剔除不可见 id，见下方 effect）
+  // 多选：跨页保留（导出可手选多页），改筛选/切换视图时清空
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([])
   const [batchDeleting, setBatchDeleting] = useState(false)
+  const [exportOpen, setExportOpen] = useState(false)
+  const [exportDefaultScope, setExportDefaultScope] = useState<'selected' | 'filtered'>('filtered')
+
+  // 导出只支持在用题目：URL 可能带 status=all（列表支持），不能让"全部 N 道"把回收站算进去
+  const exportBlocked = !!filters.status && filters.status.toLowerCase() !== 'active'
+
+  const openExport = (scope: 'selected' | 'filtered') => {
+    if (exportBlocked) {
+      message.info(t('exportStatusUnsupported'))
+      return
+    }
+    setExportDefaultScope(scope)
+    setExportOpen(true)
+  }
+
+  // 浏览器前进/后退会直接改 URL 筛选（不走 applyFilters）：筛选变了同样要清空勾选
+  const prevQueryFiltersRef = useRef<QBFilters>(queryFilters)
+  useEffect(() => {
+    if (!sameFilters(prevQueryFiltersRef.current, queryFilters)) {
+      prevQueryFiltersRef.current = queryFilters
+      setSelectedRowKeys([])
+    }
+  }, [queryFilters])
   // 回收站：计数只用来在视图切换上标出积压量，彻底删除时才用
   const [recycleTotal, setRecycleTotal] = useState(0)
   const [purging, setPurging] = useState(false)
@@ -459,11 +484,6 @@ const QuestionBankPage: React.FC = () => {
     }
   }, [loadRecycleTotal])
 
-  // 列表一变（翻页/改筛选/删完刷新）就把不在这一页的 id 从选择里剔掉：
-  // 否则"已选 30 道"里混着一屏看不见的题，删除结果永远对不上号
-  useEffect(() => {
-    setSelectedRowKeys((keys) => keys.filter((k) => questions.some((q) => q.id === Number(k))))
-  }, [questions])
 
   // ── 生成试题 ──
   const [genError, setGenError] = useState<string | null>(null)
@@ -1242,6 +1262,14 @@ const QuestionBankPage: React.FC = () => {
               <AiRuntimeChips />
               <Button icon={<ReloadOutlined />} onClick={loadQuestions} loading={loading}
                 aria-label={t('refresh')} />
+              <Tooltip title={exportBlocked ? t('exportStatusUnsupported') : t('exportQuestions')}>
+                <Button
+                  icon={<DownloadOutlined />}
+                  onClick={() => openExport('filtered')}
+                  disabled={exportBlocked || total === 0}
+                  aria-label={t('exportQuestions')}
+                />
+              </Tooltip>
               {user?.role === 'admin' && untaggedCount > 0 && (
                 <Tooltip title={t('kpUnlabeledChipTip', { count: untaggedCount })}>
                   <Badge count={untaggedCount} size="small" overflowCount={9999}
@@ -1779,6 +1807,11 @@ const QuestionBankPage: React.FC = () => {
               <Typography.Text style={{ fontSize: 13 }}>
                 <DeleteOutlined /> {t('selectedCount', { count: selectedRowKeys.length })}
               </Typography.Text>
+              {!exportBlocked && (
+                <Button size="small" icon={<DownloadOutlined />} onClick={() => openExport('selected')}>
+                  {t('exportSelected')}
+                </Button>
+              )}
               {filters.status === 'deleted' ? (
                 <>
                   <Button size="small" loading={restoring} icon={<UndoOutlined />} onClick={() => handleRestore(selectedRowKeys.map(Number))}>
@@ -1796,6 +1829,7 @@ const QuestionBankPage: React.FC = () => {
               <Button size="small" onClick={() => setSelectedRowKeys([])}>{t('clearSelection')}</Button>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                 {filters.status === 'deleted' ? t('bulkPurgeScopeTip') : t('bulkDeleteScopeTip')}
+                {' · '}{t('selectionAcrossPagesTip')}
               </Typography.Text>
             </Space>
           </Card>
@@ -1844,11 +1878,8 @@ const QuestionBankPage: React.FC = () => {
             columnWidth: 40,
             selectedRowKeys,
             onChange: (keys) => setSelectedRowKeys(keys),
-            preserveSelectedRowKeys: false,
-            getCheckboxProps: (record: QuestionInfo) => ({
-              // 别人创建的题直接不让勾，省掉"删完才发现没权限"
-              disabled: !canOperate(record),
-            }),
+            // 翻页保留：导出可跨页手选；删除/还原的属主校验仍在后端逐条做
+            preserveSelectedRowKeys: true,
           }}
           pagination={{
             current: page,
@@ -1913,6 +1944,16 @@ const QuestionBankPage: React.FC = () => {
         readOnly={formReadOnly}
         onClose={() => { setFormOpen(false); setFormReadOnly(false) }}
         onSaved={() => { loadQuestions(); void loadMeta() }}
+      />
+
+      <QuestionExportModal
+        open={exportOpen}
+        defaultScope={exportDefaultScope}
+        selectedIds={selectedRowKeys.map(Number)}
+        filteredCount={total}
+        filters={filters}
+        sort={sort}
+        onClose={() => setExportOpen(false)}
       />
 
       {/* 配图缩略图点开看原图：全页共用一个 Modal，不给每行挂 antd Image */}

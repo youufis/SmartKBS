@@ -11,9 +11,10 @@ import re
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Body, HTTPException, Request, Query, UploadFile, File, Form
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from backend.config import ai_api_base
@@ -740,40 +741,31 @@ def _parse_ai_response(text: str) -> list[dict[str, Any]]:
 
 # ── 题库 CRUD ──
 
-@router.get("")
-def list_questions(
-    request: Request,
-    type: str = Query(None, description="筛选题型"),
-    keyword: str = Query(None, description="关键词搜索(题目/知识点)"),
-    creator: str = Query(None, description="筛选创建者"),
-    difficulty: str = Query(None, description="筛选难度"),
-    subject: str = Query(None, description="筛选学科"),
-    knowledge_points: str = Query(None, description="筛选知识点（多个用逗号/顿号分隔）"),
-    kp_state: str = Query(None, description="筛选知识点标注状态：none=未标注、tagged=已标注"),
-    quality: str = Query("", description="质量筛选：no_explanation=缺解析 / no_media=缺配图 / pending_media=待配图"),
-    status: str = Query("active", description="筛选状态：active=在用（默认）、deleted=回收站、all=全部"),
-    start_date: str = Query("", description="开始日期 YYYY-MM-DD"),
-    end_date: str = Query("", description="结束日期 YYYY-MM-DD"),
-    sort: str = Query("created_at", description="排序字段：created_at|updated_at|id|difficulty"),
-    order: str = Query("desc", description="排序方向：asc|desc"),
-    include_refs: int = Query(0, ge=0, le=1, description="1=附带每道题被考试/练习引用的次数"),
-    page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=100),
-):
-    """查询题库列表（支持筛选、搜索、分页）"""
-    user = get_current_user(request)
-    username = user["username"]
-    role = user.get("role", 2)
 
-    # 学生只能查看（后续阶段学生可见范围会有更细控制）
-    # 目前教师和管理员可管理题库，学生不可见（等考试功能上线后学生通过考试看到题目）
-    if role == 2:  # student
-        raise HTTPException(status_code=403, detail="学生无权访问题库")
+# ── 题库筛选/排序的唯一口径（列表、导出、计数共用） ──
 
-    # 回收站需要能被列出来，否则「彻底删除」没有入口（旧实现这里写死 active）
+def _build_question_where(
+    *,
+    type: str | None = None,
+    keyword: str | None = None,
+    creator: str | None = None,
+    difficulty: str | None = None,
+    subject: str | None = None,
+    knowledge_points: str | None = None,
+    kp_state: str | None = None,
+    quality: str = "",
+    status: str = "active",
+    start_date: str = "",
+    end_date: str = "",
+) -> tuple[str, list[Any]]:
+    """题库筛选条件的唯一构造口径：列表、导出、计数全部走这里。
+
+    导出接口如果自己拼 SQL，最容易出现"列表 37 道、导出 41 道"的口径漂移。
+    """
     status_filter = (status or "active").strip().lower()
     if status_filter not in ("active", "deleted", "all"):
         raise HTTPException(status_code=400, detail="status 只能是 active / deleted / all")
+
     conditions, params = [], []
     if status_filter != "all":
         conditions.append("q.status = ?")
@@ -784,7 +776,7 @@ def list_questions(
         params.append(type)
     if keyword:
         # Q11: 转义 LIKE 通配符, 用户输入 % 或 _ 时按字面量搜索
-        conditions.append("(q.question_text LIKE ? ESCAPE \'!\' OR q.knowledge_points LIKE ? ESCAPE \'!\')")
+        conditions.append("(q.question_text LIKE ? ESCAPE '!' OR q.knowledge_points LIKE ? ESCAPE '!')")
         kw = f"%{_esc_like(keyword)}%"
         params.extend([kw, kw])
     if creator:
@@ -809,7 +801,6 @@ def list_questions(
     if quality:
         # 与统计页 quality 口径逐项对齐：统计页是 json.loads 后判空，这里用 JSON1 函数
         # 表达同一语义（空串 / JSON null / 空数组 / 非法 JSON 都算"无配图"）。
-        # option_issues / duplicate 需要解析每行的选项结构，不适合 SQL 分页，仍由去重与人工核对处理。
         _media_empty = (
             "(q.media_files IS NULL OR TRIM(q.media_files) = '' OR ("
             "CASE WHEN json_valid(q.media_files) = 0 THEN 1 "
@@ -848,20 +839,21 @@ def list_questions(
         conditions.append("q.created_at < ?")
         params.append(end_dt.strftime("%Y-%m-%d 00:00:00"))
 
-    where = " AND ".join(conditions) or "1=1"      # status=all 且没别的筛选时不能留空 WHERE
+    # status=all 且没别的筛选时不能留空 WHERE
+    return (" AND ".join(conditions) or "1=1"), params
 
-    # 统计总数
-    count_row = execute_query_one(f"SELECT COUNT(*) as total FROM question_bank q WHERE {where}", tuple(params))
-    total = count_row["total"] if count_row else 0
 
-    # 排序字段走白名单：拼进 SQL 的只有下面四个常量表达式
+def _question_sort_sql(sort: str | None, order: str | None) -> str:
+    """排序字段白名单：拼进 SQL 的只有下面四个常量表达式。"""
     sort_map = {
         "created_at": "q.created_at",
         "updated_at": "q.updated_at",
         "id": "q.id",
         # 难度按 easy < medium < hard 的语义排，而不是按字母
-        "difficulty": ("CASE q.difficulty WHEN 'easy' THEN 1 WHEN 'medium' THEN 2 "
-                       "WHEN 'hard' THEN 3 ELSE 4 END"),
+        "difficulty": (
+            "CASE q.difficulty WHEN 'easy' THEN 1 WHEN 'medium' THEN 2 "
+            "WHEN 'hard' THEN 3 ELSE 4 END"
+        ),
     }
     sort_by = (sort or "created_at").strip().lower()
     if sort_by not in sort_map:
@@ -870,23 +862,16 @@ def list_questions(
     if order_by not in ("asc", "desc"):
         raise HTTPException(status_code=400, detail="order 只能是 asc / desc")
     direction = order_by.upper()
+    order_sql = f"{sort_map[sort_by]} {direction}"
     # created_at 只到秒：同批 AI 生成的题时间戳完全相同，必须用 id 兜底，
     # 否则 OFFSET 翻页在并列值上的顺序不稳定，会重复或漏题
-    order_sql = f"{sort_map[sort_by]} {direction}"
     if sort_by != "id":
         order_sql += " , q.id DESC"
+    return order_sql
 
-    # 分页查询
-    offset = (page - 1) * page_size
-    rows = execute_query(
-        f"""SELECT q.* FROM question_bank q
-            WHERE {where}
-            ORDER BY {order_sql}
-            LIMIT ? OFFSET ?""",
-        tuple(params) + (page_size, offset),
-    )
 
-    # 解析 options、media_placeholders、media_files JSON 字段
+def _parse_question_rows(rows: list[dict[str, Any]]) -> None:
+    """把数据库行的 JSON 字段解析成前端/导出需要的结构（列表与导出共用）。"""
     for row in rows:
         for field in ["options", "media_placeholders", "media_files"]:
             val = row.get(field)
@@ -901,6 +886,61 @@ def list_questions(
             else:
                 row[field] = [] if field != "options" else None
         _hydrate_media_state(row)
+
+
+@router.get("")
+def list_questions(
+    request: Request,
+    type: str = Query(None, description="筛选题型"),
+    keyword: str = Query(None, description="关键词搜索(题目/知识点)"),
+    creator: str = Query(None, description="筛选创建者"),
+    difficulty: str = Query(None, description="筛选难度"),
+    subject: str = Query(None, description="筛选学科"),
+    knowledge_points: str = Query(None, description="筛选知识点（多个用逗号/顿号分隔）"),
+    kp_state: str = Query(None, description="筛选知识点标注状态：none=未标注、tagged=已标注"),
+    quality: str = Query("", description="质量筛选：no_explanation=缺解析 / no_media=缺配图 / pending_media=待配图"),
+    status: str = Query("active", description="筛选状态：active=在用（默认）、deleted=回收站、all=全部"),
+    start_date: str = Query("", description="开始日期 YYYY-MM-DD"),
+    end_date: str = Query("", description="结束日期 YYYY-MM-DD"),
+    sort: str = Query("created_at", description="排序字段：created_at|updated_at|id|difficulty"),
+    order: str = Query("desc", description="排序方向：asc|desc"),
+    include_refs: int = Query(0, ge=0, le=1, description="1=附带每道题被考试/练习引用的次数"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=100),
+):
+    """查询题库列表（支持筛选、搜索、分页）"""
+    user = get_current_user(request)
+    username = user["username"]
+    role = user.get("role", 2)
+
+    # 学生只能查看（后续阶段学生可见范围会有更细控制）
+    # 目前教师和管理员可管理题库，学生不可见（等考试功能上线后学生通过考试看到题目）
+    if role == 2:  # student
+        raise HTTPException(status_code=403, detail="学生无权访问题库")
+
+    where, params = _build_question_where(
+        type=type, keyword=keyword, creator=creator, difficulty=difficulty,
+        subject=subject, knowledge_points=knowledge_points, kp_state=kp_state,
+        quality=quality, status=status, start_date=start_date, end_date=end_date,
+    )
+
+    # 统计总数
+    count_row = execute_query_one(f"SELECT COUNT(*) as total FROM question_bank q WHERE {where}", tuple(params))
+    total = count_row["total"] if count_row else 0
+
+    order_sql = _question_sort_sql(sort, order)
+
+    # 分页查询
+    offset = (page - 1) * page_size
+    rows = execute_query(
+        f"""SELECT q.* FROM question_bank q
+            WHERE {where}
+            ORDER BY {order_sql}
+            LIMIT ? OFFSET ?""",
+        tuple(params) + (page_size, offset),
+    )
+
+    _parse_question_rows(rows)
 
     # 被考试/练习引用的次数：前端据此在删除前就给出"正在使用"的信号，
     # 不用等到点了删除被 409 弹回来。一次查询覆盖整页，不逐条查。
@@ -922,6 +962,205 @@ def list_questions(
         "page": page,
         "page_size": page_size,
     }
+
+
+# ── 题目导出（Word） ──
+
+# 含图导出要逐张栅格化 SVG/读图，体积和耗时都随题数线性涨：
+# 实测 300 道含图题约 29 秒 / 64MB，所以含图场景单独收紧上限。
+MAX_EXPORT_ROWS_NO_IMAGE = 2000
+MAX_EXPORT_ROWS_WITH_IMAGE = 300
+
+
+class QuestionExportFilters(BaseModel):
+    """与列表筛选同名同义；导出只允许在用题目，因此不含 status。"""
+    type: str | None = None
+    keyword: str | None = None
+    creator: str | None = None
+    difficulty: str | None = None
+    subject: str | None = None
+    knowledge_points: str | None = None
+    kp_state: str | None = None
+    quality: str = ""
+    start_date: str = ""
+    end_date: str = ""
+
+
+class QuestionExportRequest(BaseModel):
+    scope: Literal["filtered", "ids"] = "filtered"
+    ids: list[int] = Field(default_factory=list, max_length=5000)
+    filters: QuestionExportFilters = Field(default_factory=QuestionExportFilters)
+    sort: str = "created_at"
+    order: str = "desc"
+    layout: Literal["paper", "teacher", "detail"] = "paper"
+    include_answer: bool = True
+    include_explanation: bool = True
+    answer_position: Literal["inline", "end", "none"] = "inline"
+    include_images: bool = True
+    include_meta: bool = False
+    include_student_info: bool = False
+    include_filter_summary: bool = True
+    title: str = Field("", max_length=100)
+
+
+def _clip_text(text: str, limit: int) -> str:
+    text = str(text or "").strip()
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _question_export_summary(req: QuestionExportRequest, count: int) -> str:
+    """文档标题下的筛选摘要：文件发出去后仍知道是按什么条件导的。"""
+    from backend.question_labels import question_type_label
+
+    f = req.filters
+    parts: list[str] = []
+    if req.scope == "ids":
+        parts.append("手动选择")
+    else:
+        if f.subject:
+            parts.append(f"学科：{f.subject}")
+        if f.type:
+            parts.append(f"题型：{question_type_label(f.type) or f.type}")
+        diff_labels = {"easy": "简单", "medium": "中等", "hard": "困难"}
+        if f.difficulty:
+            parts.append(f"难度：{diff_labels.get(f.difficulty, f.difficulty)}")
+        if f.knowledge_points:
+            parts.append(f"知识点：{_clip_text(f.knowledge_points, 40)}")
+        if f.keyword:
+            parts.append(f"关键词：{_clip_text(f.keyword, 30)}")
+        if f.creator:
+            parts.append(f"创建人：{f.creator}")
+        if f.kp_state:
+            parts.append("知识点：" + ("未标注" if f.kp_state == "none" else "已标注"))
+        if f.quality:
+            qlabels = {"no_explanation": "缺解析", "no_media": "缺配图", "pending_media": "待配图"}
+            parts.append("质量：" + qlabels.get(f.quality, f.quality))
+        if f.start_date or f.end_date:
+            parts.append(f"日期：{f.start_date or '…'} ~ {f.end_date or '…'}")
+    parts.append(f"共 {count} 道")
+    parts.append(f"导出时间：{datetime.now().strftime('%Y-%m-%d %H:%M')}")
+    return " ｜ ".join(parts)
+
+
+def _export_filename(req: QuestionExportRequest) -> str:
+    """文件名：题库导出_学科_题型_时间.docx（URL 编码，兼容中文）。"""
+    from urllib.parse import quote
+    from backend.question_labels import question_type_label
+
+    parts = ["题库导出"]
+    if req.scope == "ids":
+        parts.append("已选")
+    else:
+        if req.filters.subject:
+            parts.append(req.filters.subject)
+        if req.filters.type:
+            parts.append(question_type_label(req.filters.type) or req.filters.type)
+    # 文件名带版式：教师版含答案，发出去之前一眼能看出不能直接给学生
+    if req.layout == "teacher":
+        parts.append("教师版")
+    elif req.layout == "detail":
+        parts.append("题库清单")
+    parts.append(datetime.now().strftime("%Y%m%d_%H%M"))
+    raw = re.sub(r'[\\/:*?"<>|\r\n]+', "_", "_".join(parts) + ".docx")
+    return quote(raw, safe="")
+
+
+@router.post("/export/docx", summary="导出题目为 Word 文档")
+def export_questions_docx(req: QuestionExportRequest, request: Request):
+    """按当前筛选或手动勾选导出 Word。
+
+    与列表共用 _build_question_where / _question_sort_sql：
+    导出数量必须与列表 total 完全一致，避免"列表 37、导出 41"。
+    """
+    user = get_current_user(request)
+    role = user.get("role", 2)
+    if role not in (0, 1):
+        raise HTTPException(status_code=403, detail="权限不足：需要教师或管理员权限")
+
+    max_rows = MAX_EXPORT_ROWS_WITH_IMAGE if req.include_images else MAX_EXPORT_ROWS_NO_IMAGE
+    limit_hint = f"单次最多导出 {max_rows} 道题"
+    limit_hint += "（含配图），可关闭配图后导出更多" if req.include_images else "，请缩小筛选范围"
+
+    if req.scope == "ids":
+        ids: list[int] = []
+        for raw_id in req.ids:
+            try:
+                qid = int(raw_id)
+            except (TypeError, ValueError):
+                continue
+            if qid > 0 and qid not in ids:
+                ids.append(qid)
+        if not ids:
+            raise HTTPException(status_code=400, detail="没有勾选任何题目")
+        if len(ids) > max_rows:
+            raise HTTPException(status_code=400, detail=limit_hint)
+
+        # json_each 用单个参数承载任意数量的 id，避开 SQLite 变量数上限
+        where = "q.status = 'active' AND q.id IN (SELECT value FROM json_each(?))"
+        params: list[Any] = [json.dumps(ids)]
+        count_row = execute_query_one(
+            f"SELECT COUNT(*) as total FROM question_bank q WHERE {where}", (params[0],)
+        )
+        total = count_row["total"] if count_row else 0
+    else:
+        f = req.filters
+        where, params = _build_question_where(
+            type=f.type, keyword=f.keyword, creator=f.creator, difficulty=f.difficulty,
+            subject=f.subject, knowledge_points=f.knowledge_points, kp_state=f.kp_state,
+            quality=f.quality, status="active", start_date=f.start_date, end_date=f.end_date,
+        )
+        count_row = execute_query_one(
+            f"SELECT COUNT(*) as total FROM question_bank q WHERE {where}", tuple(params)
+        )
+        total = count_row["total"] if count_row else 0
+        if total > max_rows:
+            raise HTTPException(status_code=400, detail=limit_hint)
+
+    if total == 0:
+        raise HTTPException(status_code=400, detail="没有符合条件的题目")
+
+    order_sql = _question_sort_sql(req.sort, req.order)
+    rows = execute_query(
+        f"SELECT q.* FROM question_bank q WHERE {where} ORDER BY {order_sql}",
+        tuple(params),
+    )
+    _parse_question_rows(rows)
+    if not rows:
+        raise HTTPException(status_code=400, detail="没有符合条件的题目")
+
+    summary = _question_export_summary(req, len(rows)) if req.include_filter_summary else ""
+
+    try:
+        from backend.question_export import build_question_docx
+        buf = build_question_docx(
+            rows,
+            layout=req.layout,
+            title=req.title.strip(),
+            summary=summary,
+            include_answer=req.include_answer,
+            include_explanation=req.include_explanation,
+            answer_position=req.answer_position,
+            include_images=req.include_images,
+            include_meta=req.include_meta,
+            include_student_info=req.include_student_info,
+        )
+    except Exception as e:
+        logger.error(f"题库导出 Word 失败: {e}")
+        raise HTTPException(status_code=500, detail=f"生成 Word 文档失败: {e}")
+
+    logger.info(
+        f"题库导出: scope={req.scope} rows={len(rows)} layout={req.layout} "
+        f"images={req.include_images} by={user.get('username', '')}"
+    )
+    filename = _export_filename(req)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{filename}",
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
+    )
 
 
 def _question_analytics_meta() -> dict[str, Any]:
