@@ -28,6 +28,9 @@ import {
   type SpeakerMode,
 } from '../../api/lessonCast';
 import { OutlineEditor } from './OutlineEditor';
+// 弹窗也会从「课程管理 → 知识点 → AI 工具」打开，那条路由不经过播放页；
+// 不在这里显式引入，.lc-editor-* 就没有样式，大纲会散成一行一项。
+import './lessoncast.css';
 import AiRuntimeChips from '../../components/AiRuntimeChips';
 
 interface CastGenerateModalProps {
