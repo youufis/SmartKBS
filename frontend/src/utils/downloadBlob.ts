@@ -39,12 +39,41 @@ function filenameFromDisposition(disposition: string | null, fallback: string): 
  *   · 浏览器里新开标签下载会闪一下空白页，失败时用户只看到一坨 JSON。
  * 这里 fetch（带 token）→ blob → downloadBlob；文件名优先取 Content-Disposition。
  */
-export async function downloadAuthedFile(url: string, fallbackName = 'download'): Promise<boolean> {
+export interface DownloadRequestOptions {
+  method?: 'GET' | 'POST'
+  /** POST 时自动 JSON 序列化，并补 Content-Type */
+  body?: unknown
+  headers?: Record<string, string>
+}
+
+export async function downloadAuthedFile(
+  url: string,
+  fallbackName = 'download',
+  options?: DownloadRequestOptions,
+): Promise<boolean> {
   try {
-    const res = await fetch(authedFileUrl(url), { credentials: 'include' })
+    const headers: Record<string, string> = { ...(options?.headers || {}) }
+    let body: BodyInit | undefined
+    if (options?.body !== undefined) {
+      if (!headers['Content-Type']) headers['Content-Type'] = 'application/json'
+      body = JSON.stringify(options.body)
+    }
+    const res = await fetch(authedFileUrl(url), {
+      credentials: 'include',
+      method: options?.method || 'GET',
+      headers,
+      body,
+    })
     if (!res.ok) {
-      const err: Error & { status?: number } = new Error(`HTTP ${res.status}`)
+      // 导出接口的 400（超上限/无匹配）带 detail，优先展示给用户，而不是统一的"下载失败"
+      let detail = ''
+      try {
+        const data = await res.clone().json() as { detail?: unknown }
+        if (typeof data?.detail === 'string') detail = data.detail
+      } catch { /* 非 JSON 响应按状态码处理 */ }
+      const err: Error & { status?: number; detail?: string } = new Error(detail || `HTTP ${res.status}`)
       err.status = res.status
+      err.detail = detail
       throw err
     }
     const blob = await res.blob()
@@ -64,7 +93,8 @@ export async function downloadAuthedFile(url: string, fallbackName = 'download')
       window.dispatchEvent(new CustomEvent(AUTH_UNAUTHORIZED_EVENT, { detail }))
       return false
     }
-    message.error(String(i18n.t('common:downloadFailed')))
+    const detail = (e as { detail?: string })?.detail
+    message.error(detail || String(i18n.t('common:downloadFailed')))
     return false
   }
 }

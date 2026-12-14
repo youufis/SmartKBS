@@ -432,3 +432,37 @@ export async function uploadQuestionMedia(
   });
   return data as UploadedQuestionMedia;
 }
+
+// ── 题库导出 Word ──
+
+export type QuestionExportLayout = 'paper' | 'teacher' | 'detail'
+
+export interface QuestionExportFilters {
+  type?: string
+  keyword?: string
+  creator?: string
+  difficulty?: string
+  subject?: string
+  knowledge_points?: string
+  kp_state?: string
+  quality?: string
+  start_date?: string
+  end_date?: string
+}
+
+export interface QuestionExportRequest {
+  scope: 'filtered' | 'ids'
+  ids?: number[]
+  filters?: QuestionExportFilters
+  sort?: string
+  order?: 'asc' | 'desc'
+  layout: QuestionExportLayout
+  include_answer: boolean
+  include_explanation: boolean
+  answer_position: 'inline' | 'end' | 'none'
+  include_images: boolean
+  include_meta: boolean
+  include_student_info: boolean
+  include_filter_summary: boolean
+  title: string
+}
