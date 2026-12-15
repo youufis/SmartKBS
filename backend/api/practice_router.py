@@ -4,9 +4,11 @@
 学生：查看练习 → 答题 → 提交 → 看结果
 """
 import json
+import random
 import re
 import sqlite3
 import asyncio
+from collections import Counter
 import traceback
 from datetime import datetime
 from typing import Optional, Any
@@ -52,8 +54,19 @@ TYPE_DESC_MAP = {
     "mixed": "混合出题（AI 自动搭配单选/多选/判断/简答/填空等）",
 }
 
+#: 同步练习可用的题型（与 question_factory 的可入库题型一致，但排除 code）
+PRACTICE_GRADABLE_TYPES = (
+    "single", "multiple", "true_false", "short", "fill", "essay", "subjective",
+)
+
 
 # ── 请求模型 ──
+
+class PracticeTypeQuota(BaseModel):
+    """教师：单种题型的数量配额（自由组合出题用）"""
+    type: str
+    count: int
+
 
 class PracticeGenerateRequest(BaseModel):
     """教师：AI 出题"""
@@ -62,6 +75,9 @@ class PracticeGenerateRequest(BaseModel):
     question_type: str = "mixed"
     count: int = 5
     difficulty: str = "medium"
+    # 题型组合（新）：如 [{"type":"single","count":3},{"type":"true_false","count":1}]
+    # 存在时以它为准，count 必须等于各项之和；不存在时沿用旧 question_type 口径。
+    type_plan: list[PracticeTypeQuota] | None = None
     # 题库优先(与随堂测验同口径): 先抽题库匹配题, 不足再 AI 补;
     # False = 全部 AI 新生成(旧行为)
     prefer_bank: bool = True
@@ -285,10 +301,94 @@ def _validate_generate(req: PracticeGenerateRequest, user: dict) -> tuple[str, s
         raise HTTPException(status_code=400, detail="请输入知识点")
     if req.count < 1 or req.count > 20:
         raise HTTPException(status_code=400, detail="数量范围为 1-20")
+    # 题库优先时允许没有 API Key：bank 能凑够就直接出题，缺口才由 gen_ai 抛
+    # MissingApiKey 并在 question_fill 里降级。这里不再一刀切拒绝，避免题库有题却
+    # 因为没配 Key 完全用不了同步练习（与随堂测验口径一致）。
     api_key, _ = get_api_keys(username)
-    if not api_key:
-        raise HTTPException(status_code=400, detail="未配置 API Key")
-    return username, api_key
+    return username, api_key or ""
+
+
+def _enabled_practice_types() -> set[str]:
+    """系统配置里启用的题型 ∩ 同步练习可判分题型。
+
+    管理员可以在系统配置里停用题型；前端会隐藏，但服务端也必须拒绝，
+    否则旧页面/脚本仍能把停用题型塞进练习。
+    """
+    allowed = set(PRACTICE_GRADABLE_TYPES)
+    try:
+        from backend.api.config_router import get_config_value
+        raw = get_config_value("QUESTION_TYPES", [])
+        configured = {
+            str(item.get("key") or "").strip()
+            for item in (raw or [])
+            if isinstance(item, dict) and str(item.get("key") or "").strip()
+        }
+        if configured:
+            allowed &= configured
+    except Exception:
+        pass
+    return allowed
+
+
+def _resolve_type_plan(req: PracticeGenerateRequest) -> list[tuple[str, int]] | None:
+    """把请求归一成 [(题型, 数量), ...]。
+
+    返回 None 表示沿用旧的 question_type=mixed 全题型随机口径（兼容旧客户端）。
+    """
+    allowed = _enabled_practice_types()
+
+    if req.type_plan is None:
+        qtype = str(req.question_type or "single").strip().lower()
+        if qtype == "mixed":
+            return None
+        if qtype not in allowed:
+            raise HTTPException(status_code=400, detail=f"不支持的题型: {qtype}")
+        return [(qtype, req.count)]
+
+    plan: list[tuple[str, int]] = []
+    seen: set[str] = set()
+    for item in req.type_plan:
+        qtype = str(item.type or "").strip().lower()
+        try:
+            count = int(item.count)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail=f"题型 {qtype or '?'} 的数量无效")
+        if count <= 0:
+            continue
+        if qtype not in allowed:
+            raise HTTPException(status_code=400, detail=f"不支持的题型: {qtype or '?'}")
+        if qtype in seen:
+            raise HTTPException(status_code=400, detail=f"题型重复: {qtype}")
+        if count > 20:
+            raise HTTPException(status_code=400, detail=f"题型 {qtype} 的数量不能超过 20")
+        seen.add(qtype)
+        plan.append((qtype, count))
+
+    if not plan:
+        raise HTTPException(status_code=400, detail="请至少选择一种题型并设置数量")
+    total = sum(c for _, c in plan)
+    if total < 1 or total > 20:
+        raise HTTPException(status_code=400, detail="题目总数范围为 1-20")
+    if total != req.count:
+        raise HTTPException(
+            status_code=400,
+            detail=f"题目总数 {req.count} 与题型配比合计 {total} 不一致",
+        )
+    return plan
+
+
+def _build_type_stats(req: PracticeGenerateRequest, questions: list[dict]) -> dict[str, dict[str, int]]:
+    """返回请求配比与实际生成配比，供前端显示缺口。"""
+    actual: Counter[str] = Counter(
+        str(q.get("type") or "").strip() for q in questions
+        if str(q.get("type") or "").strip()
+    )
+    try:
+        plan = _resolve_type_plan(req)
+    except HTTPException:
+        plan = None
+    requested = {t: c for t, c in (plan or [])}
+    return {"requested": requested, "actual": dict(actual)}
 
 
 def _norm_q_text(s: str) -> str:
@@ -299,17 +399,28 @@ def _norm_q_text(s: str) -> str:
     return t.rstrip("。．.！!？?；;，,")
 
 
-def _build_generate_prompt(req: PracticeGenerateRequest, avoid_texts: list[str] | None = None) -> str:
+def _build_generate_prompt(req: PracticeGenerateRequest, avoid_texts: list[str] | None = None,
+                           *, qtype: str = "", count: int | None = None) -> str:
     from backend.prompts.practice import PRACTICE_GENERATE_PROMPT
     from backend.prompts.question_schema import render_question_prompt
-    type_desc = TYPE_DESC_MAP.get(req.question_type, "混合出题")
+    type_key = qtype or req.question_type
+    type_desc = TYPE_DESC_MAP.get(type_key, "混合出题")
+    want = req.count if count is None else count
     difficulty_desc = {"easy": "简单", "medium": "中等", "hard": "困难"}.get(req.difficulty, "中等")
     # 注意：不注入技能 —— 技能的结构化输出指令与 JSON 格式要求冲突
     prompt = f"{build_ai_role(subject=req.subject)}\n" + render_question_prompt(
         PRACTICE_GENERATE_PROMPT,
         subject=req.subject, knowledge_points=req.knowledge_points,
-        type_desc=type_desc, count=req.count, difficulty_desc=difficulty_desc,
+        type_desc=type_desc, count=want, difficulty_desc=difficulty_desc,
     )
+    if qtype:
+        prompt += (f"\n\n## 本次题型硬约束\n"
+                   f"本次只生成 {type_desc}，共 {want} 道；不要输出其它题型。")
+        if qtype == "multiple":
+            prompt += ('\n多选题的 answer 必须至少包含两个正确字母（如 "A,C"），'
+                       '不能只写一个字母，否则入库校验会拒收。')
+        elif qtype == "true_false":
+            prompt += '\n判断题的 options 固定写 {"A":"对","B":"错"}，answer 写 "对" 或 "错"。'
     if avoid_texts:
         lines = "\n".join(f"{i+1}. {str(t)[:40]}" for i, t in enumerate(avoid_texts[:10]))
         prompt += ("\n\n## 禁止重复的已有题目\n"
@@ -351,11 +462,22 @@ def _format_bank_row(r: dict) -> dict:
 
 async def _compose_practice_questions(req: PracticeGenerateRequest,
                                       username: str, api_key: str) -> tuple[list[dict], str]:
-    """题库优先 + AI 补足 的统一出题流程(同步/异步端点共用)。
+    """题库优先 + AI 补足 的统一出题入口。
 
-    策略本体在 backend.question_fill（题库优先 → 缺口 AI 补 → AI 题必须先入库），
-    这里只留本站点的三个适配器：怎么抽题库、怎么问模型、入库后怎么把 id 写回原对象。
-    返回 (questions, note)；AI 失败/无 Key 但已有题库命中 → 降级返回部分题。
+    - 新请求带 `type_plan`（或单一题型）→ 按题型分别走 `_compose_plan_practice_questions`；
+    - 旧请求 `question_type="mixed"` 且没有 `type_plan` → 保持历史行为，走旧路径。
+    """
+    plan = _resolve_type_plan(req)
+    if plan is None:
+        return await _compose_legacy_practice_questions(req, username, api_key)
+    return await _compose_plan_practice_questions(req, username, api_key, plan)
+
+
+async def _compose_legacy_practice_questions(req: PracticeGenerateRequest,
+                                             username: str, api_key: str) -> tuple[list[dict], str]:
+    """旧口径：question_type=mixed 时把多种题型混在一起抽，不保证配比。
+
+    保留它只为兼容旧前端/旧脚本；新前端一律传 `type_plan`，走下面的按题型配额路径。
     """
     from backend import question_fill
     from backend.question_search import query_bank_questions
@@ -417,8 +539,98 @@ async def _compose_practice_questions(req: PracticeGenerateRequest,
     return filled.questions, "；".join(notes)
 
 
+async def _compose_plan_practice_questions(req: PracticeGenerateRequest, username: str,
+                                           api_key: str, plan: list[tuple[str, int]]) -> tuple[list[dict], str]:
+    """按题型配额出题：每类独立「题库召回 → AI 补缺口 → 入库」，最后合并去重。
+
+    这是本次「混合出题 / 自由组合」的核心。以前 `fill_questions(count=总数)` 只认一个
+    总数量，题库哪类题多就多给哪类；现在每类单独要，单选题不会挤占判断题的名额。
+    """
+    from backend import question_fill
+    from backend.question_search import LAST_AUDIT, bank_notice_from_audit, query_bank_questions
+    from backend.question_select import parse_kp_topics
+
+    kp_names, _ = parse_kp_topics(req.knowledge_points)
+    all_questions: list[dict] = []
+    note_parts: list[str] = []
+    bank_notes: list[str] = []
+    seen: set[str] = set()
+
+    def _remember(q: dict) -> bool:
+        key = _norm_q_text(q.get("question") or q.get("question_text") or "")
+        if not key:
+            return True
+        if key in seen:
+            return False
+        seen.add(key)
+        return True
+
+    for qtype, need in plan:
+        label = question_type_label(qtype) or qtype
+
+        def _fetch_bank(want: int, t: str = qtype) -> list[dict]:
+            # 作文/主观题依赖上下文，历史口径不做跨次题库复用；其它题型按类型精确召回。
+            if not req.prefer_bank or t not in _BANK_REUSE_TYPES_MIXED:
+                return []
+            rows = query_bank_questions(
+                topic=req.knowledge_points, subject=req.subject,
+                question_type=t, count=want, types=(t,), kp_names=kp_names,
+            )
+            if rows:
+                try:
+                    notice = bank_notice_from_audit(LAST_AUDIT)
+                    if notice:
+                        bank_notes.append(f"【{label}】{notice}")
+                except Exception:
+                    pass
+            return [_format_bank_row(r) for r in rows][:want]
+
+        async def _gen_ai(want: int, avoid: list[str], t: str = qtype) -> list[dict]:
+            if not (api_key or "").strip():
+                raise question_fill.MissingApiKey("未配置 API Key，仅返回题库匹配题")
+            prompt = _build_generate_prompt(
+                req, avoid_texts=list(dict.fromkeys(list(seen) + list(avoid))),
+                qtype=t, count=want,
+            )
+            text = await call_ai_async(prompt, api_key, json_mode=True,
+                                       kb_query=f"{req.subject} {req.knowledge_points}")
+            return _parse_ai_result(text)
+
+        async def _persist(items: list[dict], t: str = qtype) -> list[dict]:
+            return await _persist_generated_questions(items, req, username, force_type=t)
+
+        try:
+            filled = await question_fill.fill_questions(
+                count=need,
+                fetch_bank=_fetch_bank,
+                gen_ai=_gen_ai,
+                persist=_persist,
+                detail_when_empty=f"{label}题库无匹配题，AI 补题也未成功",
+            )
+        except question_fill.FillUnavailable as e:
+            # 某一类彻底失败不拖垮整张卷：继续出其它题型，最后在 note 里说明。
+            note_parts.append(f"【{label}】{e.detail}")
+            continue
+
+        kept = [q for q in filled.questions if _remember(q)]
+        all_questions.extend(kept)
+        missing = max(need - len(kept), 0)
+        if missing:
+            note_parts.append(f"【{label}】计划 {need} 道，实得 {len(kept)} 道（还缺 {missing} 道）")
+        for n in filled.notes:
+            note_parts.append(f"【{label}】{n}")
+
+    if not all_questions:
+        detail = "；".join(dict.fromkeys(note_parts)) or "未能生成可用题目：题库无匹配题，AI 补题也未成功"
+        raise HTTPException(status_code=400 if "API Key" in detail else 502, detail=detail)
+
+    random.shuffle(all_questions)
+    notes = list(dict.fromkeys(note_parts + bank_notes))
+    return all_questions, "；".join(notes)
+
+
 async def _persist_generated_questions(questions: list[dict], req: PracticeGenerateRequest,
-                                       username: str) -> list[dict]:
+                                       username: str, *, force_type: str = "") -> list[dict]:
     """同步/异步两个出题端点共用一套入库逻辑。
 
     入库本体已收敛到 backend/question_factory（校验 → 查重 → 整批一个事务 → 连边）。
@@ -439,8 +651,8 @@ async def _persist_generated_questions(questions: list[dict], req: PracticeGener
         subject=req.subject,
         source="ai",
         username=username,
-        # mixed 模式下题型由模型决定，此时不传 question_type 覆盖
-        question_type=(req.question_type if req.question_type and req.question_type != "mixed" else ""),
+        # 按题型配额出题时 force_type 指定本次入库题型；旧 mixed 路径才让模型决定。
+        question_type=(force_type or (req.question_type if req.question_type and req.question_type != "mixed" else "")),
         difficulty=req.difficulty,
         knowledge_points=req.knowledge_points,
         write_creator_name=False,
@@ -513,6 +725,7 @@ async def generate_practice(req: PracticeGenerateRequest, request: Request):
         raise HTTPException(status_code=502, detail="AI 返回格式异常，未能解析出题目")
 
     return {"questions": questions, "total": len(questions), "note": note,
+            "type_stats": _build_type_stats(req, questions),
             "message": f"已生成 {len(questions)} 道题"}
 
 
@@ -528,7 +741,8 @@ async def generate_practice_async(req: PracticeGenerateRequest, request: Request
         questions, note = await _compose_practice_questions(req, username, api_key)
         if not questions:
             raise ValueError("AI 返回格式异常，未能解析出题目")
-        return {"questions": questions, "total": len(questions), "note": note}
+        return {"questions": questions, "total": len(questions), "note": note,
+                "type_stats": _build_type_stats(req, questions)}
 
     task_id = await task_manager.create_task(
         description=f"教师 {username} 出题：{req.knowledge_points}",

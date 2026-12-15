@@ -20,6 +20,9 @@ import { useAuthStore } from '../stores/authStore'
 import { ExamWatermark, GUARD_PROPS, useExamProtect } from '../components/ExamProtect'
 import { classText } from '../utils/studentLabel'
 import ScopeTag from '../components/ScopeTag'
+import QuestionMixEditor from '../components/QuestionMixEditor'
+import type { MixMode } from '../utils/questionMix'
+import { splitRatio31 } from '../utils/questionMix'
 import { TYPE_LABELS as typeLabel, TYPE_OPTIONS } from '../constants/questionTypes'
 
 /** 详情/答卷里显示题型名(与做题页同一份映射) */
@@ -600,13 +603,37 @@ const TeacherView: React.FC = () => {
   const [subject, setSubject] = useState('')
   const [subjectOptions, setSubjectOptions] = useState<string[]>([])
   const [difficulty, setDifficulty] = useState('medium')
-  const [qType, setQType] = useState('mixed')
+  const [mixMode, setMixMode] = useState<MixMode>('mixed')
+  const [qType, setQType] = useState('single')
   const [count, setCount] = useState(5)
+  const [typeCounts, setTypeCounts] = useState<Record<string, number>>(() => splitRatio31(5))
+  const [typeStats, setTypeStats] = useState<any>(null)
   // 题库优先(与随堂测验同口径): 先复用题库匹配题, 不足才 AI 新生成
   const [preferBank, setPreferBank] = useState(true)
   const [generating, setGenerating] = useState(false)
   const [questions, setQuestions] = useState<any[]>([])
   const [title, setTitle] = useState('')
+  const typeOptionsKey = TYPE_OPTIONS.map(o => o.value).join(',')
+  const typePlan = useMemo(() => {
+    // 过滤管理员已停用的题型：控件可能还保留着旧选择，提交前必须清掉。
+    const allowed = new Set(typeOptionsKey.split(',').filter(Boolean))
+    if (mixMode === 'single') {
+      return qType && allowed.has(qType) && count > 0 ? [{ type: qType, count }] : []
+    }
+    return Object.entries(typeCounts)
+      .filter(([type, n]) => allowed.has(type) && Number(n) > 0)
+      .map(([type, count]) => ({ type, count: Number(count) }))
+  }, [mixMode, qType, count, typeCounts, typeOptionsKey])
+  const totalTypeCount = useMemo(
+    () => typePlan.reduce((sum, item) => sum + item.count, 0), [typePlan])
+  const actualTypeCounts = useMemo(() => {
+    const out: Record<string, number> = {}
+    questions.forEach((q: any) => {
+      const t = String(q?.type || '')
+      if (t) out[t] = (out[t] || 0) + 1
+    })
+    return out
+  }, [questions])
   // 统一活动范围选择器(与随堂测验/投票/抢答一致): 任教班级/年级/班级/指定学生
   const [publishScope, setPublishScope] = useState<ActivityScopeValue>({
     target_scope: 'teacher_classes', target_grade: '', target_class: '', target_users: '',
@@ -652,12 +679,20 @@ const TeacherView: React.FC = () => {
 
   const generateQuestions = async () => {
     if (!kpInput.trim()) { message.warning(t('inputKp')); return }
+    if (!typePlan.length || totalTypeCount < 1 || totalTypeCount > 20) {
+      message.warning(t('mixNoQuestions'))
+      return
+    }
     setGenerating(true)
     setQuestions([])
+    setTypeStats(null)
     try {
       const { data } = await apiClient.post('/api/practice/generate-async', {
-        knowledge_points: kpInput.trim(), subject, question_type: qType, count, difficulty,
-        prefer_bank: preferBank,
+        knowledge_points: kpInput.trim(), subject,
+        question_type: mixMode === 'single' ? qType : 'mixed',
+        count: totalTypeCount,
+        type_plan: typePlan,
+        difficulty, prefer_bank: preferBank,
       })
       message.info(t('aiGeneratingWait'))
       const result = await pollAiTask(data.task_id, 120000)
@@ -665,6 +700,7 @@ const TeacherView: React.FC = () => {
         message.error(result.error)
       } else if (result) {
         setQuestions(result.questions || [])
+        setTypeStats(result.type_stats || null)
         setTitle(`${kpInput.trim()}${t('practiceSuffix')}`)
         message.success(t('generatedCount', { count: result.total || result.questions?.length || 0 }))
         if (result.note) message.info(result.note)
@@ -1166,23 +1202,27 @@ const TeacherView: React.FC = () => {
                 onChange={(v) => setKpInput(joinKps(v as string[]))}
                 style={{ width: '100%' }}
               />
+              <QuestionMixEditor
+                mode={mixMode}
+                onModeChange={setMixMode}
+                singleType={qType}
+                onSingleTypeChange={setQType}
+                singleCount={count}
+                onSingleCountChange={setCount}
+                counts={typeCounts}
+                onCountsChange={setTypeCounts}
+                options={TYPE_OPTIONS}
+                max={20}
+              />
               <Space wrap>
                 <Select value={subject} onChange={setSubject} style={{ width: 130 }}>
                   {subjectOptions.map(s => <Select.Option key={s} value={s}>{s}</Select.Option>)}
-                </Select>
-                <Select value={qType} onChange={setQType} style={{ width: 130 }}>
-                  <Select.Option value="mixed">{t('mixedQuestions')}</Select.Option>
-                  {TYPE_OPTIONS.map(opt => (
-                    <Select.Option key={opt.value} value={opt.value}>{opt.label}</Select.Option>
-                  ))}
                 </Select>
                 <Select value={difficulty} onChange={setDifficulty} style={{ width: 100 }}>
                   <Select.Option value="easy">{t('easy')}</Select.Option>
                   <Select.Option value="medium">{t('medium')}</Select.Option>
                   <Select.Option value="hard">{t('hard')}</Select.Option>
                 </Select>
-                <InputNumber min={1} max={20} value={count} onChange={v => setCount(v || 5)}
-                  style={{ width: 80 }} /> {t('questionCount')}
                 <Tooltip title={t('preferBankTip')}>
                   <Space size={4}>
                     <Switch size="small" checked={preferBank} onChange={setPreferBank} />
@@ -1197,6 +1237,30 @@ const TeacherView: React.FC = () => {
           </Card>
 
           {generating && <Spin description={t('aiGeneratingWait')} style={{ display: 'block', margin: '40px auto' }} />}
+
+          {questions.length > 0 && typeStats && (() => {
+            const requested: Record<string, number> = typeStats.requested || {}
+            const detail = Object.entries(actualTypeCounts)
+              .filter(([, n]) => n > 0)
+              .map(([type, n]) => `${TYPE_LABELS_LOCAL[type] || type} ${n}`)
+              .join(' · ')
+            const shortages = Object.entries(requested)
+              .filter(([type, n]) => Number(actualTypeCounts[type] || 0) < Number(n))
+              .map(([type, n]) => t('mixShortage', {
+                type: TYPE_LABELS_LOCAL[type] || type,
+                actual: actualTypeCounts[type] || 0,
+                requested: n,
+              }))
+            return (
+              <Alert
+                type={shortages.length ? 'warning' : 'success'}
+                showIcon
+                style={{ marginBottom: 12 }}
+                title={t('mixActualSummary', { detail: detail || '—' })}
+                description={shortages.length ? shortages.join('；') : undefined}
+              />
+            )
+          })()}
 
           {questions.map((q, i) => (
             <Card key={q.id} size="small" title={t('questionNWithType', { n: i+1, type: typeLabel[q.type] || q.type })}
