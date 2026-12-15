@@ -5,6 +5,8 @@ import { useTranslation } from 'react-i18next'
 import apiClient from '../api/client'
 import { reportLoadError } from '../utils/loadError'
 import FormulaRenderer from './FormulaRenderer'
+import MediaDisplay from './MediaDisplay'
+import { stripOptionPrefix } from '../utils/quizOptions'
 import ActivityScopeSelector from './ActivityScopeSelector'
 import KnowledgePointSelect from './KnowledgePointSelect'
 import type { ActivityScopeValue } from './ActivityScopeSelector'
@@ -36,11 +38,88 @@ interface Props {
   onCreated: () => void
 }
 
+const QUERY_PAGE_SIZE = 10
+
 const DEFAULT_SCOPE: ActivityScopeValue = {
   target_scope: 'teacher_classes',
   target_grade: '',
   target_class: '',
   target_users: '',
+}
+
+function optionEntries(q: BankQuestion): { key: string; text: string }[] {
+  let raw = q.options as any
+  if (typeof raw === 'string') {
+    try { raw = JSON.parse(raw) } catch { raw = null }
+  }
+  if (Array.isArray(raw)) {
+    return raw
+      .map((text, i) => ({ key: String.fromCharCode(65 + i), text: stripOptionPrefix(String(text ?? '')) }))
+      .filter((o) => o.text)
+  }
+  if (raw && typeof raw === 'object') {
+    return Object.entries(raw)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, text]) => ({ key, text: stripOptionPrefix(String(text ?? '')) }))
+      .filter((o) => o.text)
+  }
+  return []
+}
+
+function hasInlineOptions(text: string): boolean {
+  const body = String(text || '')
+  return /(^|[\s\n])A[.．、:：)]\s*\S/.test(body) && /(^|[\s\n])B[.．、:：)]\s*\S/.test(body)
+}
+
+const QuestionDetail: React.FC<{ q: BankQuestion }> = ({ q }) => {
+  const { t } = useTranslation('practice')
+  const [showAnswer, setShowAnswer] = useState(false)
+  const entries = optionEntries(q)
+  const inlineOptions = hasInlineOptions(q.question_text)
+
+  return (
+    <div style={{ padding: '2px 8px' }}>
+      <div style={{ marginBottom: 8, wordBreak: 'break-word' }}>
+        <FormulaRenderer content={q.question_text || ''} />
+      </div>
+      <MediaDisplay
+        svgContent={q.svg_content}
+        hasSvg={q.has_svg}
+        mediaFiles={q.media_files}
+        size="inline"
+        align="start"
+      />
+      {inlineOptions ? (
+        <Text type="secondary">{t('manualOptionsInline')}</Text>
+      ) : entries.length > 0 ? entries.map(({ key, text }) => (
+        <div key={key} style={{ margin: '4px 0', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+          <Text type="secondary">{key}. </Text>
+          <FormulaRenderer content={text} inline />
+        </div>
+      )) : (
+        <Text type="secondary">{t('manualNoOptions')}</Text>
+      )}
+      <div style={{ marginTop: 8 }}>
+        <Button size="small" onClick={() => setShowAnswer((v) => !v)}>
+          {showAnswer ? t('manualHideAnswer') : t('manualShowAnswer')}
+        </Button>
+      </div>
+      {showAnswer && (
+        <div style={{ marginTop: 8 }}>
+          <div>
+            <Text strong>{t('manualAnswer')}：</Text>
+            <FormulaRenderer content={q.correct_answer || '-'} inline />
+          </div>
+          {!!q.explanation && (
+            <div style={{ marginTop: 4, wordBreak: 'break-word' }}>
+              <Text strong>{t('manualExplanation')}：</Text>
+              <FormulaRenderer content={q.explanation} />
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
 }
 
 const ManualPracticeCreateModal: React.FC<Props> = ({
@@ -59,6 +138,7 @@ const ManualPracticeCreateModal: React.FC<Props> = ({
   const [kw, setKw] = useState('')
   const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(false)
+  const [hasQuery, setHasQuery] = useState(false)
   const [rows, setRows] = useState<BankQuestion[]>([])
   const [total, setTotal] = useState(0)
   const [selected, setSelected] = useState<React.Key[]>([])
@@ -75,6 +155,9 @@ const ManualPracticeCreateModal: React.FC<Props> = ({
       setType('all')
       setKw('')
       setPage(1)
+      setHasQuery(false)
+      setRows([])
+      setTotal(0)
       setSelected([])
       setRowMap({})
     }
@@ -90,35 +173,69 @@ const ManualPracticeCreateModal: React.FC<Props> = ({
     }
   }, [open, subject, defaultSubject, subjects])
 
-  const load = useCallback(async () => {
+  const fetchQuestions = useCallback(async (pageNum: number) => {
     if (!open) return
-    // open 时学科会由空值切成默认学科，会先后发两次请求；只认最后一次，
-    // 否则先发出的「全部学科」响应晚到会把正确结果覆盖掉（列表显示 1612 道）。
+    if (!subject) {
+      message.warning(t('manualSelectSubject'))
+      return
+    }
     const seq = ++loadSeq.current
     setLoading(true)
     try {
       const { data } = await apiClient.get('/api/questions', {
         params: {
-          subject: subject || undefined,
+          subject,
+          // 知识点为空时按学科查看全部；有知识点时后端按分号/顿号拆成并集召回
+          knowledge_points: kpList.length ? kpList.join('、') : undefined,
           type: type === 'all' ? undefined : type,
           keyword: kw.trim() || undefined,
           status: 'active',
-          page,
-          page_size: 20,
+          page: pageNum,
+          page_size: QUERY_PAGE_SIZE,
         },
       })
       if (seq !== loadSeq.current) return
       // 编程题走独立的「代码练习」，不进同步练习题库选题列表
       setRows((data.questions || []).filter((q: BankQuestion) => q.type !== 'code'))
       setTotal(Number(data.total || 0))
+      setPage(pageNum)
+      setHasQuery(true)
     } catch (err) {
       if (seq === loadSeq.current) reportLoadError(err, { key: 'manualPractice.load' })
     } finally {
       if (seq === loadSeq.current) setLoading(false)
     }
-  }, [open, subject, type, kw, page])
+  }, [open, subject, kpList, type, kw, t])
 
-  useEffect(() => { void load() }, [load])
+  const clearResults = () => {
+    setRows([])
+    setTotal(0)
+    setPage(1)
+    setHasQuery(false)
+  }
+
+  const changeSubject = (v: string | undefined) => {
+    setSubject(v || '')
+    setKpList([])
+    setSelected([])
+    setRowMap({})
+    clearResults()
+  }
+
+  const changeKps = (v: string[] | string) => {
+    setKpList((Array.isArray(v) ? v : [v]).map((x) => String(x || '').trim()).filter(Boolean))
+    clearResults()
+  }
+
+  const changeType = (v: string | undefined) => {
+    setType(v || 'all')
+    clearResults()
+  }
+
+  const changeKeyword = (v: string) => {
+    setKw(v)
+    clearResults()
+  }
 
   const onSelect = (keys: React.Key[], info: BankQuestion[]) => {
     setSelected(keys)
@@ -180,19 +297,40 @@ const ManualPracticeCreateModal: React.FC<Props> = ({
 
   const columns = useMemo(() => [
     {
+      title: t('manualColNo'), key: 'no', width: 80,
+      // 题号直接显示题库 ID：老师在其他页面看到的是同一个 ID，粘贴/核对不会错位。
+      render: (_: unknown, q: BankQuestion) => (
+        <Text type="secondary">{q.id}</Text>
+      ),
+    },
+    {
       title: t('manualColType'), dataIndex: 'type', key: 'type', width: 86,
       render: (v: string) => <Tag>{TYPE_LABELS[v] || v}</Tag>,
     },
     {
-      title: t('manualColQuestion'), dataIndex: 'question_text', key: 'q',
-      render: (v: string) => (
-        <div style={{
-          display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical',
-          overflow: 'hidden', wordBreak: 'break-word',
-        }}>
-          <FormulaRenderer content={v || ''} />
-        </div>
-      ),
+      title: t('manualColQuestion'), key: 'q',
+      render: (_: unknown, q: BankQuestion) => {
+        const entries = optionEntries(q)
+        const mediaCount = Array.isArray(q.media_files) ? q.media_files.length : (q.media_files ? 1 : 0)
+        return (
+          <div>
+            <div style={{
+              display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical',
+              overflow: 'hidden', wordBreak: 'break-word',
+            }}>
+              <FormulaRenderer content={q.question_text || ''} />
+            </div>
+            <Space size={4} wrap style={{ marginTop: 4 }}>
+              {(q.has_svg === 1 || mediaCount > 0) && (
+                <Tag color="blue">{t('manualHasMedia')}</Tag>
+              )}
+              {entries.length > 0 && (
+                <Tag>{t('manualOptionCount', { count: entries.length })}</Tag>
+              )}
+            </Space>
+          </div>
+        )
+      },
     },
     {
       title: t('manualColKp'), dataIndex: 'knowledge_points', key: 'kp', width: 160, ellipsis: true,
@@ -241,7 +379,7 @@ const ManualPracticeCreateModal: React.FC<Props> = ({
           <Text>{t('subject')}</Text>
           <Select
             value={subject || undefined}
-            onChange={(v) => { setSubject(v || ''); setPage(1) }}
+            onChange={changeSubject}
             placeholder={t('subject')}
             style={{ width: '100%' }}
             options={subjects.map((s) => ({ value: s, label: s }))}
@@ -253,7 +391,7 @@ const ManualPracticeCreateModal: React.FC<Props> = ({
           <KnowledgePointSelect
             subject={subject}
             value={kpList}
-            onChange={(v) => setKpList(Array.isArray(v) ? v : [v])}
+            onChange={changeKps}
             style={{ width: '100%' }}
           />
         </Space>
@@ -263,7 +401,7 @@ const ManualPracticeCreateModal: React.FC<Props> = ({
         <Space wrap size={8}>
           <Select
             value={type}
-            onChange={(v) => { setType(v || 'all'); setPage(1) }}
+            onChange={changeType}
             style={{ width: 130 }}
             options={[
               { value: 'all', label: t('manualAllTypes') },
@@ -274,12 +412,23 @@ const ManualPracticeCreateModal: React.FC<Props> = ({
             allowClear
             prefix={<SearchOutlined />}
             value={kw}
-            onChange={(e) => setKw(e.target.value)}
-            onPressEnter={() => setPage(1)}
+            onChange={(e) => changeKeyword(e.target.value)}
+            onPressEnter={() => { void fetchQuestions(1) }}
             placeholder={t('manualSearchPh')}
             style={{ width: 240 }}
           />
-          <Text type="secondary" style={{ fontSize: 12 }}>{t('manualBankTotal', { count: total })}</Text>
+          <Button
+            type="primary"
+            icon={<SearchOutlined />}
+            loading={loading}
+            disabled={!subject}
+            onClick={() => { void fetchQuestions(1) }}
+          >
+            {t('manualQuery')}
+          </Button>
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            {hasQuery ? t('manualBankTotal', { count: total }) : t('manualQueryHintShort')}
+          </Text>
         </Space>
 
         <Table
@@ -288,18 +437,29 @@ const ManualPracticeCreateModal: React.FC<Props> = ({
           loading={loading}
           dataSource={rows}
           columns={columns as any}
-          scroll={{ y: 320 }}
+          scroll={{ y: 360 }}
+          expandable={{
+            expandedRowRender: (q: BankQuestion) => <QuestionDetail q={q} />,
+            rowExpandable: () => true,
+          }}
           rowSelection={{
             type: 'checkbox',
             selectedRowKeys: selected,
             preserveSelectedRowKeys: true,
             onChange: (keys: React.Key[], selectedRowsArg: BankQuestion[]) => onSelect(keys, selectedRowsArg),
           }}
-          locale={{ emptyText: t('manualNoQuestions') }}
+          locale={{
+            emptyText: (
+              <div style={{ padding: '24px 8px', color: '#999', textAlign: 'center' }}>
+                {hasQuery ? t('manualNoQuestions') : t('manualQueryHint')}
+              </div>
+            ),
+          }}
           pagination={{
-            current: page, pageSize: 20, total, size: 'small',
+            current: page, pageSize: QUERY_PAGE_SIZE, total, size: 'small',
+            showSizeChanger: false,
             showTotal: (n: number) => t('manualBankTotal', { count: n }),
-            onChange: (p) => setPage(p),
+            onChange: (p) => { void fetchQuestions(p) },
           }}
         />
 
