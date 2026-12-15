@@ -35,35 +35,20 @@
 
 > 📌 **Highlights of V9.4.0** (outline · grouped by feature)
 >
-> - ⚡ **Question bank opening & paging**: lightweight stem previews, 20 rows per page remembered per user; server-side thumbnails keep the first screen and page changes light
-> - 📄 **Question import & export**: Word / PDF structure parsing, MathType equations and figures kept per question, long files run in the background; export the bank by filter or hand-picked selection to Word (paper / teacher / list layouts)
-> - ⚙️ **Import & budget settings**: Word formula concurrency plus PDF render DPI / page limit are configurable; AI exam-creation budgets join the shared budget table
-> - 🔗 **Reference links**: reference counts expand into exam / practice details with direct links; expanded rows show the same list
-> - 🧵 **Responsiveness & stability**: question bank, analytics and curriculum hot paths no longer block the event loop; reference lookups are indexed; database concurrency is steadier
-> - 📝 **Question display & formula rendering**: unified long-stem and option layout across quick quiz, quest, wrong-answer review, question bank and exam results; fixed inline formulas, two-line clamping and the no-answer state; question-manager previews adapt to the dialog width and formula blocks in explanations render again
-> - 🎨 **Theme & details**: unified theme colors for explanation blocks, selected / correct options, class drill, polls and quest feedback; questions and explanations stay readable in dark themes
-> - 🔗 **Course resource opening**: fixed knowledge-point resources doing nothing in narrow / drawer layouts; exams, quizzes, polls and code practice now enter the correct entry by role and state; lesson casts, news and lesson materials carry working links
-> - 📝 **Targeted practice question mix & bank picking**: AI generation supports a 3:1 single-choice / true-false preset and a free mix; the Create practice flow searches the bank by subject / knowledge point, loads nothing by default, and expands to show options, formulas and figures, with answers hidden by default and question numbers matching bank IDs
-> - 🤖 **Assignment auto-grading**: submissions enter a background queue, scores are visible when done, and teacher-edited grades are skipped; manual entries collapse to "grade pending" / "force regrade", with batching, fallback and queue recovery
-> - 🖥 **Assignment list & configuration**: reordered columns, single-line dates, reset under the ⋯ menu, short requirement tooltip; system configuration adds the auto-grade master switch, interval, batch size and retries
-> - 🤖 **AI exam creation & composing**: build an editable template from subject and knowledge points, generate requirements with AI, preview then create and compose in one go; templates carry into the wizard, with settings aligned to manual creation and clearer type quotas, difficulty and bank relevance
-> - 📊 **AI class reports**: participation report, supervision brief and resource usage diagnosis; read-only generation, cache and Word export
-> - 🧠 **AI class summary expanded**: covers roll call, class questioning, ladder, quick quiz, whiteboard and code practice
-> - 🔔 **Content assistance**: notification summary, library document summary & tags, hall-of-glory AI citations
-> - 📌 **Four-state checklists**: draft → prepared → teaching → ended; ending archives automatically with a 30-day make-up window; reopening keeps records or starts fresh (reset)
-> - 🧩 **Authoring & just-in-time prep**: stage-based planning, centered modal, drag and multi-select; knowledge-point tools generate courseware / practice in place, with subject templates and audit
-> - ✅ **Evidence-based completion**: HTML / files judged by active time, reading depth and media progress; notes and links need 15 seconds of dwell / open time
-> - 🤖 **AI prep & checkpoints**: suggested reading time and rules, a pre-publish health check that blocks severe issues, unmatched items become "resources to pick"; checkpoints rated 待巩固 / 良好 / 优秀
-> - 📊 **Progress & teacher efficiency**: full-roster matrix, item completion rate and unfinished-item filter, per-student evidence, reminders and export; four tabs + one primary action + ⋯ menu per card
-> - 🧹 **Unified reset**: the checklist joins the shared activity reset — clears progress / ticks / points, keeps structure and checkpoints; shows only "Finish and close" when there is nothing to reset
-> - 🎓 **Student experience**: overview bar (completion / remaining / minutes / continue), completion standard up front, collapsible stages, sticky mobile overview
-> - 🧭 **Platform guide (Kai)**: local hybrid retrieval and synonym expansion; role-aware permission notes, greetings and out-of-scope fallbacks; popular questions, page actions and candidate disambiguation; guides expanded to 67 with regression coverage
-> - 🖥 **In-app file preview**: one preview across resource centre, file centre, resource management and course resources; PDFs read in-app, Office prompts download
-> - 🖼 **Unified figures**: the figure panel is the single manual upload entry; legacy inline images are visible and deletable, deleting cleans references; Word papers carry figures
-> - ⬇️ **Steadier exports**: report exports download with auth, no 401 on desktop; expired sessions redirect to login
-> - 🏷 **Brand & performance**: SmartKBS naming unified site-wide; version probe on the student home, 20-second HTML heartbeat, per-request roster cache
+> - 🧩 **Class checklists**: four-state lifecycle, evidence-based completion, AI prep & checkpoints, progress and reminders
+> - 🤖 **Assignments**: auto-grading on submit, grade-pending / force regrade, list and settings
+> - 🤖 **AI exams & content**: AI exam creation and composing, class reports, notification and library summaries
+> - 📝 **Targeted practice**: 3:1 type preset or free mix, bank-based picking
+> - 📄 **Question import & export**: Word / PDF formulas and figures, three Word export layouts
+> - ⚡ **Question bank**: paging and thumbnails, reference deep links, unified long-stem and formula rendering
+> - 🧭 **Platform guide (Kai)**: hybrid retrieval, role-aware permissions, popular questions and page actions
+> - 🖥 **Preview & figures**: one in-app preview, single figure entry, figures in Word
+> - ⬇️ **Exports & auth**: authenticated report downloads, expired sessions go to login
+> - 🎓 **Student side**: sticky overview, progress matrix, filters and reminders
+> - 🎬 **AI lesson cast**: outline editor styling fix
+> - 🏷 **Brand & performance**: SmartKBS naming unified, hot paths decoupled and indexed
 >
-> 🔄 **Upgrade notes**: desktop installs over the previous version with data preserved. Behaviour changes — HTML/files no longer complete on open; notes and links need 15 seconds of dwell / open time; closed lessons keep a 30-day make-up window; AI checkpoints default to submit = complete. Checklist states collapse to four, and legacy "ended" rows join "ended (make-up)". Reopening keeps records by default; choose reset explicitly in the dialog and confirm it; reset now lives in the card's ⋯ menu. Scoring — retaken exams keep the best score, subjective answers count once graded.
+> 🔄 **Upgrade notes**: desktop installs over the previous version with data preserved. HTML / files no longer complete on open; notes and links need 15 seconds; closed lessons keep a 30-day make-up window; checklist states collapse to four and legacy "ended" rows join "ended (make-up)"; reopening keeps records by default, reset must be confirmed in the dialog; retaken exams keep the best score, subjective answers count once graded.
 
 ---
 
@@ -1324,157 +1309,22 @@ Git-based online incremental upgrade system:
 
 ## Changelog
 
-Current version **9.4.0**. Only changes a reader can notice are listed; per-commit detail lives in the git history. Everything up to v9.2.0 is merged into one section below.
-
-### Targeted Practice
-
-**📝 Question mix and bank picking**
-
-- AI generation supports a 3:1 single-choice / true-false preset and a free mix
-- Each type recalls from the bank and fills with AI; the result page shows the actual ratio and gaps
-- The Create practice flow searches by subject / knowledge point and loads nothing by default; expand to see options, formulas and figures
-- Answers and explanations are hidden by default; question numbers match bank IDs
-
-### Smart question import and export
-
-**📄 Word structure parsing**
-
-- MathType equations to LaTeX, restored from the source text
-- Figures attached per question; tables, options and text boxes handled
-
-**📕 PDF page recognition**
-
-- Page-by-page recognition with formulas and layout preserved
-- In-page figures mapped to questions; long files run as background tasks
-
-**⚙️ Settings and budgets**
-
-- Word formula concurrency, PDF render DPI and page limit are configurable
-- AI exam-creation budgets join the shared budget table; hard-coded limits removed
-
-**📄 Question bank export**
-
-- Export the current filter or a hand-picked selection to Word, across pages
-- Paper / teacher / question-list layouts
-- Formulas, figures, answers and explanations preserved as chosen
-
-### Question bank and display
-
-**⚡ Opening and paging**
-
-- Lightweight stem previews; 20 rows per page, remembered per user
-- Server-side thumbnails for list media; lighter first screen and page changes
-- Full content rendered on demand in expanded rows
-
-**🔗 Reference links**
-
-- Reference counts expand into exam / practice details with direct links
-- Expanded rows show the same reference list
-
-**📝 Question display**
-
-- Unified long-stem and option layout across quick quiz, quest, wrong-answer review, question bank and exam results
-- Fixed inline formulas, two-line clamping, the no-answer state and full-width wrong-answer stems
-- Question-manager and question-bank previews now fill the available width without horizontal overflow; formula blocks in explanations render again instead of becoming monospace code
-
-**🎨 Theme & details**
-
-- Unified theme colors for explanation blocks, selected / correct options, class drill, polls and quest feedback
-- Questions, explanations and feedback blocks stay readable in dark themes
-
-**🧵 Responsiveness and stability**
-
-- Question bank, analytics and curriculum hot paths no longer block each other
-- Reference lookups are indexed
-- Database initialisation is steadier under concurrent reads
-
-### Course resource opening
-
-**🔗 Resource opening**
-
-- Fixed knowledge-point resources not opening in narrow / drawer layouts
-- Exams, quizzes, polls and code practice now enter the correct entry by role and state
-- Lesson casts and news now open; lesson materials preview carries auth
-
-### Assignments
-
-**🤖 Auto grading**
-
-- Submissions enter the queue and scores are visible when done; teacher-edited grades are skipped
-- Large classes are batched and failures go to manual review; the queue recovers after restarts; teacher final scores and AI reference scores stay separate
-
-**🖥 List and configuration**
-
-- Assignment list columns reordered, single-line dates, reset under ⋯, short requirement tooltip
-- System configuration adds the auto-grade master switch, interval, batch size and retries; homework grading has its own output budget
-
-### AI assistance and generation
-
-**📊 Reports and content**
-
-- 📊 **AI class reports**: participation report, supervision brief and resource usage diagnosis; read-only generation, cache and Word export
-- 🧠 **AI class summary**: now covers roll call, class questioning, ladder, quick quiz, whiteboard and code practice; the UI label remains "AI class summary"
-- 🔔 **Content assistance**: notification summary, library document summary & tags, hall-of-glory AI citations, all reviewed by teachers
+Current version **9.4.0**. Merged into an outline by feature; per-commit detail lives in git history. Everything up to v9.3.0 is merged into one section below.
 
 ### v9.4.0
 
-**🤖 AI Exam Creation & Composing**
-
-- 🤖 **AI exam creation**: build an editable template from subject + knowledge points, generate requirements with AI, preview then create and compose in one go
-- 🧾 **Settings & quotas**: shuffle questions / options, show results immediately and max attempts align with manual creation; type quotas and difficulty follow the template
-- 📊 **Bank hints**: the preview shows knowledge-point matches vs same-subject fallbacks; knowledge-point names stay whole instead of being split by separators
-
-**📌 Lesson Checklist · States and Lifecycle**
-
-- 📌 **Four states**: draft → prepared → teaching → ended; the list groups by four tabs, and legacy "ended" rows are normalised on startup
-- 🚦 **Teaching & archive**: start / end controls visibility; ending archives automatically with a 30-day make-up window; start and reminder notifications merge per checklist
-- 🔁 **Reopen**: keeps last time's completion records by default, or starts fresh (reset) with explicit confirmation; reset clears records, evidence and points
-- 🗂 **Authoring & audit**: stage planning, centered modal, checklist and item drag, multi-select and cross-stage moves, subject templates and an audit log
-- 🎨 **Lists & cards**: four tabs, one primary action + ⋯ menu per card, quieter status and button copy; bulk archive / delete
-
-**✅ Completion and Learning Evidence**
-
-- ✅ **Evidence-based completion**: HTML / files judged by active time, reading depth and media progress; notes need 15 seconds of dwell, links and downloads 15 seconds after opening
-- 🧠 **Checkpoints**: generated after reading; one question with formulas and images, rated 待巩固 / 良好 / 优秀; submit = complete, strict mode optional
-
-**🤖 AI Prep and Resource Fallback**
-
-- 🧠 **AI suggestions & health check**: reading time and completion rules suggested; a pre-publish check blocks severe issues
-- 🧩 **Resource fallback**: unmatched items become "resources to pick" and can be swapped inline; resource availability is pre-checked before publish / start
-
-**📊 Progress and Teacher Efficiency**
-
-- 📈 **Drill-down**: progress modal skeleton and funnel, filters kept in sync with the list; item completion rate calculated on filtered students; per-student evidence drawer
-- 📣 **Reminders & export**: reminders follow the filtered roster; exports carry the filtered set, active time and opened items
-
-**🧹 Reset and Data Governance**
-
-- 🧹 **Unified reset**: the checklist joins the shared activity reset — clears progress / ticks / points, keeps structure and checkpoints; shows only "Finish and close" when there is nothing to reset
-
-**🎓 Student Experience**
-
-- 🎓 **Overview & continue**: completion, remaining items, estimated minutes and Continue; completion standard up front; collapsible stages, completed collapsed by default
-- 📱 **Mobile**: sticky overview, two-line item rows
-
-**🧭 Platform Guide (Kai)**
-
-- 🧭 **Retrieval & understanding**: phrase, alias and BM25 hybrid recall; exact title matches win; colloquial and long queries supported
-- 💬 **Answer strategy**: role-aware permission notes; greetings, capability help, out-of-scope questions and close candidates handled separately
-- 🗂 **Content & entries**: guides expanded to 67 and synonyms to 70 groups; popular questions and page actions per role
-- 📈 **Operations loop**: unanswered and down-voted questions collected; a separate evaluation set guards regressions
-
-**🖥 File Preview and Figure Export**
-
-- 🖥 **In-app preview**: resource centre, file centre, resource management and course resources share one preview modal; PDFs read in-app (pdf.js), images / audio / video / text render natively, Office prompts download
-- 🖼 **Unified figures**: the figure panel is the only manual upload entry; legacy inline images are visible and deletable, deleting also removes their text references
-- 📄 **Word with figures**: papers and answer keys embed figures, option images and inline images with de-duplication
-- ⬇️ **Report downloads**: exports download with auth, no 401 on desktop; expired sessions redirect to login
-
-**🏷 Brand · Performance and Stability**
-
-- 🏷 **Brand**: SmartKB → SmartKBS across the site
-- ⚡ **Performance**: version probe on the student home, 20-second HTML heartbeat, per-request roster cache
-- 🛡 **Stability**: checkpoint lifecycle cleanup, answer preservation, dialog layering and abnormal-close fixes
+- 🧩 **Class checklists**: four-state lifecycle, evidence-based completion, AI prep & checkpoints, progress and reminders
+- 🤖 **Assignments**: auto-grading on submit, grade-pending / force regrade, list and settings
+- 🤖 **AI exams & content**: AI exam creation and composing, class reports, notification and library summaries
+- 📝 **Targeted practice**: 3:1 type preset or free mix, bank-based picking
+- 📄 **Question import & export**: Word / PDF formulas and figures, three Word export layouts
+- ⚡ **Question bank**: paging and thumbnails, reference deep links, unified long-stem and formula rendering
+- 🧭 **Platform guide (Kai)**: hybrid retrieval, role-aware permissions, popular questions and page actions
+- 🖥 **Preview & figures**: one in-app preview, single figure entry, figures in Word
+- ⬇️ **Exports & auth**: authenticated report downloads, expired sessions go to login
+- 🎓 **Student side**: sticky overview, progress matrix, filters and reminders
+- 🎬 **AI lesson cast**: outline editor styling fix
+- 🏷 **Brand & performance**: SmartKBS naming unified, hot paths decoupled and indexed
 
 ### v7.x – v9.3.0
 
