@@ -105,6 +105,7 @@ root/
 desktop/
 .venv/
 youufis/
+chenshaofeng/
 Temp/
 question_media/
 # 白板运行时上传的素材（随用户使用增长，不入库）
