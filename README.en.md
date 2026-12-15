@@ -8,14 +8,14 @@
 >
 > - 🏠 **Entry · Home and To-Dos** — role-aware dashboard, student task list (multi-facet filters · views · focus mode), always-visible lesson checklist, global platform guide (Kai · colloquial search · permission notes · one-click jump)
 > - 🧑‍🏫 **Teach · Teaching and Resources** — course syllabus (five-level tree · three view modes · role-aware knowledge-point resources), AI lesson cast, AI podcast, AI interactive classroom (OpenMAIC cloud engine · multi-agent lessons · lesson materials · cloud import), AI teaching assistant (teaching snapshot), smart question bank (generate / extract / manual entry / id link · reference links · cross-subject formula and chemical-equation rendering · unified long-stem and option layout · list thumbnails · adaptive previews · filter / hand-picked Word export), deterministic figure rendering (function graphs / charts / geometry) with tag maintenance, online exams (AI exam creation · pre-publish checklist · zero-attempt unpublish · per-student question & option shuffling), paper composing with Word export (native formulas, no dropped questions), AI resource recommendations, AI-generated HTML resources (2D canvas / 3D interactive scenes), resource centre and management (tree table · filters · bulk delete), file centre (bulk delete), local library (standalone knowledge base · AI summary & tags)
-> - 🎓 **Learn · Learning and Practice** — AI knowledge Q&A, AI learning companion (profile · memory · care), explore canvas (AI-powered infinite canvas), course exercises, targeted practice (AI-graded subjective answers · roster reminders), wrong-answer review, daily picks and trending news, code practice
+> - 🎓 **Learn · Learning and Practice** — AI knowledge Q&A, AI learning companion (profile · memory · care), explore canvas (AI-powered infinite canvas), course exercises, targeted practice (question mix · manual creation · AI-graded subjective answers · roster reminders), wrong-answer review, daily picks and trending news, code practice
 > - 🎪 **Practise · Classroom Activities** — class quiz (AI-graded subjective answers · manual re-grading · pick from question bank), classroom voting, question management, class drill, class ladder, buzzer rounds, group discussions, collaborative whiteboard, smart roll call and attendance, knowledge quests, assignments (chat / files · auto-grade on submission · top-up / forced regrade · expected roster & reminders), lesson checklist (four states · modal editor · evidence-based completion · AI checkpoints · scores · progress matrix)
 > - 📊 **Assess · Analytics and Motivation** — AI learning analytics, AI class summary (all activities), AI class reports (participation / supervision / resources), teaching briefing, progress and activity monitoring, data export, growth portfolio and the AI portrait, hall of glory (AI citations), plus 12-level titles, achievement badges and the automatic points engine
 > - ⚙️ **Manage · System Management** — users and permissions (CSV import in seconds · grade promotion & graduation archive by class of), announcements, notification centre (AI summary), AI skill management, system configuration (cloud/local dual engine + briefing policy + log rotation), online incremental upgrade, multi-theme appearance
 >
 > SSE streaming and WebSocket channels carry classroom concurrency. AI runs on Alibaba Cloud DashScope (Qwen / Wanxiang), DeepSeek or a local Ollama engine, switchable across cloud / hybrid / local tiers; every byte of data stays in local SQLite files and local directories, so the platform can run fully offline.
 >
-> This build keeps the unified display rules for questions, options and formulas, and further speeds up opening and paging the question bank: lightweight stem previews, 20 rows per page remembered per user, server-generated thumbnails, and reference counts that expand into exams / practices with direct links. Question import now covers Word and PDF: MathType equations become LaTeX and figures attach to their questions; PDFs are recognised page by page, keeping formulas and layout intact with figures mapped to the right question. The question bank can also be exported to Word by filter or hand-picked selection, in paper, teacher and list layouts. The Kai guide is upgraded in step: local hybrid retrieval, role-aware permission notes, popular questions and page actions, with more high-frequency tasks and troubleshooting guides.
+> This build keeps the unified display rules for questions, options and formulas, and further speeds up opening and paging the question bank: lightweight stem previews, 20 rows per page remembered per user, server-generated thumbnails, and reference counts that expand into exams / practices with direct links. Question import now covers Word and PDF: MathType equations become LaTeX and figures attach to their questions; PDFs are recognised page by page, keeping formulas and layout intact with figures mapped to the right question. The question bank can also be exported to Word by filter or hand-picked selection, in paper, teacher and list layouts. The Kai guide is upgraded in step: local hybrid retrieval, role-aware permission notes, popular questions and page actions, with more high-frequency tasks and troubleshooting guides. Targeted practice now has controllable question mixes: a 3:1 single-choice / true-false preset or a free mix, with per-type bank recall / AI fill and actual-ratio and gap hints; a top-level "Create practice" flow also lets teachers pick questions manually.
 
 **Version 9.4.0** ｜ **Backend FastAPI** ｜ **Frontend React 19 + TypeScript** ｜ **License AGPL-3.0**
 
@@ -43,6 +43,7 @@
 > - 📝 **Question display & formula rendering**: unified long-stem and option layout across quick quiz, quest, wrong-answer review, question bank and exam results; fixed inline formulas, two-line clamping and the no-answer state; question-manager previews adapt to the dialog width and formula blocks in explanations render again
 > - 🎨 **Theme & details**: unified theme colors for explanation blocks, selected / correct options, class drill, polls and quest feedback; questions and explanations stay readable in dark themes
 > - 🔗 **Course resource opening**: fixed knowledge-point resources doing nothing in narrow / drawer layouts; exams, quizzes, polls and code practice now enter the correct entry by role and state; lesson casts, news and lesson materials carry working links
+> - 📝 **Targeted practice question mix**: AI generation supports a 3:1 single-choice / true-false preset and a free mix; each type recalls from the bank and fills with AI, with actual-ratio and gap hints; a top-level "Create practice" flow picks questions manually
 > - 🤖 **Assignment auto-grading**: submissions enter a background queue, scores are visible when done, and teacher-edited grades are skipped; manual entries collapse to "grade pending" / "force regrade", with batching, fallback and queue recovery
 > - 🖥 **Assignment list & configuration**: reordered columns, single-line dates, reset under the ⋯ menu, short requirement tooltip; system configuration adds the auto-grade master switch, interval, batch size and retries
 > - 🤖 **AI exam creation & composing**: build an editable template from subject and knowledge points, generate requirements with AI, preview then create and compose in one go; templates carry into the wizard, with settings aligned to manual creation and clearer type quotas, difficulty and bank relevance
@@ -158,7 +159,7 @@ The six chapters map one-to-one onto the tracks listed in the preface (🏠 Entr
 | --- | --- | --- | :---: |
 | 🏠 Entry | [Home and To-Dos](#ch-home) | Role-aware dashboard, aggregated student to-dos | 2 |
 | 🧑‍🏫 Teach | [Teaching and Resources](#ch-teach) | Course syllabus (drag-to-order subjects and courses · role-aware knowledge-point resources), AI lesson cast, AI interactive classroom (OpenMAIC cloud engine · materials · cloud import · archive export), AI podcast, AI teaching assistant (teaching snapshot · structured output), question bank management (generate / Word·PDF import / manual entry / id link · reference links · cross-subject formulas · unified long-stem and option layout · list thumbnails · figure management) and tag maintenance (with recycle bin), exam publishing (AI exam creation · per-student shuffling · pre-publish checklist), smart paper generation and Word export (with figures), AI teaching resource recommendations, AI-generated HTML resources (2D / 3D scenes), resource centre, resource management (tree table · filters · bulk delete · in-app preview), file centre (bulk delete · in-app preview), local library (AI summary & tags) | 14 |
-| 🎓 Learn | [Learning and Practice](#ch-learn) | AI chat, AI companion (profile · long-term memory · care), explore canvas, course exercises, targeted practice, wrong-answer review, daily picks and news, code practice | 8 |
+| 🎓 Learn | [Learning and Practice](#ch-learn) | AI chat, AI companion (profile · long-term memory · care), explore canvas, course exercises, targeted practice (question mix / manual creation), wrong-answer review, daily picks and news, code practice | 8 |
 | 🎪 Practise | [Classroom Activities](#ch-practice) | Class quiz, voting, questions, class drill, class ladder, buzzer rounds, discussions, whiteboard, attendance and roll call, assignments (chat / files · auto-grade on submission · top-up / forced regrade), knowledge quests, lesson checklist (four states · modal editor · evidence-based completion · AI checkpoints · scores · progress) | 10 |
 | 📊 Assess | [Analytics and Motivation](#ch-assess) | Learning analytics, class summary (all activities), AI class reports (participation / supervision / resources), teaching briefing, progress, activity monitoring, view tracking, exports, points, classroom points, hall of glory (AI citations), growth portfolio, My portrait | 12 |
 | ⚙️ Manage | [System Management](#ch-manage) | Users (incl. grade promotion & graduation archive by class of), announcements, configuration (cloud/local dual engine · external engine plugins), skills, notifications (AI summary), upgrade, about, other services | 8 |
@@ -606,7 +607,8 @@ AI-powered practice system based on course syllabus knowledge points:
 
 Teachers generate targeted practice questions from wrong answer books or knowledge points and push them to classes or specific students:
 
-- **🤖 AI Question Generation**: Automatically generates targeted practice questions from wrong answer books or knowledge points
+- **🤖 AI question generation · question mix**: generate from wrong-answer books or knowledge points; choose the 3:1 single-choice / true-false preset or a free mix, with per-type bank recall / AI fill
+- **🧩 Manual creation**: filter the bank, select across pages, save a draft or publish; the result page shows the actual ratio and gaps
 - **📤 Targeted Push**: Push to class or specific students
 - **✍️ Student Answering**: Online answering, supports multiple-choice and short-answer questions
 - **🤖 AI Auto-Grading**: Short-answer questions are automatically graded
@@ -1321,6 +1323,14 @@ Git-based online incremental upgrade system:
 ## Changelog
 
 Current version **9.4.0**. Only changes a reader can notice are listed; per-commit detail lives in the git history. Everything up to v9.2.0 is merged into one section below.
+
+### Targeted Practice
+
+**📝 Question mix and manual creation**
+
+- AI generation supports a 3:1 single-choice / true-false preset and a free mix
+- Each type recalls from the bank and fills with AI; the result page shows the actual ratio and gaps
+- A top-level "Create practice" flow filters the bank, selects across pages, and saves a draft or publishes
 
 ### Smart question import and export
 

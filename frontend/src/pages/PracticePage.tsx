@@ -9,6 +9,7 @@ import {
   FormOutlined, FileTextOutlined, DeleteOutlined,
   ThunderboltOutlined, DownloadOutlined, BellOutlined,
   SearchOutlined, EyeOutlined, PlayCircleOutlined, PauseCircleOutlined, RedoOutlined, EditOutlined, ExportOutlined, MoreOutlined,
+  PlusOutlined,
 } from '@ant-design/icons'
 import FormulaRenderer from '../components/FormulaRenderer'
 import { RowList } from '../components/RowList'
@@ -21,6 +22,7 @@ import { ExamWatermark, GUARD_PROPS, useExamProtect } from '../components/ExamPr
 import { classText } from '../utils/studentLabel'
 import ScopeTag from '../components/ScopeTag'
 import QuestionMixEditor from '../components/QuestionMixEditor'
+import ManualPracticeCreateModal from '../components/ManualPracticeCreateModal'
 import type { MixMode } from '../utils/questionMix'
 import { splitRatio31 } from '../utils/questionMix'
 import { TYPE_LABELS as typeLabel, TYPE_OPTIONS } from '../constants/questionTypes'
@@ -598,7 +600,9 @@ const TeacherView: React.FC = () => {
   const openedRef = useRef(false)
   // 默认落在「已发布练习」：教师进页面多是看/管已有练习，AI 生成是想建新练习时才点
   // wrongbook = 错题巩固（系统按人推送，source='wrong_book'），单独一页，不和普通练习混排
-  const [tab, setTab] = useState<'generate' | 'sessions' | 'wrongbook'>('sessions')
+  const [tab, setTab] = useState<'sessions' | 'wrongbook'>('sessions')
+  const [aiGenOpen, setAiGenOpen] = useState(false)
+  const [manualOpen, setManualOpen] = useState(false)
   const [kpInput, setKpInput] = useState('')
   const [subject, setSubject] = useState('')
   const [subjectOptions, setSubjectOptions] = useState<string[]>([])
@@ -742,6 +746,7 @@ const TeacherView: React.FC = () => {
       })
       message.success(data.message)
       setQuestions([])
+      setAiGenOpen(false)
       setTab('sessions')
       setSessionPage(1)
       loadSessions()
@@ -1177,21 +1182,38 @@ const TeacherView: React.FC = () => {
         icon={<FormOutlined />}
         title={t('syncPractice')}
         subtitle={t('teacherSubtitle')}
-        extra={<AiRuntimeChips />}
+        extra={(
+          <Space wrap size={8}>
+            <AiRuntimeChips />
+            <Button icon={<RobotOutlined />} onClick={() => setAiGenOpen(true)}>
+              {t('aiGenerate')}
+            </Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => setManualOpen(true)}>
+              {t('manualCreate')}
+            </Button>
+          </Space>
+        )}
       >
         <Segmented
           value={tab}
-          onChange={(v) => setTab(v as 'sessions' | 'wrongbook' | 'generate')}
+          onChange={(v) => setTab(v as 'sessions' | 'wrongbook')}
           options={[
             { value: 'sessions', label: `${t('publishedPractices')}${classSessions.length > 0 ? ` (${classSessions.length})` : ''}` },
             { value: 'wrongbook', label: `${t('wrongBookPractices')}${wrongBookSessions.length > 0 ? ` (${wrongBookSessions.length})` : ''}` },
-            { value: 'generate', label: t('aiGenerate') },
           ]}
         />
       </PageHeader>
 
       <Card>
-      {tab === 'generate' && (
+      <Modal
+        open={aiGenOpen}
+        onCancel={() => setAiGenOpen(false)}
+        footer={null}
+        width="min(980px, 96vw)"
+        title={<Space><RobotOutlined />{t('aiGenerate')}</Space>}
+        destroyOnHidden
+      >
+      {aiGenOpen && (
         <>
           <Card size="small" style={{ marginBottom: 16 }}>
             <Space orientation="vertical" style={{ width: '100%' }}>
@@ -1308,6 +1330,7 @@ const TeacherView: React.FC = () => {
           )}
         </>
       )}
+      </Modal>
 
       {/* 已发布练习的查找：关键词 / 状态 / 学科 */}
       {tab === 'sessions' && (
@@ -1688,6 +1711,14 @@ const TeacherView: React.FC = () => {
           </div>
         )}
       </Modal>
+      <ManualPracticeCreateModal
+        open={manualOpen}
+        subjects={subjectOptions}
+        defaultSubject={subject || subjectOptions[0] || ''}
+        isAdmin={isAdmin}
+        onClose={() => setManualOpen(false)}
+        onCreated={() => { setTab('sessions'); setSessionPage(1); void loadSessions() }}
+      />
       </Card>
     </div>
   )
