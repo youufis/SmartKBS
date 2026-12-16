@@ -16,6 +16,7 @@ from backend.api.chat_router import (
     get_api_keys,
     _chat_event_generator,
     _filter_allowed_file_paths,
+    _max_chat_attachments,
     _MAX_PROMPT_CHARS,
 )
 from backend.permission_service import is_student_in_teacher_scope
@@ -83,6 +84,9 @@ async def companion_chat(req: CompanionChatRequest, request: Request):
         raise HTTPException(status_code=400, detail=f"提问内容过长（限 {_MAX_PROMPT_CHARS} 字）")
     # C7: 与智答模式一致, 附件只允许指向本人上传目录
     req.file_paths = _filter_allowed_file_paths(req.file_paths, username)
+    max_attachments = _max_chat_attachments()
+    if len(req.file_paths) > max_attachments:
+        raise HTTPException(status_code=400, detail=f"单次最多携带 {max_attachments} 个附件")
 
     # 仅学生可使用学伴完整功能；教师/管理员可体验但无画像
     if role not in (0, 1, 2):

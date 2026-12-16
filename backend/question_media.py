@@ -31,6 +31,7 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from backend.config import MEDIA_ROOT
 from backend.svg_safety import is_usable_svg, sanitize_svg
@@ -98,6 +99,20 @@ def url_for(source: str = SOURCE_BANK, question_id: Any = None,
     except ValueError:                     # 调用方给了根目录之外的路径
         rel = path.name
     return f"/api/files/{MEDIA_ROOT_NAME}/{rel}"
+
+
+def versioned_url(url: str, version: str | int) -> str:
+    """给配图 URL 加/替换 ``v=...``，用于文件内容变化后的浏览器缓存失效。
+
+    ``filename_from_url`` / ``resolve_media_path`` 都会先去掉查询串，所以带 v
+    的 URL 仍能正常找到物理文件。
+    """
+    if not url:
+        return url
+    parts = urlsplit(url)
+    query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != "v"]
+    query.append(("v", str(version)))
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
 
 
 # ═══════════════════════════ 安全解析 ═══════════════════════════

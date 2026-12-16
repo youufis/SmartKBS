@@ -433,6 +433,28 @@ export async function uploadQuestionMedia(
   return data as UploadedQuestionMedia;
 }
 
+
+/** 手动旋转已入库的配图（90/180/270 度，顺时针为正） */
+export interface RotatedQuestionMedia {
+  url: string;
+  message?: string;
+  placeholder_key?: string;
+  degrees?: number;
+}
+
+export async function rotateQuestionMedia(
+  questionId: number,
+  key: string,
+  degrees: number,
+): Promise<RotatedQuestionMedia> {
+  const { data } = await apiClient.post(
+    `/api/questions/${questionId}/media/${key}/rotate`,
+    { degrees },
+    { timeout: 120000 },
+  );
+  return data as RotatedQuestionMedia;
+}
+
 // ── 题库导出 Word ──
 
 export type QuestionExportLayout = 'paper' | 'teacher' | 'detail'

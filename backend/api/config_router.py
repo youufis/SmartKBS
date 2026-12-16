@@ -120,6 +120,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "HOMEWORK_AUTO_RETRY_MAX": 3,      # 连续失败几次后转人工
     # 对话附件：已入档的附件与历史记录同寿命，这里只管「每人容量」与「无引用多久回收」
     "CHAT_ASSET_QUOTA_MB": 1024,       # 每人附件空间上限（MB，0=不限）
+    "CHAT_MAX_ATTACHMENTS": 10,        # 单次对话最多携带几个附件（1~50）
     "CHAT_ASSET_GC_DAYS": 7,           # 无任何历史引用的附件闲置多少天后回收（0=不回收）
     "HOMEWORK_ALLOWED_EXTS": [".docx", ".pdf", ".txt", ".md", ".xlsx", ".pptx",
                               ".jpg", ".jpeg", ".png", ".webp", ".bmp"],
@@ -737,6 +738,7 @@ _NUM_RANGES: dict[str, tuple[float, float]] = {
     "EXPLORE_CANVAS_MAX": (0, 500),
     "CHAT_ASSET_QUOTA_MB": (0, 102400),
     "CHAT_ASSET_GC_DAYS": (0, 3650),
+    "CHAT_MAX_ATTACHMENTS": (1, 50),
     # 日志归档保留（logger.py 轮转与 log_retention 家族硬顶共用）
     "LOG_KEEP_DAYS": (0, 365), "LOG_KEEP_COUNT": (1, 200),
     "EXPLORE_CONTINUOUS_REMIND_MIN": (5, 180), "EXPLORE_ASSET_ORPHAN_DAYS": (1, 365),

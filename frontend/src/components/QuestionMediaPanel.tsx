@@ -6,7 +6,7 @@ import apiClient from '../api/client'
 import { runAiTaskJob } from '../api/aiTask'
 import { describeProgress } from '../utils/aiProgress'
 import { message } from '../utils/feedback'
-import { uploadQuestionMedia } from '../api/questions'
+import { rotateQuestionMedia, uploadQuestionMedia } from '../api/questions'
 import PlaceholderManager from './PlaceholderManager'
 import FormulaRenderer from './FormulaRenderer'
 import type { QuestionInfo } from '../types'
@@ -30,7 +30,9 @@ interface Props {
  *   3. 上层只需要传一个 question 和 onChanged，状态同步路径只有一条。
  */
 const QuestionMediaPanel: React.FC<Props> = ({ question, onChanged, reloadList }) => {
-  const { t } = useTranslation('questions')
+  const { t, i18n } = useTranslation('questions')
+  const isEn = i18n.language?.startsWith('en')
+  const tr = (key: string, zh: string, en: string) => t(key, { defaultValue: isEn ? en : zh })
   const [svgLoading, setSvgLoading] = useState(false)
   const [wanxiangLoading, setWanxiangLoading] = useState(false)
   const [progress, setProgress] = useState('')
@@ -117,6 +119,16 @@ const QuestionMediaPanel: React.FC<Props> = ({ question, onChanged, reloadList }
       message.error(e?.response?.data?.detail || e?.message || t('uploadFail'))
     } finally {
       setBlockUploading(false)
+    }
+  }
+
+  const handleRotateMedia = async (key: string, degrees: number) => {
+    try {
+      await rotateQuestionMedia(question.id, key, degrees)
+      message.success(tr('imageRotated', '配图已旋转', 'Image rotated'))
+      await refresh()
+    } catch (e: any) {
+      message.error(e?.response?.data?.detail || e?.message || tr('rotateFail', '配图旋转失败，请重试', 'Failed to rotate image. Please retry.'))
     }
   }
 
@@ -216,6 +228,7 @@ const QuestionMediaPanel: React.FC<Props> = ({ question, onChanged, reloadList }
         onGenerateImage={handleGenerateImage}
         onGenerateMedia={handleGenerateMedia}
         onUploadMedia={handleUploadMedia}
+        onRotateMedia={handleRotateMedia}
         onDeleteMedia={handleDeleteMedia}
         progressText={progress}
       />

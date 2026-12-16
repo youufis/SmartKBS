@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
-from fastapi import APIRouter, HTTPException, Request, Query, UploadFile, File
+from fastapi import APIRouter, Body, HTTPException, Request, Query, UploadFile, File
 from pydantic import BaseModel
 
 from backend.api.dependencies import get_current_user
@@ -38,10 +38,13 @@ from backend.question_media import (
     ensure_media_dir,
     media_summary,
     normalize_media_files,
+    resolve_media_path,
     url_for,
+    versioned_url,
 )
 from backend.svg_safety import extract_svg
 from backend.logger import logger
+from backend.image_orientation import normalize_image_bytes, rotate_image_file
 from backend.reward_engine import award_participation, award_grade, update_student_total
 from backend.title_system import check_and_unlock_badges
 
@@ -2590,6 +2593,9 @@ async def quest_bank_upload_media(
         raise HTTPException(status_code=400, detail="上传内容不是可识别的图片文件")
     ext = ".jpg" if fmt == "jpg" else f".{fmt}"
 
+    content, _rotated = await asyncio.to_thread(
+        normalize_image_bytes, content, label=file.filename or "")
+
     media_dir = ensure_media_dir(SOURCE_QUEST, question_id)
     file_id = uuid.uuid4().hex
     save_path = media_dir / f"{file_id}{ext}"
@@ -2772,3 +2778,48 @@ def _award_quest_rewards(student_username: str, quest_id: int,
         check_and_unlock_badges(student_username)
     except Exception as e:
         logger.warning(f"检测现有徽章失败: {e}")
+
+
+@router.post("/quest/admin/bank/{question_id}/media/{placeholder_key}/rotate", summary="[教师] 旋转配图")
+async def quest_bank_rotate_media(
+    question_id: int,
+    placeholder_key: str,
+    request: Request,
+    payload: dict[str, Any] = Body(...),
+):
+    """闯关题库配图的手动旋转兜底（90/180/270 度）。"""
+    user = get_current_user(request)
+    role = user.get("role", 2)
+    if role not in (0, 1):
+        raise HTTPException(status_code=403, detail="仅教师和管理员可操作")
+
+    try:
+        degrees = int(payload.get("degrees") or 0)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="旋转角度不合法")
+    if abs(degrees) not in (90, 180, 270):
+        raise HTTPException(status_code=400, detail="只支持旋转 90/180/270 度")
+
+    row = _get_quest_bank_question(question_id)
+    media_files = normalize_media_files(row.get("media_files"))
+    entry = next((f for f in media_files if f.get("key") == placeholder_key), None)
+    if not entry or not str(entry.get("url") or ""):
+        raise HTTPException(status_code=404, detail="该配图不存在")
+
+    old_url = str(entry["url"])
+    path = resolve_media_path(old_url, question_id)
+    if not path:
+        raise HTTPException(status_code=404, detail="配图文件不存在，可能已被清理")
+
+    ok = await asyncio.to_thread(rotate_image_file, path, degrees)
+    if not ok:
+        raise HTTPException(status_code=400, detail="旋转失败：仅支持 JPEG/PNG/WebP 静态图")
+
+    new_url = versioned_url(old_url, datetime.now().strftime("%Y%m%d%H%M%S%f"))
+    entry["url"] = new_url
+    execute_insert_update(
+        "UPDATE quest_question_bank SET media_files=? WHERE id=?",
+        (dump_json(media_files), question_id),
+    )
+    return {"message": "配图已旋转", "url": new_url, "placeholder_key": placeholder_key,
+            "degrees": degrees}

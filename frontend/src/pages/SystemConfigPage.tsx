@@ -513,6 +513,7 @@ const GLOBAL_CONFIG_FIELDS: ConfigField[] = [
   { key: 'AI_WEB_SEARCH_ENABLED', labelKey: 'field_AI_WEB_SEARCH_ENABLED', descKey: 'field_AI_WEB_SEARCH_ENABLED_desc', longDescKey: 'field_AI_WEB_SEARCH_ENABLED_tip', type: 'boolean', group: 'chat', level: 'basic', required: false },
   // 对话附件：已入档的附件与历史记录同寿命，这里只管容量与回收节奏
   { key: 'CHAT_ASSET_QUOTA_MB', labelKey: 'field_CHAT_ASSET_QUOTA_MB', descKey: 'field_CHAT_ASSET_QUOTA_MB_desc', type: 'number', group: 'chat', level: 'basic', required: false, unitKey: 'unitMB' },
+  { key: 'CHAT_MAX_ATTACHMENTS', labelKey: 'field_CHAT_MAX_ATTACHMENTS', descKey: 'field_CHAT_MAX_ATTACHMENTS_desc', type: 'number', group: 'chat', level: 'basic', required: false, unitKey: 'unitCount' },
   { key: 'CHAT_ASSET_GC_DAYS', labelKey: 'field_CHAT_ASSET_GC_DAYS', descKey: 'field_CHAT_ASSET_GC_DAYS_desc', type: 'number', group: 'chat', required: false, unitKey: 'unitDay' },
   // 回答质量（V8.6.1 知识问答输出质量闸门；backend/chat_intent.py / chat_prompts.py）
   // 这几项是提示词工程调参，与「谁能用、能用几次」不是一件事，单独成节并默认收在高级里
@@ -777,6 +778,7 @@ const normalizeExt = (raw: string): string => {
 const NOTIF_LABEL_KEYS: Record<string, string> = {
   exam: 'notifExam',
   task: 'notifTask',
+  lesson: 'notifLesson',
   info: 'notifInfo',
   success: 'notifSuccess',
   score: 'notifScore',
@@ -789,6 +791,7 @@ const NOTIF_LABEL_KEYS: Record<string, string> = {
 const NOTIF_TYPE_FALLBACK: { value: string; in_use?: boolean }[] = [
   { value: 'exam', in_use: true },
   { value: 'task', in_use: true },
+  { value: 'lesson', in_use: true },
   { value: 'info', in_use: true },
   { value: 'success', in_use: true },
   { value: 'score' },

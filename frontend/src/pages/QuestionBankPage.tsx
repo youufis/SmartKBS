@@ -15,6 +15,7 @@ import { authedFileUrl } from '../api/client'
 import KnowledgePointSelect, { splitKps, joinKps } from '../components/KnowledgePointSelect'
 import useSubjectOptions from '../hooks/useSubjectOptions'
 import { pollAiTask } from '../api/aiTask'
+import ImageRotateList from '../components/ImageRotateList'
 import { describeProgress } from '../utils/aiProgress'
 import { useAuthStore } from '../stores/authStore'
 import type { QuestionInfo } from '../types'
@@ -160,7 +161,9 @@ function sortFromQuery(qs: string): SortState {
 }
 
 const QuestionBankPage: React.FC = () => {
-  const { t } = useTranslation('questions')
+  const { t, i18n } = useTranslation('questions')
+  const isEn = i18n.language?.startsWith('en')
+  const tr = (key: string, zh: string, en: string) => t(key, { defaultValue: isEn ? en : zh })
   const { t: tc } = useTranslation('common')
   const { token } = theme.useToken()
   const user = useAuthStore((s) => s.user)
@@ -188,6 +191,7 @@ const QuestionBankPage: React.FC = () => {
   const [extractDifficulty, setExtractDifficulty] = useState('medium')
   const [extractText, setExtractText] = useState('')
   const [extractFile, setExtractFile] = useState<File | null>(null)
+  const [extractImageFile, setExtractImageFile] = useState<File | null>(null)
   const [extracting, setExtracting] = useState(false)
   const [extractedQuestions, setExtractedQuestions] = useState<QuestionInfo[]>([])
   const [extractError, setExtractError] = useState<string | null>(null)
@@ -545,9 +549,9 @@ const QuestionBankPage: React.FC = () => {
     }
   }
 
-  // ── 提取试题 ──
+  // ── 提取试题（文本/Word/PDF 与图片共用同一个入口）──
   const handleExtract = async () => {
-    if (!extractText.trim() && !extractFile) {
+    if (!extractText.trim() && !extractFile && !extractImageFile) {
       message.warning(t('uploadDocument'))
       return
     }
@@ -559,22 +563,44 @@ const QuestionBankPage: React.FC = () => {
       setExtractElapsed((prev) => prev + 1)
     }, 1000)
     try {
-      const formData = new FormData()
-      formData.append('subject', extractSubject)
-      formData.append('difficulty', extractDifficulty)
-      if (extractFile) {
-        formData.append('file', extractFile)
+      let res: any
+      if (extractImageFile) {
+        const formData = new FormData()
+        formData.append('file', extractImageFile)
+        formData.append('subject', extractSubject || subjectDefault || subjectOptions[0] || '')
+        formData.append('difficulty', extractDifficulty)
+        // 图片提取统一转后台：长图会被切片并逐轮续提，同步请求容易撞网关超时
+        formData.append('background', '1')
+        const { data } = await apiClient.post('/api/questions/extract-from-image', formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+          timeout: 180000,
+        })
+        res = data
+        if (res.mode === 'task' && res.task_id) {
+          message.info(t('imageExtractQueued'))
+          const polled = await pollAiTask(res.task_id, 900000)
+          if (!polled) throw new Error(t('extractFail'))
+          if (polled.error) throw new Error(String(polled.error))
+          res = polled
+        }
       } else {
-        formData.append('text', extractText)
-      }
-      let res = await questionsApi.extractQuestions(formData)
-      if (res.mode === 'task' && res.task_id) {
-        // 长文档分批提取转后台: 轮询任务(计时器继续走, 界面显示已用时)
-        message.info(res.message)
-        const polled = await pollAiTask(res.task_id, 900000)
-        if (!polled) throw new Error(t('extractFail'))
-        if (polled.error) throw new Error(String(polled.error))
-        res = polled as typeof res
+        const formData = new FormData()
+        formData.append('subject', extractSubject)
+        formData.append('difficulty', extractDifficulty)
+        if (extractFile) {
+          formData.append('file', extractFile)
+        } else {
+          formData.append('text', extractText)
+        }
+        res = await questionsApi.extractQuestions(formData)
+        if (res.mode === 'task' && res.task_id) {
+          // 长文档分批提取转后台: 轮询任务(计时器继续走, 界面显示已用时)
+          message.info(res.message)
+          const polled = await pollAiTask(res.task_id, 900000)
+          if (!polled) throw new Error(t('extractFail'))
+          if (polled.error) throw new Error(String(polled.error))
+          res = polled as typeof res
+        }
       }
       setExtractedQuestions(res.questions || [])
       message.success(res.message || t('extractedCount', { count: res.total || 0 }))
@@ -1518,6 +1544,8 @@ const QuestionBankPage: React.FC = () => {
                                   return Upload.LIST_IGNORE
                                 }
                                 setExtractFile(file)
+                                setExtractImageFile(null)
+                                setExtractError(null)
                                 return false
                               }}
                               onRemove={() => setExtractFile(null)}
@@ -1538,47 +1566,31 @@ const QuestionBankPage: React.FC = () => {
                           <Upload
                             accept=".jpg,.jpeg,.png,.gif,.webp,.bmp"
                             maxCount={1}
-                            showUploadList={true}
-                            beforeUpload={async (file) => {
-                              const fd = new FormData()
-                              fd.append('file', file)
-                              fd.append('subject', extractSubject || subjectDefault || subjectOptions[0] || '')
-                              fd.append('difficulty', extractDifficulty)
-                              // 长图会被切片并逐轮续提，同步请求必然撞上网关超时；
-                              // 统一转后台任务，失败重试也不会重复入库
-                              fd.append('background', '1')
-                              setExtracting(true)
+                            showUploadList={false}
+                            beforeUpload={(file) => {
+                              setExtractImageFile(file)
+                              setExtractFile(null)
                               setExtractError(null)
-                              setExtractElapsed(0)
-                              const startTime = Date.now()
-                              const timer = setInterval(() => setExtractElapsed(Math.round((Date.now() - startTime) / 1000)), 1000)
-                              try {
-                                const { data } = await apiClient.post('/api/questions/extract-from-image', fd, {
-                                  headers: { 'Content-Type': 'multipart/form-data' },
-                                  timeout: 180000,
-                                })
-                                let result = data
-                                if (data?.mode === 'task' && data.task_id) {
-                                  message.info(t('imageExtractQueued'))
-                                  const polled = await pollAiTask(data.task_id, 900000)
-                                  if (!polled) throw new Error(t('extractFail'))
-                                  if (polled.error) throw new Error(String(polled.error))
-                                  result = polled
-                                }
-                                setExtractedQuestions(result.questions || [])
-                                message.success(result.message || t('extractedCount', { count: result.total || 0 }))
-                                loadQuestions()
-                              } catch (err: any) {
-                                setExtractError(err.response?.data?.detail || err.message || t('extractFail'))
-                              } finally {
-                                clearInterval(timer)
-                                setExtracting(false)
-                              }
-                              return false
+                              return Upload.LIST_IGNORE
                             }}
                           >
-                            <Button icon={<UploadOutlined />} disabled={extracting}>{t('selectImage')}</Button>
+                            <Button icon={<UploadOutlined />} disabled={extracting}>
+                              {extractImageFile ? t('fileReplace') : t('selectImage')}
+                            </Button>
                           </Upload>
+                          {extractImageFile && (
+                            <div style={{ marginTop: 8 }}>
+                              <ImageRotateList
+                                files={[extractImageFile]}
+                                onChange={(files) => setExtractImageFile(files[0] || null)}
+                                onRemove={() => setExtractImageFile(null)}
+                                previewHeight={110}
+                              />
+                              <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 4 }}>
+                                {tr('rotateThenExtract', '悬停图片可左转/右转，确认方向后点下方「开始提取」。', 'Hover an image to rotate it, then click "Start Extract" below.')}
+                              </Typography.Text>
+                            </div>
+                          )}
                         </div>
                       </div>
                       <div style={{ marginTop: 16 }}>
@@ -1589,7 +1601,7 @@ const QuestionBankPage: React.FC = () => {
                           onChange={(e) => setExtractText(e.target.value)}
                           placeholder={t('pasteExamplePlaceholder')}
                           style={{ marginTop: 4 }}
-                          disabled={!!extractFile}
+                          disabled={!!extractFile || !!extractImageFile}
                         />
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 16 }}>
@@ -1598,7 +1610,7 @@ const QuestionBankPage: React.FC = () => {
                           onClick={handleExtract}
                           loading={extracting}
                           icon={extracting ? <LoadingOutlined /> : <FileTextOutlined />}
-                          disabled={extracting || (!extractText.trim() && !extractFile)}
+                          disabled={extracting || (!extractText.trim() && !extractFile && !extractImageFile)}
                         >
                           {extracting ? t('extractingWithTime', { time: extractElapsed }) : t('startExtract')}
                         </Button>

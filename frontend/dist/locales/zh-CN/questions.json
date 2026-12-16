@@ -1,5 +1,8 @@
 {
   "inlineImageCount": "正文内嵌 {{count}} 张",
+  "imageRotated": "配图已旋转",
+  "rotateFail": "配图旋转失败，请重试",
+  "rotateThenExtract": "悬停图片可左转/右转，确认方向后点下方「开始提取」。",
   "manualUploadOrDrop": "也可以直接把图片拖进这个面板",
   "dropImageOnly": "请拖入图片文件（jpg/png/gif/webp/bmp）",
   "manualUploadImage": "上传图片",
