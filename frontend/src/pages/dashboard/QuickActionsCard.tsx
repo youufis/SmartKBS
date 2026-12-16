@@ -1,8 +1,9 @@
-/** 快捷入口：按角色配置的高频功能瓦片格（图标色块底 + 文字，比_plain 按钮更强的点击 affordance） */
+/** 快捷入口：按角色配置的高频功能瓦片格（图标色块底 + 文字）。
+ *  用 CSS Grid 而不是 antd Col：学生 8 项按 4 列排，教师 10 项按 5 列排，避免 4+4+2 的末行空洞。 */
 import React from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { Card, Col, Row, Space } from 'antd'
+import { Card, Space } from 'antd'
 import {
   AuditOutlined, BarChartOutlined, BookOutlined, BulbOutlined, CheckCircleOutlined,
   DatabaseOutlined, FileAddOutlined, FireOutlined, MessageOutlined, PictureOutlined,
@@ -52,33 +53,33 @@ const QuickActionsCard: React.FC<{ isStudent: boolean; isAdmin: boolean }> = ({ 
   const { t } = useTranslation('dashboard')
   const ct = useChartTheme()
   const actions = isStudent ? STUDENT_ACTIONS : [...TEACHER_ACTIONS, ...(isAdmin ? ADMIN_EXTRA : [])]
+  const cols = actions.length % 5 === 0 ? 5 : 4
   return (
     <Card size="small" title={<Space><ThunderboltOutlined style={{ color: ct.gold }} />{t('quickNav')}</Space>}>
-      <Row gutter={[8, 8]}>
+      <div className={`dash-quick-grid dash-quick-grid--${cols}`}>
         {actions.map((a) => {
           const color = ct[a.color]
           return (
-            <Col span={8} xl={6} key={a.key}>
-              <button
-                type="button"
-                className="dash-quick-tile"
-                onClick={() => navigate(a.key)}
-                style={{
-                  '--qc': color,
-                  '--qc-bg': withAlpha(color, 0.07),
-                  '--qc-border': withAlpha(color, 0.35),
-                  '--qc-tint': withAlpha(color, 0.13),
-                } as React.CSSProperties}
-              >
-                <span className="dash-quick-icon" aria-hidden>
-                  <a.Icon style={{ color, fontSize: 17 }} />
-                </span>
-                <span className="dash-quick-label">{t(a.labelKey)}</span>
-              </button>
-            </Col>
+            <button
+              key={a.key}
+              type="button"
+              className="dash-quick-tile"
+              onClick={() => navigate(a.key)}
+              style={{
+                '--qc': color,
+                '--qc-bg': withAlpha(color, 0.07),
+                '--qc-border': withAlpha(color, 0.35),
+                '--qc-tint': withAlpha(color, 0.13),
+              } as React.CSSProperties}
+            >
+              <span className="dash-quick-icon" aria-hidden>
+                <a.Icon style={{ color, fontSize: 17 }} />
+              </span>
+              <span className="dash-quick-label">{t(a.labelKey)}</span>
+            </button>
           )
         })}
-      </Row>
+      </div>
     </Card>
   )
 }

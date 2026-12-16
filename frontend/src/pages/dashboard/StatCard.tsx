@@ -31,15 +31,15 @@ export interface StatCardProps {
   /** 悬停补充信息（徽章数等） */
   tip?: string
   /** 自定义栅格（嵌进左列时用 2×2） */
-  span?: { xs?: number; md?: number; lg?: number }
+  span?: { xs?: number; md?: number; lg?: number; xl?: number }
   onGo?: () => void
 }
 
 const StatCard: React.FC<StatCardProps> = ({ title, value, color, icon, parts, emptyText, zeroText, textValue, progress, tip, span, onGo }) => {
   // 片段内 nowrap：窄屏换行只发生在片段之间，不再出现「考试 / 2」孤行
   const validParts = (parts ?? []).filter((x) => x !== false && x !== null && x !== undefined && x !== '') as string[]
-  const suffix = validParts.join(' · ') || emptyText || ''
   const num = Number(value) || 0
+  const suffix = validParts.join(' · ') || (num === 0 ? (emptyText || '') : '')
   const shown = useCountUp(num)
   const zeroShown = !textValue && num === 0 && !!zeroText
   const cardEl = (
@@ -90,14 +90,14 @@ const StatCard: React.FC<StatCardProps> = ({ title, value, color, icon, parts, e
                   {textValue}
                 </span>
               ) : zeroShown ? (
-                <span style={{ fontSize: 13, lineHeight: 1.4, color: 'rgba(128,128,128,0.95)' }}>{zeroText}</span>
+                <span className="dash-stat-zero" style={{ fontSize: 13, lineHeight: 1.4, color: 'rgba(128,128,128,0.95)' }}>{zeroText}</span>
               ) : (
-                <span style={{ fontSize: 22, fontWeight: 600, lineHeight: 1.2, color, fontVariantNumeric: 'tabular-nums' }}>
+                <span className="dash-stat-num" style={{ fontSize: 22, fontWeight: 600, lineHeight: 1.2, color, fontVariantNumeric: 'tabular-nums' }}>
                   {Math.round(shown).toLocaleString()}
                 </span>
               )}
               {!zeroShown && suffix && (
-                <span style={{ fontSize: 11, color: 'rgba(128,128,128,0.95)', display: 'inline-flex', flexWrap: 'wrap', gap: '0 4px' }}>
+                <span className="dash-stat-parts" style={{ fontSize: 11, color: 'rgba(128,128,128,0.95)', display: 'inline-flex', flexWrap: 'wrap', gap: '0 4px' }}>
                   {validParts.length > 0
                     ? validParts.map((p, i) => (
                       <React.Fragment key={i}>
@@ -119,7 +119,7 @@ const StatCard: React.FC<StatCardProps> = ({ title, value, color, icon, parts, e
       </Card>
     )
   return (
-    <Col xs={span?.xs ?? 12} md={span?.md ?? 6} lg={span?.lg ?? 6}>
+    <Col xs={span?.xs ?? 12} md={span?.md ?? 6} lg={span?.lg ?? 6} xl={span?.xl}>
       {tip ? <Tooltip title={tip} placement="bottom">{cardEl}</Tooltip> : cardEl}
     </Col>
   )

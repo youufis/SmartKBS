@@ -69,7 +69,7 @@ const GrowthCard: React.FC<{ summary: DashboardSummary }> = ({ summary }) => {
         </Space>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <Progress percent={summary.title_progress ?? 0} size="small" style={{ flex: 1, margin: 0 }} showInfo={false} />
-          <Text type="secondary" style={{ fontSize: 11, whiteSpace: 'nowrap' }}>
+          <Text className="dash-growth-next" type="secondary" style={{ fontSize: 11, whiteSpace: 'nowrap' }}>
             {summary.next_title_name
               ? t('growth.nextTitle', { name: summary.next_title_name })
               : t('growth.maxTitle')}

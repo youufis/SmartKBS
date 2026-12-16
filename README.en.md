@@ -6,7 +6,7 @@
 >
 > It covers the five tracks **teach · learn · practise · assess · manage**, with one chapter per track across the 54 feature areas and 60+ capabilities:
 >
-> - 🏠 **Entry · Home and To-Dos** — role-aware dashboard, student task list (multi-facet filters · views · focus mode), always-visible lesson checklist, global platform guide (Kai · colloquial search · permission notes · one-click jump)
+> - 🏠 **Entry · Home and To-Dos** — dual-layout role-aware dashboard (auto-rotation / manual pin), student task list (multi-facet filters · views · focus mode), always-visible lesson checklist, global platform guide (Kai · colloquial search · permission notes · one-click jump)
 > - 🧑‍🏫 **Teach · Teaching and Resources** — course syllabus (five-level tree · three view modes · role-aware knowledge-point resources), AI lesson cast, AI podcast, AI interactive classroom (OpenMAIC cloud engine · multi-agent lessons · lesson materials · cloud import), AI teaching assistant (teaching snapshot), smart question bank (generate / extract / manual entry / id link · reference links · cross-subject formula and chemical-equation rendering · unified long-stem and option layout · list thumbnails · adaptive previews · filter / hand-picked Word export), deterministic figure rendering (function graphs / charts / geometry) with tag maintenance, online exams (AI exam creation · pre-publish checklist · zero-attempt unpublish · per-student question & option shuffling), paper composing with Word export (native formulas, no dropped questions), AI resource recommendations, AI-generated HTML resources (2D canvas / 3D interactive scenes), resource centre and management (tree table · filters · bulk delete), file centre (bulk delete), local library (standalone knowledge base · AI summary & tags)
 > - 🎓 **Learn · Learning and Practice** — AI knowledge Q&A, AI learning companion (profile · memory · care), explore canvas (AI-powered infinite canvas), course exercises, targeted practice (question mix · bank picking · AI-graded subjective answers · roster reminders), wrong-answer review, daily picks and trending news, code practice
 > - 🎪 **Practise · Classroom Activities** — class quiz (AI-graded subjective answers · manual re-grading · pick from question bank), classroom voting, question management, class drill, class ladder, buzzer rounds, group discussions, collaborative whiteboard, smart roll call and attendance, knowledge quests, assignments (chat / files · auto-grade on submission · top-up / forced regrade · expected roster & reminders), lesson checklist (four states · modal editor · evidence-based completion · AI checkpoints · scores · progress matrix)
@@ -35,6 +35,8 @@
 
 > 📌 **Highlights of V9.4.0** (outline · grouped by feature)
 >
+> - 🏠 **Dashboard layouts**: two layouts each for students and teachers, weekly auto-rotation / manual pinning
+> - 📊 **Dashboard experience**: learning data moved up, metrics de-duplicated, three fixed announcement rows, wide-screen / mobile tuning
 > - 🧩 **Class checklists**: four-state lifecycle, evidence-based completion, AI prep & checkpoints, progress and reminders
 > - 🤖 **Assignments**: auto-grading on submit, grade-pending / force regrade, list and settings
 > - 🤖 **AI exams & content**: AI exam creation and composing, class reports, notification and library summaries
@@ -63,6 +65,8 @@
 Questions, options and formulas share the same layout rules: long stems read consistently across quick quiz, quest, wrong-answer review, question bank and exam results, without page-specific clipping or blank space; question-manager previews fill the available width, with wide formulas and code scrolling inside the preview. The question bank follows the same rule: paged loading, server-side thumbnails and reference links, so it stays fast as the bank grows. Question import covers Word and PDF — equations become LaTeX, figures attach to their questions, and imported stems follow the same rendering rules; the bank exports to Word by filter or hand-picked selection, with three layouts for printing, teacher use and archive.
 
 Targeted practice follows the same controllable pipeline: AI can generate with a 3:1 single-choice / true-false preset or a free mix, with per-type bank recall and AI fill; teachers can also search the bank by subject / knowledge point, expand a question to see options, formulas and figures, keep answers hidden by default, and use bank IDs as question numbers.
+
+The dashboard is now organised as an entry layer: students get Today Focus / Learning Cockpit, teachers get Inbox First / Teaching Cockpit; students rotate weekly by default, teachers stay fixed but can opt in, and either can choose manually. Learning data moves up, duplicate metrics are removed, announcements are fixed to the latest three, and wide-screen/mobile layouts are tuned separately.
 
 **Subject-agnostic by configuration, stages built in.** Subject lists, grades, classes, question types, titles, AI models and prompt templates all come from configuration; switching the course system means changing configuration, not code. Subject display order can also be dragged directly in the Curriculum sidebar (admins only, applies school-wide). The platform itself started from a single "Artificial Intelligence" course and was later generalised into a multi-subject layout — "zero subject hard-coding" is a delivered fact, not a slogan. Three stages are preset — primary, junior secondary and senior secondary — with 12 grades from Grade 1 to Senior 3. A teacher can hold a multi-grade teaching scope such as `高一|高二` (Senior 1 | Senior 2), and all reads and writes are confined to that scope; courses, exercise submission and resource sharing open on the grade intersection.
 
@@ -144,7 +148,7 @@ The six chapters map one-to-one onto the tracks listed in the preface (🏠 Entr
 
 | Track | Chapter | Covers | Areas |
 | --- | --- | --- | :---: |
-| 🏠 Entry | [Home and To-Dos](#ch-home) | Role-aware dashboard, aggregated student to-dos | 2 |
+| 🏠 Entry | [Home and To-Dos](#ch-home) | Dual-layout role-aware dashboard (auto-rotation / manual pin), aggregated student to-dos | 2 |
 | 🧑‍🏫 Teach | [Teaching and Resources](#ch-teach) | Course syllabus (drag-to-order subjects and courses · role-aware knowledge-point resources), AI lesson cast, AI interactive classroom (OpenMAIC cloud engine · materials · cloud import · archive export), AI podcast, AI teaching assistant (teaching snapshot · structured output), question bank management (generate / Word·PDF import / manual entry / id link · reference links · cross-subject formulas · unified long-stem and option layout · list thumbnails · figure management) and tag maintenance (with recycle bin), exam publishing (AI exam creation · per-student shuffling · pre-publish checklist), smart paper generation and Word export (with figures), AI teaching resource recommendations, AI-generated HTML resources (2D / 3D scenes), resource centre, resource management (tree table · filters · bulk delete · in-app preview), file centre (bulk delete · in-app preview), local library (AI summary & tags) | 14 |
 | 🎓 Learn | [Learning and Practice](#ch-learn) | AI chat, AI companion (profile · long-term memory · care), explore canvas, course exercises, targeted practice (question mix / bank picking), wrong-answer review, daily picks and news, code practice | 8 |
 | 🎪 Practise | [Classroom Activities](#ch-practice) | Class quiz, voting, questions, class drill, class ladder, buzzer rounds, discussions, whiteboard, attendance and roll call, assignments (chat / files · auto-grade on submission · top-up / forced regrade), knowledge quests, lesson checklist (four states · modal editor · evidence-based completion · AI checkpoints · scores · progress) | 10 |
@@ -187,6 +191,9 @@ What you see first after login — the role-aware dashboard and the student to-d
 
 After login, the smart dashboard is displayed by default, aggregating key data by role; manual refresh with updated-at, auto revalidation on return to foreground, skeleton first load:
 
+- 🧭 Dual layouts: Today Focus / Learning Cockpit for students, Inbox First / Teaching Cockpit for teachers; students rotate weekly by default, teachers stay fixed, both can switch manually or resume auto
+- 📊 First-screen order: action / to-dos → key numbers → learning data → feeds; learning data no longer sinks to the bottom
+
 **Student Side:**
 
 - 📋 Pending exams count, completed exams count
@@ -195,9 +202,9 @@ After login, the smart dashboard is displayed by default, aggregating key data b
 - 📝 Pending class quizzes, participated votes
 - 📅 Upcoming exam list (one-click start)
 - 📈 Recent exam results (score/pass status)
-- 📢 System announcement scrolling display
+- 📢 Latest three announcements, fixed one-line rows
 - 📌 Lesson checklist always visible: live checklists on top, last lesson shown when idle
-- 🧘 Today's focus on one summary line; details stay in the task list
+- 🧘 One-line focus summary with sorting hint, same height as the lesson checklist
 - ⏱️ Recent activity timeline
 - 🚀 Quick access (Q&A/Exam Center/Points/Interaction)
 
@@ -1313,6 +1320,8 @@ Current version **9.4.0**. Merged into an outline by feature; per-commit detail 
 
 ### v9.4.0
 
+- 🏠 **Dashboard layouts**: two layouts each for students and teachers, weekly auto-rotation / manual pinning
+- 📊 **Dashboard experience**: learning data moved up, metrics de-duplicated, three fixed announcement rows, wide-screen / mobile tuning
 - 🧩 **Class checklists**: four-state lifecycle, evidence-based completion, AI prep & checkpoints, progress and reminders
 - 🤖 **Assignments**: auto-grading on submit, grade-pending / force regrade, list and settings
 - 🤖 **AI exams & content**: AI exam creation and composing, class reports, notification and library summaries

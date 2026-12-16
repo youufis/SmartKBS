@@ -210,7 +210,7 @@ const ExamScoresCard: React.FC<{ summary: DashboardSummary }> = ({ summary }) =>
       extra={
         <Space size={6} wrap={false}>
           {avg != null && (
-            <Tag color={avg >= 60 ? 'green' : 'orange'} style={{ margin: 0 }}>
+            <Tag className="dash-exam-avg" color={avg >= 60 ? 'green' : 'orange'} style={{ margin: 0 }}>
               {t('scores.avgRate', { v: avg })}
             </Tag>
           )}

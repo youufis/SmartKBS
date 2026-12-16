@@ -1,13 +1,14 @@
-/** 学生端首页看板 */
+/** 学生端首页看板：同一批区块按「今日聚焦 / 学情驾驶舱」两种顺序编排 */
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { Button, Col, Empty, Row } from 'antd'
 import {
-  CheckCircleOutlined, FireOutlined, RiseOutlined, TrophyOutlined,
+  BookOutlined, CheckCircleOutlined, FireOutlined, RiseOutlined,
 } from '@ant-design/icons'
 import { computeTodayDone, computeTodayMust, computeWeeklyDone } from './encourage'
 import { getTaskTodo, type TaskTodoResponse } from '../../api/taskTodo'
+import { useAuthStore } from '../../stores/authStore'
 import { useCompanionStore } from '../../stores/companionStore'
 import { useDashboardData } from './useDashboardData'
 import { useAutoRefresh } from './useAutoRefresh'
@@ -30,16 +31,27 @@ import { reportLoadError } from '../../utils/loadError'
 import DashboardSkeleton from './DashboardSkeleton'
 import { useChartTheme } from './chartTheme'
 import StatCard from './StatCard'
+import LayoutPicker from './LayoutPicker'
+import { useDashboardLayout } from './useDashboardLayout'
+import { STUDENT_LAYOUTS, STUDENT_SECTION_ORDER, type StudentSectionKey } from './layoutConfig'
 import './dashboard.css'
 
 const StudentDashboard: React.FC = () => {
   const navigate = useNavigate()
   const { t } = useTranslation('dashboard')
   const ct = useChartTheme()
+  const username = useAuthStore((s) => s.user?.username)
   const { summary, activities, announcements, loading, activityLoading, activityError, fetchActivities, refresh, refreshing, updatedAt } = useDashboardData()
   const [todo, setTodo] = useState<TaskTodoResponse | null>(null)
   const [todoLoading, setTodoLoading] = useState(true)
 
+  const { layout, mode, period, choose, resetAuto, setPeriod } = useDashboardLayout({
+    role: 'student',
+    username,
+    options: STUDENT_LAYOUTS,
+    defaultId: 'focus',
+    autoByDefault: true,
+  })
   const fetchTodo = useCallback(() => {
     getTaskTodo().then((d) => {
       setTodo(d)
@@ -66,7 +78,7 @@ const StudentDashboard: React.FC = () => {
   const weekly = useMemo(() => computeWeeklyDone(todo, now), [todo, now])
   const todayDone = useMemo(() => computeTodayDone(todo, now), [todo, now])
 
-  if (loading) return <DashboardSkeleton isStudent />
+  if (loading) return <DashboardSkeleton isStudent layout={layout} />
   if (!summary) return (
     <Empty description={t('loadFailed')}>
       <Button type="primary" onClick={refresh}>{t('retry')}</Button>
@@ -75,77 +87,121 @@ const StudentDashboard: React.FC = () => {
 
   const todoTotal = todo ? Object.values(todo.counts ?? {}).reduce((a, b) => a + b, 0) : 0
 
-  return (
-    <div>
-      <WelcomeBanner summary={summary} todoTotal={todoTotal} isStudent isTeacher={false} isAdmin={false} />
-      <RefreshHint updatedAt={updatedAt} refreshing={refreshing} onRefresh={refresh} />
+  /** 四张数字卡：A 版式 2×2，B 版式一行四个。 */
+  const stats = (span: { xs?: number; md?: number; lg?: number; xl?: number }) => (
+    <>
+      <StatCard
+        span={span}
+        title={t('statsS2.todayDone')} value={todayDone} zeroText={t('statsS2.todayDoneZero')}
+        color={ct.primary} icon={<CheckCircleOutlined />} onGo={() => navigate('/task-todo?tab=done')}
+      />
+      <StatCard
+        span={span}
+        title={t('statsS2.weekDone')} value={weekly.thisWeek} zeroText={t('statsS2.weekDoneZero')}
+        parts={[weekly.deltaVsLastWeek > 0 && t('statsS2.weekVs', { n: weekly.deltaVsLastWeek })]}
+        color={ct.success} icon={<RiseOutlined />} onGo={() => navigate('/task-todo')}
+      />
+      <StatCard
+        span={span}
+        title={t('statsS2.streak')} value={summary.streak_days ?? 0} zeroText={t('statsS2.streakZero')}
+        parts={[(summary.streak_days ?? 0) > 0 && t('statsS2.streakDayUnit')]}
+        color={ct.warning} icon={<FireOutlined />} onGo={() => navigate('/task-todo?simple=1')}
+      />
+      {/* 称号已由横幅 + 成长卡承载，这里换成可行动的错题数，避免同一称号出现三次 */}
+      <StatCard
+        span={span}
+        title={t('statsS2.wrongPending')} value={summary.wrong_book_pending ?? 0}
+        zeroText={t('statsS2.wrongPendingZero')}
+        parts={[(summary.wrong_book_pending ?? 0) > 0 && t('statsS2.wrongPendingUnit')]}
+        color={ct.danger} icon={<BookOutlined />} onGo={() => navigate('/wrong-book')}
+      />
+    </>
+  )
 
-      {/* 课堂清单 + 今日要事条 + "我的进展"四卡（2×2）占左列，成长档案占右列：
-          今日要事压成一行后不再占版面，明细交给任务清单页，首屏留给进展数据 */}
-      <Row gutter={[16, 16]} align="stretch" className="dash-stagger" style={{ marginBottom: 16 }}>
-        <Col xs={24} lg={16}>
-          <LessonEntryCard />
-          <TodoFocusCard loading={todoLoading} todayMust={todayMust} />
-          <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
-            {/* 今日完成：与"今天要做 N 项"徽标形成投入→产出闭环，不再重复库存数 */}
-            <StatCard
-              span={{ xs: 12, md: 12, lg: 12 }}
-              title={t('statsS2.todayDone')} value={todayDone} zeroText={t('statsS2.todayDoneZero')}
-              color={ct.primary} icon={<CheckCircleOutlined />} onGo={() => navigate('/task-todo?tab=done')}
-            />
-            <StatCard
-              span={{ xs: 12, md: 12, lg: 12 }}
-              title={t('statsS2.weekDone')} value={weekly.thisWeek} zeroText={t('statsS2.weekDoneZero')}
-              parts={[weekly.deltaVsLastWeek > 0 && t('statsS2.weekVs', { n: weekly.deltaVsLastWeek })]}
-              color={ct.success} icon={<RiseOutlined />} onGo={() => navigate('/task-todo')}
-            />
-            <StatCard
-              span={{ xs: 12, md: 12, lg: 12 }}
-              title={t('statsS2.streak')} value={summary.streak_days ?? 0} zeroText={t('statsS2.streakZero')}
-              parts={[(summary.streak_days ?? 0) > 0 && t('statsS2.streakDayUnit')]}
-              color={ct.warning} icon={<FireOutlined />} onGo={() => navigate('/task-todo?simple=1')}
-            />
-            <StatCard
-              span={{ xs: 12, md: 12, lg: 12 }}
-              title={t('statsS2.title')}
-              textValue={`${summary.title_emoji ?? '🏅'} ${summary.title_name || t('statsS2.titleNone')}`}
-              progress={summary.title_progress ?? 0}
-              parts={[summary.next_title_name
-                ? t('statsS2.titleGap', { next: summary.next_title_name, p: Math.max(1, 100 - (summary.title_progress ?? 0)) })
-                : t('statsS2.titleMax')]}
-              tip={t('statsS2.badgesTip', { a: summary.badges_unlocked ?? 0, b: summary.badges_total ?? 0 })}
-              color={ct.gold} icon={<TrophyOutlined />} onGo={() => navigate('/score')}
-            />
-          </Row>
-        </Col>
-        <Col xs={24} lg={8}>
-          <GrowthCard summary={summary} />
-        </Col>
+  const focusTop = (
+    <>
+      <LessonEntryCard />
+      <TodoFocusCard loading={todoLoading} todayMust={todayMust} />
+      <Row gutter={[16, 16]} className="dash-stagger" style={{ marginTop: 16, marginBottom: 16 }}>
+        {stats({ xs: 12, md: 12, lg: 6, xl: 6 })}
       </Row>
+    </>
+  )
 
-      {/* 数据看板：三张卡等宽。雷达图原来只有 1/4 宽，四个轴标签挤在一起、图形缩成小三角 */}
-      <Row gutter={[16, 16]} className="dash-stagger" style={{ marginBottom: 16 }}>
-        <Col xs={24} lg={8}><TrendCard /></Col>
-        <Col xs={24} md={12} lg={8}><AbilityRadarCard summary={summary} /></Col>
-        <Col xs={24} md={12} lg={8}><ExamScoresCard summary={summary} /></Col>
+  const actionStrip = (
+    <Row gutter={[16, 16]} align="stretch" className="dash-stagger dash-action-strip" style={{ marginBottom: 16 }}>
+      <Col xs={24} lg={14}><LessonEntryCard /></Col>
+      <Col xs={24} lg={10}><TodoFocusCard loading={todoLoading} todayMust={todayMust} /></Col>
+    </Row>
+  )
+
+  const kpiStrip = (
+    <Row gutter={[16, 16]} className="dash-stagger" style={{ marginBottom: 16 }}>
+      {stats({ xs: 12, md: 12, lg: 6 })}
+    </Row>
+  )
+
+  const charts = (
+    <div style={{ marginBottom: 16 }}>
+      <div className="dash-section-title">📊 {t('sections.learningData')}</div>
+      <Row gutter={[16, 16]} className="dash-stagger">
+        <Col xs={24} lg={8} xl={10}><TrendCard /></Col>
+        <Col xs={24} md={12} lg={8} xl={6}><AbilityRadarCard summary={summary} /></Col>
+        <Col xs={24} md={12} lg={8} xl={8}><ExamScoresCard summary={summary} /></Col>
       </Row>
+    </div>
+  )
 
-      {/* 主列 + 侧栏 */}
+  /** 主列 + 侧栏：待考单独占一行；左列放公告/快捷入口/每日一句，右列放成长/学伴；
+   *  动态时间线独占一行。这样左右两列高度接近，不会在快捷导航下方留一大段空白。 */
+  const mainFeed = (
+    <>
+      <PendingExamsCard summary={summary} />
       <Row gutter={[16, 16]}>
         <Col xs={24} lg={16}>
-          <PendingExamsCard summary={summary} />
           <AnnouncementsCard announcements={announcements} />
           <QuickActionsCard isStudent isAdmin={false} />
+          <DailyQuoteCard />
         </Col>
         <Col xs={24} lg={8}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            {/* 每日一句上移到侧栏首位（用户反馈垫底不合适）：与左列今日要事顶部对齐，学伴、动态随后 */}
-            <DailyQuoteCard />
+          <div className="dash-side-stack">
+            <GrowthCard summary={summary} />
             <CompanionCard />
-            <ActivityTimelineCard activities={activities} loading={activityLoading} error={activityError} onRefresh={fetchActivities} />
           </div>
         </Col>
       </Row>
+      <div style={{ marginTop: 16 }}>
+        <ActivityTimelineCard activities={activities} loading={activityLoading} error={activityError} onRefresh={fetchActivities} />
+      </div>
+    </>
+  )
+
+  const sections: Record<StudentSectionKey, React.ReactNode> = {
+    focusTop, actionStrip, kpiStrip, charts, mainFeed,
+  }
+  const order = STUDENT_SECTION_ORDER[layout] ?? STUDENT_SECTION_ORDER.focus
+
+  return (
+    <div className="dash-page">
+      <WelcomeBanner summary={summary} todoTotal={todoTotal} isStudent isTeacher={false} isAdmin={false} compact={layout !== 'focus'} />
+      <RefreshHint
+        updatedAt={updatedAt}
+        refreshing={refreshing}
+        onRefresh={refresh}
+        extra={(
+          <LayoutPicker
+            options={STUDENT_LAYOUTS}
+            value={layout}
+            mode={mode}
+            period={period}
+            onChoose={choose}
+            onResetAuto={resetAuto}
+            onPeriodChange={setPeriod}
+          />
+        )}
+      />
+
+      {order.map((key) => <React.Fragment key={key}>{sections[key]}</React.Fragment>)}
     </div>
   )
 }

@@ -8,6 +8,7 @@ import {
   PieChartOutlined, TeamOutlined, ThunderboltOutlined,
 } from '@ant-design/icons'
 import { getTeacherTodo, type TeacherTodo } from '../../api/dashboard'
+import { useAuthStore } from '../../stores/authStore'
 import { useDashboardData } from './useDashboardData'
 import { useAutoRefresh } from './useAutoRefresh'
 import RefreshHint from './RefreshHint'
@@ -27,6 +28,9 @@ import DailyQuoteCard from './DailyQuoteCard'
 import { reportLoadError } from '../../utils/loadError'
 import DashboardSkeleton from './DashboardSkeleton'
 import StatCard from './StatCard'
+import LayoutPicker from './LayoutPicker'
+import { useDashboardLayout } from './useDashboardLayout'
+import { TEACHER_LAYOUTS, TEACHER_SECTION_ORDER, type TeacherSectionKey } from './layoutConfig'
 import './dashboard.css'
 
 const { Text } = Typography
@@ -198,9 +202,18 @@ const TeacherDashboard: React.FC<{ isAdmin: boolean }> = ({ isAdmin }) => {
   const navigate = useNavigate()
   const { t } = useTranslation('dashboard')
   const ct = useChartTheme()
+  const username = useAuthStore((s) => s.user?.username)
   const { summary, activities, announcements, loading, activityLoading, activityError, fetchActivities, refresh, refreshing, updatedAt } = useDashboardData()
   const [todo, setTodo] = useState<TeacherTodo | null>(null)
   const [statusVariant, chooseStatusVariant] = useChartVariant('examStatus', EXAM_STATUS_POOL)
+
+  const { layout, mode, period, choose, resetAuto, setPeriod } = useDashboardLayout({
+    role: 'teacher',
+    username,
+    options: TEACHER_LAYOUTS,
+    defaultId: 'inbox',
+    autoByDefault: false,
+  })
 
   const fetchTodo = useCallback(() => {
     getTeacherTodo().then((d) => setTodo(d)).catch((err) => reportLoadError(err, { key: 'dashboard.TeacherTodo' }))
@@ -209,88 +222,66 @@ const TeacherDashboard: React.FC<{ isAdmin: boolean }> = ({ isAdmin }) => {
   useEffect(() => { fetchTodo() }, [fetchTodo])
   useAutoRefresh(fetchTodo)
 
-  if (loading) return <DashboardSkeleton />
+  if (loading) return <DashboardSkeleton layout={layout} />
   if (!summary) return (
     <Empty description={t('loadFailed')}>
       <Button type="primary" onClick={refresh}>{t('retry')}</Button>
     </Empty>
   )
 
-  const ongoing = (todo?.active_quizzes ?? 0) + (todo?.active_quick_quiz_rooms ?? 0)
-    + (todo?.active_discussions ?? 0) + (todo?.active_polls ?? 0) + (todo?.active_tasks ?? 0)
-    + (todo?.in_progress_exam_count ?? 0)
+  const examStats = summary.exam_stats
+  const rollcallRounds = summary.rollcall_this_week_rounds ?? summary.rollcall_this_week ?? 0
+  const rollcallCalls = summary.rollcall_this_week_calls ?? 0
+  const activeToday = todo?.active_students_today ?? 0
+  const online = summary.online_count ?? 0
   const pendingTotal = (todo?.pending_exam_grading ?? 0) + (todo?.pending_practice_grading ?? 0)
     + (todo?.pending_quiz_grading ?? 0) + (todo?.pending_task_grades ?? 0)
     + (todo?.pending_questions ?? 0) + (todo?.pending_answer_reviews ?? 0)
 
-  const examStats = summary.exam_stats
+  const kpi = (
+    <Row gutter={[16, 16]} className="dash-stagger" style={{ marginBottom: 16 }}>
+      <StatCard
+        title={t('statsT.examManage')} value={examStats?.published ?? 0} color={ct.primary}
+        icon={<FileAddOutlined />} onGo={() => navigate('/exam')}
+        parts={[
+          (examStats?.draft ?? 0) > 0 && t('statsT.unitDraft', { n: examStats?.draft ?? 0 }),
+          (examStats?.ended ?? 0) > 0 && t('statsT.unitEnded', { n: examStats?.ended ?? 0 }),
+        ]}
+      />
+      {/* 待批阅与进行中已由上方待办条承载，这里换成「本周点名」「今日活跃」，避免同一数字说两遍 */}
+      <StatCard
+        title={t('statsT.rollcallWeek')} value={rollcallRounds} color={ct.cyan}
+        icon={<AuditOutlined />} onGo={() => navigate('/rollcall')}
+        parts={[rollcallCalls > 0 && t('statsT.unitCalls', { n: rollcallCalls })]}
+        emptyText={t('statsT.rollcallNone')}
+      />
+      <StatCard
+        title={t('statsT.activeToday')} value={activeToday} color={ct.success}
+        icon={<ThunderboltOutlined />} onGo={() => navigate('/analytics')}
+        parts={[activeToday > 0 && t('statsT.activeUnit')]}
+        emptyText={t('statsT.activeNone')}
+      />
+      <StatCard
+        title={isAdmin ? t('statsT.studentsAll') : t('statsT.students')} value={summary.total_students ?? 0} color={ct.purple}
+        icon={<TeamOutlined />} onGo={() => navigate(isAdmin ? '/user-mgmt' : '/score')}
+        parts={[online > 0 && t('statsT.onlinePart', { n: online })]}
+      />
+    </Row>
+  )
 
-  // 聚合卡的数字含多类待办，跳转要落到“当前确实有事可做”的那一类，不能永远只去考试中心
-  const pendingTarget = (todo?.pending_exam_grading ?? 0) > 0 ? '/exam?grading=pending'
-    : (todo?.pending_practice_grading ?? 0) > 0 ? '/practice'
-      : (todo?.pending_quiz_grading ?? 0) > 0 ? '/interaction'
-        : (todo?.pending_task_grades ?? 0) > 0 ? '/tasks?grading=pending'
-    : (todo?.pending_questions ?? 0) + (todo?.pending_answer_reviews ?? 0) > 0 ? '/student-questions'
-    : '/exam?grading=pending'
-  // 「进行中的活动」是聚合概念（测验/讨论/投票/作业/考试都算），不能挑一个类别跳：
-  // 原来只要有用测验就固定去随堂测验，点了"进行中"却看不到讨论和投票，像是数据丢了。
-  // 统一去活动监控，那里能一次看全。
-  const ongoingTarget = '/activity-monitor'
-
-  return (
-    <div>
-      <WelcomeBanner summary={summary} todoTotal={pendingTotal} isStudent={false} isTeacher={!isAdmin} isAdmin={isAdmin} />
-      <RefreshHint updatedAt={updatedAt} refreshing={refreshing} onRefresh={refresh} />
-
+  const actionGroup = (
+    <>
       <TeacherTodoBar data={todo} />
-
       <TeacherLessonCard />
+    </>
+  )
 
-      {/* 关键数字 */}
-      <Row gutter={[16, 16]} className="dash-stagger" style={{ marginBottom: 16 }}>
-        <StatCard
-          title={t('statsT.examManage')} value={examStats?.published ?? 0} color={ct.primary}
-          icon={<FileAddOutlined />} onGo={() => navigate('/exam')}
-          parts={[
-            (examStats?.draft ?? 0) > 0 && t('statsT.unitDraft', { n: examStats?.draft ?? 0 }),
-            (examStats?.ended ?? 0) > 0 && t('statsT.unitEnded', { n: examStats?.ended ?? 0 }),
-          ]}
-        />
-        <StatCard
-          title={t('statsT.pending')} value={pendingTotal}
-          color={pendingTotal > 0 ? ct.danger : ct.success}
-          icon={<AuditOutlined />} onGo={() => navigate(pendingTarget)}
-          parts={[
-            (todo?.pending_exam_grading ?? 0) > 0 && t('statsT.unitPapers', { n: todo?.pending_exam_grading ?? 0 }),
-            (todo?.pending_practice_grading ?? 0) > 0 && t('statsT.unitPracticePapers', { n: todo?.pending_practice_grading ?? 0 }),
-            (todo?.pending_quiz_grading ?? 0) > 0 && t('statsT.unitQuizPapers', { n: todo?.pending_quiz_grading ?? 0 }),
-            (todo?.pending_exam_grading_exams ?? 0) > 0 && t('statsT.unitExams', { n: todo?.pending_exam_grading_exams ?? 0 }),
-            (todo?.pending_task_grades ?? 0) > 0 && t('statsT.unitTasks', { n: todo?.pending_task_grades ?? 0 }),
-            ((todo?.pending_questions ?? 0) + (todo?.pending_answer_reviews ?? 0)) > 0
-              && t('statsT.unitQuestions', { n: (todo?.pending_questions ?? 0) + (todo?.pending_answer_reviews ?? 0) }),
-          ]}
-          emptyText={t('statsT.pendingClear')}
-        />
-        <StatCard
-          title={t('statsT.ongoing')} value={ongoing} color={ct.warning}
-          icon={<ThunderboltOutlined />} onGo={() => navigate(ongoingTarget)}
-          parts={[
-            (todo?.active_quizzes ?? 0) > 0 && t('statsT.unitQuizzes', { n: todo?.active_quizzes ?? 0 }),
-            (todo?.active_quick_quiz_rooms ?? 0) > 0 && t('statsT.unitQuick', { n: todo?.active_quick_quiz_rooms ?? 0 }),
-            (todo?.active_tasks ?? 0) > 0 && t('statsT.unitHomework', { n: todo?.active_tasks ?? 0 }),
-            (todo?.in_progress_exam_count ?? 0) > 0 && t('statsT.unitLiveExams', { n: todo?.in_progress_exam_count ?? 0 }),
-          ]}
-        />
-        <StatCard
-          title={t('statsT.students')} value={summary.total_students ?? 0} color={ct.purple}
-          icon={<TeamOutlined />} onGo={() => navigate(isAdmin ? '/user-mgmt' : '/score')}
-        />
-      </Row>
-
-      {/* 数据看板 */}
-      <Row gutter={[16, 16]} className="dash-stagger" style={{ marginBottom: 16 }}>
-        <Col xs={24} lg={10}><TrendCard /></Col>
-        <Col xs={24} md={12} lg={6}>
+  const charts = (
+    <div style={{ marginBottom: 16 }}>
+      <div className="dash-section-title">📊 {t('sections.learningData')}</div>
+      <Row gutter={[16, 16]} className="dash-stagger">
+        <Col xs={24} lg={8} xl={10}><TrendCard /></Col>
+        <Col xs={24} md={12} lg={8} xl={6}>
           <Card size="small" className="dash-card dash-fill-card dash-top-body" style={{ height: '100%' }}
             title={<Text style={{ fontSize: 14, fontWeight: 500 }}>{t('chart.examStatus')}</Text>}
             extra={(examStats?.total ?? 0) > 0 && (
@@ -311,7 +302,6 @@ const TeacherDashboard: React.FC<{ isAdmin: boolean }> = ({ isAdmin }) => {
                 { key: 'draft', label: t('draft'), value: examStats?.draft ?? 0, color: ct.empty },
               ]}
             />
-            {/* 贴顶后底部会空，用一行入口收尾：看到"3 场已结束"的人下一步一定是想去看成绩 */}
             {(examStats?.total ?? 0) > 0 && (
               <div style={{ marginTop: 'auto', padding: '10px 12px 2px' }}>
                 <a className="dash-inline-link" style={{ fontSize: 11 }} onClick={() => navigate('/exam')}>
@@ -321,64 +311,92 @@ const TeacherDashboard: React.FC<{ isAdmin: boolean }> = ({ isAdmin }) => {
             )}
           </Card>
         </Col>
-        <Col xs={24} md={12} lg={8}><ClassStarsCard summary={summary} todo={todo} /></Col>
-      </Row>
-
-      {/* 主列 + 侧栏 */}
-      <Row gutter={[16, 16]}>
-        <Col xs={24} lg={16}>
-          {/* 最近创建的考试（管理员看全站） */}
-          {(summary.recent_exams?.length ?? 0) > 0 && (
-            <Card size="small"
-              style={{ marginBottom: 16 }}
-              title={<span style={{ fontSize: 14, fontWeight: 500 }}><FireOutlined style={{ color: ct.warning, marginRight: 6 }} />{t('recentCreatedExams')}</span>}
-              extra={<a onClick={() => navigate('/exam')}>{t('manage')} →</a>}
-              styles={{ body: { padding: '2px 16px 8px' } }}
-            >
-              {(summary.recent_exams ?? []).map((exam, idx, arr) => {
-                const statusMap: Record<string, { label: string; color: string }> = {
-                  draft: { label: t('draft'), color: 'default' },
-                  published: { label: t('published'), color: 'green' },
-                  ended: { label: t('ended'), color: 'orange' },
-                }
-                const st = statusMap[exam.status] || { label: exam.status, color: 'default' }
-                return (
-                  <div
-                    key={exam.id}
-                    className="dash-row"
-                    style={{
-                      display: 'flex', alignItems: 'center', gap: 10, padding: '7px 6px', margin: '0 -6px',
-                      borderBottom: idx === arr.length - 1 ? 'none' : '1px solid rgba(128,128,128,0.12)',
-                    }}
-                  >
-                    <Text style={{ fontSize: 13, flex: '0 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {exam.title}
-                    </Text>
-                    <Space size={8} style={{ marginLeft: 'auto', flexShrink: 0 }}>
-                      <Tag color={st.color} style={{ fontSize: 11, marginInlineEnd: 0 }}>{st.label}</Tag>
-                      {isAdmin && (
-                        <Text type="secondary" style={{ fontSize: 11 }}>{exam.creator_username || exam.creator_name || ''}</Text>
-                      )}
-                      <Text type="secondary" style={{ fontSize: 11 }}>{exam.created_at?.slice(0, 10)}</Text>
-                    </Space>
-                  </div>
-                )
-              })}
-            </Card>
-          )}
-          <AnnouncementsCard announcements={announcements} />
-          <QuickActionsCard isStudent={false} isAdmin={isAdmin} />
-        </Col>
-        <Col xs={24} lg={8}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            <DailyQuoteCard />
-            <ActivityTimelineCard activities={activities} loading={activityLoading} error={activityError} onRefresh={fetchActivities} />
-          </div>
-        </Col>
+        <Col xs={24} md={12} lg={8} xl={8}><ClassStarsCard summary={summary} todo={todo} /></Col>
       </Row>
     </div>
   )
-}
 
+  const feedSide = (
+    <Row gutter={[16, 16]}>
+      <Col xs={24} lg={16}>
+        {(summary.recent_exams?.length ?? 0) > 0 && (
+          <Card size="small"
+            style={{ marginBottom: 16 }}
+            title={<span style={{ fontSize: 14, fontWeight: 500 }}><FireOutlined style={{ color: ct.warning, marginRight: 6 }} />{t('recentCreatedExams')}</span>}
+            extra={<a onClick={() => navigate('/exam')}>{t('manage')} →</a>}
+            styles={{ body: { padding: '2px 16px 8px' } }}
+          >
+            {(summary.recent_exams ?? []).map((exam, idx, arr) => {
+              const statusMap: Record<string, { label: string; color: string }> = {
+                draft: { label: t('draft'), color: 'default' },
+                published: { label: t('published'), color: 'green' },
+                ended: { label: t('ended'), color: 'orange' },
+              }
+              const st = statusMap[exam.status] || { label: exam.status, color: 'default' }
+              return (
+                <div
+                  key={exam.id}
+                  className="dash-row"
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 10, padding: '7px 6px', margin: '0 -6px',
+                    borderBottom: idx === arr.length - 1 ? 'none' : '1px solid rgba(128,128,128,0.12)',
+                  }}
+                >
+                  <Text style={{ fontSize: 13, flex: '0 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {exam.title}
+                  </Text>
+                  <Space size={8} style={{ marginLeft: 'auto', flexShrink: 0 }}>
+                    <Tag color={st.color} style={{ fontSize: 11, marginInlineEnd: 0 }}>{st.label}</Tag>
+                    {isAdmin && (
+                      <Text type="secondary" style={{ fontSize: 11 }}>{exam.creator_username || exam.creator_name || ''}</Text>
+                    )}
+                    <Text type="secondary" style={{ fontSize: 11 }}>{exam.created_at?.slice(0, 10)}</Text>
+                  </Space>
+                </div>
+              )
+            })}
+          </Card>
+        )}
+        <AnnouncementsCard announcements={announcements} />
+        <QuickActionsCard isStudent={false} isAdmin={isAdmin} />
+      </Col>
+      <Col xs={24} lg={8}>
+        <div className="dash-side-stack">
+          <DailyQuoteCard />
+          <ActivityTimelineCard activities={activities} loading={activityLoading} error={activityError} onRefresh={fetchActivities} />
+        </div>
+      </Col>
+    </Row>
+  )
+
+  const sections: Record<TeacherSectionKey, React.ReactNode> = {
+    actionGroup, kpi, charts, feedSide,
+  }
+  const order = TEACHER_SECTION_ORDER[layout] ?? TEACHER_SECTION_ORDER.inbox
+
+  return (
+    <div className="dash-page">
+      <WelcomeBanner summary={summary} todoTotal={pendingTotal} isStudent={false} isTeacher={!isAdmin} isAdmin={isAdmin} compact={layout === 'cockpit'} />
+      <RefreshHint
+        updatedAt={updatedAt}
+        refreshing={refreshing}
+        onRefresh={refresh}
+        extra={(
+          <LayoutPicker
+            options={TEACHER_LAYOUTS}
+            value={layout}
+            mode={mode}
+            period={period}
+            onChoose={choose}
+            onResetAuto={resetAuto}
+            onPeriodChange={setPeriod}
+          />
+        )}
+      />
+
+      {order.map((key) => <React.Fragment key={key}>{sections[key]}</React.Fragment>)}
+    </div>
+  )
+}
 
 export default TeacherDashboard

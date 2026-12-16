@@ -1,5 +1,8 @@
 {
-  "refresh": { "updatedAt": "Updated {{time}}", "label": "Refresh" },
+  "refresh": {
+    "updatedAt": "Updated {{time}}",
+    "label": "Refresh"
+  },
   "loading": "Loading...",
   "loadFailed": "Failed to load dashboard data",
   "welcome": {
@@ -591,8 +594,19 @@
     "rkindTitle": "Resource kind",
     "teacherPh": "Select teacher",
     "coursePh": "Pick subject or course",
-    "due": { "none": "Any", "today": "Today", "d3": "Within 3 days", "week": "This week", "overdue": "Overdue", "noDeadline": "No deadline" },
-    "rkind": { "html": "HTML page", "file": "Shared file", "dir": "Shared folder" },
+    "due": {
+      "none": "Any",
+      "today": "Today",
+      "d3": "Within 3 days",
+      "week": "This week",
+      "overdue": "Overdue",
+      "noDeadline": "No deadline"
+    },
+    "rkind": {
+      "html": "HTML page",
+      "file": "Shared file",
+      "dir": "Shared folder"
+    },
     "filterBtn": "Filters",
     "clearDims": "Reset filters",
     "clearAll": "Clear all",
@@ -601,15 +615,33 @@
     "includeNoOwner": "Include unassigned",
     "noTeacher": "Unassigned (system/peer/self)",
     "teacherFilterHint": "Click to show only this teacher's items",
-    "course": { "none": "No course", "noSubject": "Unclassified" },
+    "course": {
+      "none": "No course",
+      "noSubject": "Unclassified"
+    },
     "onlyThis": "Show only this group (click again to clear)",
     "filterEmpty": "No tasks match the filters",
     "filterHidden": "{{count}} hidden by current filters",
-    "view": { "group": "Grouped list", "timeline": "Deadline timeline" },
-    "axis": { "status": "By status", "type": "By type", "teacher": "By teacher", "course": "By course" },
+    "view": {
+      "group": "Grouped list",
+      "timeline": "Deadline timeline"
+    },
+    "axis": {
+      "status": "By status",
+      "type": "By type",
+      "teacher": "By teacher",
+      "course": "By course"
+    },
     "densityComfort": "Switch back to comfortable rows",
     "densityCompact": "Switch to compact rows",
-    "bucket": { "overdue": "🔴 Overdue", "today": "⏰ Due today", "tomorrow": "📅 Tomorrow", "week": "📅 This week", "later": "📅 Next week and later", "none": "🗂 No deadline" },
+    "bucket": {
+      "overdue": "🔴 Overdue",
+      "today": "⏰ Due today",
+      "tomorrow": "📅 Tomorrow",
+      "week": "📅 This week",
+      "later": "📅 Next week and later",
+      "none": "🗂 No deadline"
+    },
     "groupHint": {
       "live": "Just launched by your teacher — join now",
       "study": "Finish them in deadline order",
@@ -713,13 +745,14 @@
     "empty": "Nothing pressing today. Enjoy your day 🎉",
     "go": "Go",
     "streak": "{{n}}-day study streak",
-    "others": "other"
+    "others": "other",
+    "hint": "Sorted by due time — start with the most urgent."
   },
   "statsS2": {
     "todayAction": "Today's focus",
     "todayDone": "Done today",
     "todayDoneZero": "Finish one thing today to start",
-    "todayActionZero": "Nothing urgent today ��",
+    "todayActionZero": "Nothing urgent today 🎉",
     "weekDone": "Done this week",
     "weekDoneZero": "Start with one today",
     "weekVs": "{{n}} more than last week",
@@ -731,7 +764,10 @@
     "titleNone": "Newcomer",
     "titleGap": "{{p}}% to ‘{{next}}’",
     "titleMax": "Top title reached 🏆",
-    "badgesTip": "Badges unlocked {{a}}/{{b}}"
+    "badgesTip": "Badges unlocked {{a}}/{{b}}",
+    "wrongPending": "To review",
+    "wrongPendingZero": "No wrong answers to review",
+    "wrongPendingUnit": "items"
   },
   "enc": {
     "todayCalm": "Nothing urgent today — keep your own pace ��",
@@ -790,7 +826,15 @@
     "ongoingSuffix": "{{quiz}} quizzes · {{quick}} quick quiz",
     "students": "My Students",
     "studentsSuffix": "{{active}} active today",
-    "pendingClear": "All sheets and tasks graded"
+    "pendingClear": "All sheets and tasks graded",
+    "rollcallWeek": "Roll calls this week",
+    "rollcallNone": "No roll call yet",
+    "unitCalls": "{{n}} calls",
+    "activeToday": "Active today",
+    "activeNone": "No interaction yet",
+    "studentsAll": "All students",
+    "onlinePart": "{{n}} online",
+    "activeUnit": "students"
   },
   "trend": {
     "dod": "+{{n}} vs yesterday",
@@ -959,5 +1003,38 @@
   "scAiCitationCancel": "Cancel",
   "scAiCitationSaved": "Citation saved",
   "scAiCitationFailed": "Generation failed, please retry later",
-  "scAiCitationPlaceholder": "Edit the citation here (max 200 characters)"
+  "scAiCitationPlaceholder": "Edit the citation here (max 200 characters)",
+  "layout": {
+    "button": "Layout",
+    "title": "Home layout",
+    "auto": "Auto rotate",
+    "manual": "Fixed",
+    "followAuto": "Follow auto rotation",
+    "resetAuto": "Back to auto",
+    "week": "Weekly",
+    "day": "Daily",
+    "autoHint": "Stable within the period. Manual choice disables auto rotation.",
+    "manualHint": "Current layout is fixed. Click “Back to auto” to resume rotation.",
+    "switched": "Switched to “{{name}}”",
+    "backToAuto": "Auto rotation restored",
+    "focus": {
+      "name": "Today focus",
+      "desc": "Know what to do first"
+    },
+    "insight": {
+      "name": "Learning cockpit",
+      "desc": "Trends and gaps"
+    },
+    "inbox": {
+      "name": "Inbox first",
+      "desc": "Grading and live class first"
+    },
+    "cockpit": {
+      "name": "Teaching cockpit",
+      "desc": "Trends and classes"
+    }
+  },
+  "sections": {
+    "learningData": "Learning data"
+  }
 }

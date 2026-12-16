@@ -201,3 +201,157 @@
 .todo-pill-row .ant-tag-checkable { border-radius: 10px; margin-inline-end: 0; }
 .todo-meta-part { cursor: pointer; }
 .todo-meta-part:hover { text-decoration: underline dotted; }
+/* ── 首页版式系统 v1：内容上限 / 工具栏 / 版式选择器 / 响应式修正 ── */
+.dash-page { max-width: 1440px; margin: 0 auto; width: 100%; }
+
+.dash-refresh-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; margin: -6px 0 8px; min-height: 24px;
+}
+.dash-refresh-extra { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.dash-refresh-meta { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+
+.dash-section-title {
+  display: flex; align-items: center; gap: 8px;
+  margin: 4px 0 8px; font-size: 14px; font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.dash-side-stack { display: flex; flex-direction: column; gap: 16px; }
+
+/* 快捷入口：学生 8 项 4 列，教师 10 项 5 列，避免 4+4+2 */
+.dash-quick-grid { display: grid; gap: 8px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.dash-quick-grid--5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 900px) {
+  .dash-quick-grid--5 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 575px) {
+  .dash-quick-grid, .dash-quick-grid--5 { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+}
+
+/* 版式选择器 */
+.dash-layout-btn { color: var(--text-secondary); height: 24px; padding: 0 6px; }
+.dash-layout-btn-label { font-size: 12px; margin-left: 2px; }
+.dash-layout-pop { width: 340px; max-width: calc(100vw - 32px); }
+.dash-layout-head { display: flex; align-items: center; gap: 8px; padding: 2px 2px 10px; }
+.dash-layout-head b { font-size: 13px; }
+.dash-layout-mode {
+  margin-left: auto; font-size: 10px; padding: 1px 7px; border-radius: 8px;
+  background: var(--bg-layout); color: var(--text-secondary);
+}
+.dash-layout-mode--auto { color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 10%, transparent); }
+.dash-layout-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
+.dash-layout-option {
+  text-align: left; border: 1px solid var(--border-color); background: var(--bg-container);
+  border-radius: 8px; padding: 7px; cursor: pointer; font: inherit; color: inherit;
+  transition: border-color .15s ease, background-color .15s ease;
+}
+.dash-layout-option:hover { border-color: var(--primary-color-hover); }
+.dash-layout-option.is-active { border-color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 6%, var(--bg-container)); }
+.dash-layout-name { display: flex; align-items: center; gap: 4px; margin-top: 6px; font-size: 12px; font-weight: 600; }
+.dash-layout-check { color: var(--primary-color); font-size: 10px; margin-left: auto; }
+.dash-layout-desc { display: block; margin-top: 2px; font-size: 10px; color: var(--text-tertiary); }
+.dash-layout-foot {
+  display: flex; align-items: center; gap: 8px; margin-top: 10px; padding-top: 10px;
+  border-top: 1px solid var(--border-color); font-size: 11px;
+}
+.dash-layout-foot-label { color: var(--text-secondary); }
+.dash-layout-reset { margin-left: auto; color: var(--primary-color); cursor: pointer; }
+.dash-layout-hint { margin-top: 6px; font-size: 10px; color: var(--text-tertiary); line-height: 1.5; }
+
+/* 线框缩略图：只表达区块比例 */
+.dash-thumb {
+  display: grid; gap: 2px; height: 64px; padding: 4px; border-radius: 5px;
+  background: var(--bg-layout); grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-rows: 8px 12px minmax(0, 1fr);
+}
+.dash-thumb i { display: block; background: var(--bg-container); border-radius: 2px; }
+.dash-thumb .th-hero { grid-column: 1 / -1; background: linear-gradient(135deg, #1677ff, #0ea5e9); }
+.dash-thumb .th-a { grid-column: 1 / -1; }
+.dash-thumb .th-b { grid-column: 1 / 4; }
+.dash-thumb .th-c { grid-column: 4 / -1; }
+.dash-thumb .th-d { display: none; }
+.dash-thumb--insight { grid-template-rows: 8px 10px 1fr 1fr; }
+.dash-thumb--insight .th-d { display: block; grid-column: 1 / -1; }
+.dash-thumb--inbox { grid-template-rows: 8px 16px 1fr 1fr; }
+.dash-thumb--inbox .th-a { background: #fff1f0; }
+.dash-thumb--inbox .th-d { display: block; grid-column: 4 / -1; }
+.dash-thumb--cockpit { grid-template-rows: 8px 12px 1fr; }
+.dash-thumb--cockpit .th-b { grid-column: 1 / 4; }
+.dash-thumb--cockpit .th-c { grid-column: 4 / -1; }
+
+/* 移动端：横幅压缩、称号进度不裁切 */
+@media (max-width: 767px) {
+  .dash-hero .hero-prompt,
+  .dash-hero .hero-online,
+  .dash-hero .hero-progress,
+  .dash-hero .hero-divider { display: none !important; }
+  .dash-hero .ant-card-body { padding: 10px 14px !important; }
+  .dash-hero .banner-student-meta {
+    margin-left: 0 !important; width: 100%; display: flex; align-items: center;
+    gap: 2px; flex-wrap: wrap; padding-top: 2px; font-size: 13px;
+  }
+  .dash-hero .banner-student-meta .ant-btn { height: auto; padding: 0; }
+  .dash-hero .hero-title-tag { display: none !important; }
+  .dash-refresh-row { margin: -2px 0 6px; }
+  .dash-section-title { font-size: 13px; margin-top: 2px; }
+}
+
+@media (max-width: 575px) {
+  .dash-stat-title { font-size: 11px !important; }
+  .dash-stat-parts { display: block !important; line-height: 1.35; margin-top: 1px; }
+  .dash-stat-parts > span { white-space: normal !important; }
+  .dash-stat-zero { font-size: 12px !important; line-height: 1.35 !important; }
+  .dash-stat-num { font-size: 20px !important; }
+  .dash-layout-pop { width: 300px; }
+}
+
+@media (max-width: 575px) {
+  .dash-growth-next {
+    white-space: normal !important;
+    max-width: 45%;
+    text-align: right;
+    line-height: 1.35;
+  }
+}
+
+/* 窄横屏（约 1024）成绩卡标题会被均分 Tag 挤掉，先隐藏 Tag 保标题 */
+@media (max-width: 1100px) {
+  .dash-exam-avg { display: none !important; }
+}
+
+/* ── 系统公告：动态标题/条数不改变卡片高度 ── */
+.dash-ann-card .ant-card-body { min-height: 0; }
+.dash-ann-row { min-height: 36px; }
+.dash-ann-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.dash-ann-title {
+  flex: 1; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 13px; font-weight: 600; line-height: 20px;
+}
+.dash-ann-empty {
+  min-height: 104px; display: flex; align-items: center; justify-content: center;
+  color: var(--text-tertiary); font-size: 12px;
+}
+
+/* ── 今日要事：补一行提示，并在横屏与课堂清单等高 ── */
+.dash-todo-hint {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (min-width: 992px) {
+  .dash-action-strip > .ant-col { display: flex; }
+  .dash-action-strip .ant-card { margin-bottom: 0 !important; width: 100%; }
+  .dash-action-strip .dash-todo-focus-card { height: 100%; }
+  .dash-action-strip .dash-todo-focus-card > .ant-card-body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+}
