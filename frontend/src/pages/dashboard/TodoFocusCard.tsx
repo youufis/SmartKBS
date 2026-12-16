@@ -23,7 +23,7 @@ const TodoFocusCard: React.FC<Props> = ({ loading, todayMust }) => {
   return (
     <Card
       size="small"
-      className="dash-card"
+      className="dash-card dash-todo-focus-card"
       loading={loading}
       style={{ cursor: 'pointer' }}
       styles={{ body: { padding: '8px 16px' } }}
@@ -53,6 +53,9 @@ const TodoFocusCard: React.FC<Props> = ({ loading, todayMust }) => {
           {t('todoCard.viewAll')} <ArrowRightOutlined style={{ fontSize: 10 }} />
         </span>
       </div>
+      {todayMust > 0 && (
+        <div className="dash-todo-hint">{t('todoCard.hint')}</div>
+      )}
     </Card>
   )
 }

@@ -4,7 +4,7 @@
  * 三种表达的是同一组四维数值，不含额外信息，所以随便换都不会「换掉信息」。
  * 数值行只在雷达形式下出现：条/环本身已经带数字，再列一遍就是同一组数字说两遍。
  */
-import React from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import { Card, Space, Tooltip, Typography } from 'antd'
@@ -50,25 +50,43 @@ const AbilityRadarCard: React.FC<{ summary: DashboardSummary }> = ({ summary }) 
   ]
   const hasData = dims.some((x) => x.v > 0)
 
+  // 雷达随卡片宽度缩放：固定 190x150 的 viewBox 在宽卡里会留下大块横向空白，
+  // 这里用 ResizeObserver 取容器宽度，重算坐标与高度，让图形真正填满卡片。
+  const boxRef = useRef<HTMLDivElement | null>(null)
+  const [boxW, setBoxW] = useState(300)
+  useEffect(() => {
+    const el = boxRef.current
+    if (!el) return
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width ?? 300
+      setBoxW(Math.max(220, Math.min(560, w)))
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
   /** 手写 SVG 雷达：与他卡同口径（DOM/SVG），不再为一种形式把 recharts 拉进首屏关键路径 */
   const renderRadar = () => {
-    const C = 95
-    const R = 44
-    const LR = 54
+    const W = Math.round(boxW)
+    const H = Math.round(Math.min(260, Math.max(170, W * 0.58)))
+    const CX = W / 2
+    const CY = H / 2
+    const R = Math.min(W * 0.30, H * 0.33)
+    const LR = R + 14
     const angle = (i: number) => (Math.PI * 2 * i) / dims.length - Math.PI / 2
-    const pt = (i: number, r: number): [number, number] => [C + r * Math.cos(angle(i)), C + r * Math.sin(angle(i))]
+    const pt = (i: number, r: number): [number, number] => [CX + r * Math.cos(angle(i)), CY + r * Math.sin(angle(i))]
     const poly = (rs: number[]) => rs.map((r, i) => pt(i, r).map((v) => v.toFixed(1)).join(',')).join(' ')
     const ring = (f: number) => poly(dims.map(() => R * f))
     const valuePoly = poly(dims.map((x) => (R * Math.max(0, Math.min(100, x.v))) / 100))
     return (
-      <>
-        <svg viewBox="0 0 190 150" style={{ width: '100%', height: 150, display: 'block' }} aria-hidden>
+      <div ref={boxRef} style={{ width: '100%' }}>
+        <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: H, display: 'block' }} aria-hidden>
           {[0.25, 0.5, 0.75, 1].map((f) => (
             <polygon key={f} points={ring(f)} fill="none" stroke={ct.grid} strokeWidth={1} />
           ))}
           {dims.map((x, i) => {
             const [x2, y2] = pt(i, R)
-            return <line key={x.d} x1={C} y1={C} x2={x2} y2={y2} stroke={ct.grid} strokeWidth={1} />
+            return <line key={x.d} x1={CX} y1={CY} x2={x2} y2={y2} stroke={ct.grid} strokeWidth={1} />
           })}
           <polygon points={valuePoly} fill={withAlpha(ct.purple, 0.25)} stroke={ct.purple} strokeWidth={1.5} strokeLinejoin="round" />
           {dims.map((x, i) => {
@@ -78,7 +96,7 @@ const AbilityRadarCard: React.FC<{ summary: DashboardSummary }> = ({ summary }) 
           {dims.map((x, i) => {
             const [lx, ly] = pt(i, LR)
             const anchor = i === 0 ? 'middle' : i === 1 ? 'start' : i === 2 ? 'middle' : 'end'
-            const dy = i === 0 ? -2 : i === 2 ? 8 : 3
+            const dy = i === 0 ? -2 : i === 2 ? 10 : 3
             return <text key={x.d} x={lx} y={ly + dy} textAnchor={anchor} fontSize={10} fill={ct.tick}>{x.d}</text>
           })}
         </svg>
@@ -92,7 +110,7 @@ const AbilityRadarCard: React.FC<{ summary: DashboardSummary }> = ({ summary }) 
             </span>
           ))}
         </div>
-      </>
+      </div>
     )
   }
 
