@@ -15,7 +15,6 @@
 >
 > SSE streaming and WebSocket channels carry classroom concurrency. AI runs on Alibaba Cloud DashScope (Qwen / Wanxiang), DeepSeek or a local Ollama engine, switchable across cloud / hybrid / local tiers; every byte of data stays in local SQLite files and local directories, so the platform can run fully offline.
 >
-> This build keeps the unified display rules for questions, options and formulas, and further speeds up opening and paging the question bank: lightweight stem previews, 20 rows per page remembered per user, server-generated thumbnails, and reference counts that expand into exams / practices with direct links. Question import now covers Word and PDF: MathType equations become LaTeX and figures attach to their questions; PDFs are recognised page by page, keeping formulas and layout intact with figures mapped to the right question. The question bank can also be exported to Word by filter or hand-picked selection, in paper, teacher and list layouts. The Kai guide is upgraded in step: local hybrid retrieval, role-aware permission notes, popular questions and page actions, with more high-frequency tasks and troubleshooting guides. Targeted practice now has controllable question mixes: a 3:1 single-choice / true-false preset or a free mix, with per-type bank recall / AI fill and actual-ratio and gap hints; a top-level "Create practice" flow also lets teachers pick questions manually.
 
 **Version 9.4.0** ｜ **Backend FastAPI** ｜ **Frontend React 19 + TypeScript** ｜ **License AGPL-3.0**
 
@@ -50,7 +49,7 @@
 > - 🎬 **AI lesson cast**: outline editor styling fix
 > - 🏷 **Brand & performance**: SmartKBS naming unified, hot paths decoupled and indexed
 >
-> 🔄 **Upgrade notes**: desktop installs over the previous version with data preserved. HTML / files no longer complete on open; notes and links need 15 seconds; closed lessons keep a 30-day make-up window; checklist states collapse to four and legacy "ended" rows join "ended (make-up)"; reopening keeps records by default, reset must be confirmed in the dialog; retaken exams keep the best score, subjective answers count once graded.
+> 🔄 **Upgrade notes**: desktop installs over the previous version with data preserved; the lesson checklist now uses four states with a 30-day make-up window; HTML / files no longer complete on open; retakes keep the best score.
 
 ---
 
