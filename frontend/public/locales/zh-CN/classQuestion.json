@@ -55,5 +55,15 @@
   "drawFailed": "抽题失败",
   "drawTimeout": "AI 出题超时（题库无匹配题时会走 AI）。可重试，或先关掉「AI 生题」从题库抽题",
   "pickFailed": "抽人失败",
-  "judgeFailed": "判定失败"
+  "judgeFailed": "判定失败",
+  "focusMode": "放大显示",
+  "focusModeTip": "投屏/大屏用：把题干和选项铺满整屏（也可双击题干，或按 F）",
+  "focusDoubleClickHint": "双击题干可放大显示",
+  "focusTitle": "课堂抽问 · 大屏",
+  "focusExit": "退出放大（Esc）",
+  "focusFullscreen": "进入全屏",
+  "focusExitFullscreen": "退出全屏",
+  "focusSmaller": "缩小字号",
+  "focusLarger": "放大字号",
+  "focusHint": "空格 抽人 · 1-4 选答案 · Enter 提交 · 0 跳过 · N 下一题 · Esc 退出"
 }

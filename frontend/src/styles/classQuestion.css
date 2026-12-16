@@ -1,0 +1,74 @@
+/* 课堂抽问 · 放大/投屏模式
+   铺满视口的独立层，不依赖 antd Modal 的入场动画；
+   全屏（Fullscreen API）时也保持同一套底色与布局。 */
+
+.cq-focus-root {
+  position: fixed;
+  inset: 0;
+  z-index: 1500;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-container, #fff);
+  color: var(--text-primary, #1f1f1f);
+  animation: cq-focus-in 0.16s ease-out;
+}
+
+.cq-focus-root:fullscreen {
+  width: 100vw;
+  height: 100vh;
+}
+
+@keyframes cq-focus-in {
+  from { opacity: 0; transform: scale(0.985); }
+  to   { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cq-focus-root { animation: none; }
+}
+
+.cq-focus-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 24px;
+  border-bottom: 1px solid var(--border-color, #f0f0f0);
+  flex: 0 0 auto;
+}
+
+.cq-focus-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 28px 4vw 24px;
+}
+
+/* 超宽屏（一体机/拼接屏）上限制一行长度，题面不会被拉到难以扫读 */
+.cq-focus-inner {
+  width: 100%;
+  max-width: 1500px;
+  margin: 0 auto;
+}
+
+.cq-focus-footer {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 4vw;
+  border-top: 1px solid var(--border-color, #f0f0f0);
+  background: var(--bg-container, #fff);
+}
+
+.cq-focus-hint {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--text-tertiary, #888);
+  white-space: nowrap;
+}
+
+@media (max-width: 1100px) {
+  .cq-focus-hint { display: none; }
+  .cq-focus-body { padding: 20px 4vw; }
+}

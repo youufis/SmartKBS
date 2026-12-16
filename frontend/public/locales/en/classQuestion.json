@@ -55,5 +55,15 @@
   "drawFailed": "Failed to draw a question",
   "drawTimeout": "AI generation timed out (used when the bank has no match). Retry, or turn off \"AI generated\" to draw from the bank.",
   "pickFailed": "Failed to pick a student",
-  "judgeFailed": "Failed to record the result"
+  "judgeFailed": "Failed to record the result",
+  "focusMode": "Present",
+  "focusModeTip": "Projection mode: fill the screen with the question and options (or double-click the stem, or press F)",
+  "focusDoubleClickHint": "Double-click the stem to present",
+  "focusTitle": "Class Drill · Projection",
+  "focusExit": "Exit presentation (Esc)",
+  "focusFullscreen": "Enter fullscreen",
+  "focusExitFullscreen": "Exit fullscreen",
+  "focusSmaller": "Smaller text",
+  "focusLarger": "Larger text",
+  "focusHint": "Space pick · 1-4 select · Enter submit · 0 skip · N next · Esc exit"
 }
