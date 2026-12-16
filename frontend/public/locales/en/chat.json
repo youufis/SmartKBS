@@ -138,6 +138,8 @@
   "summary": "Summary",
   "knowledge": "Knowledge",
   "filesCount": "{{count}} file(s)",
+  "filesCountLimit": "{{count}} file(s) / max {{max}}",
+  "attachmentsMax": "Up to {{n}} attachments",
   "ragTip": "When enabled, AI will retrieve knowledge from the question bank and curriculum to assist answers",
   "confirmDeleteFile": "Confirm delete {{type}}?",
   "historyLoaded": "History loaded",

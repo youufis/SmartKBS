@@ -21,13 +21,19 @@ import * as tasksApi from '../api/tasks'
 import * as chatApi from '../api/chat'
 import { useTranslation } from 'react-i18next'
 import CameraCapture from '../components/CameraCapture'
+import ImageRotateList from '../components/ImageRotateList'
+import { isImageFile } from '../utils/imageRotate'
 import VoiceInput from '../components/VoiceInput'
 import { RowList, RowItem } from '../components/RowList'
 import AiRuntimeChips from '../components/AiRuntimeChips'
 import apiClient, { authedFileUrl } from '../api/client'
 import { chatAssetUrl, formatSize, parseAttachments, stripAttachmentsComment } from '../utils/chatAttachments'
+import { getFileIcon } from '../utils/fileIcon'
 
 const { TextArea } = Input
+
+/** 聊天附件上限兜底值；实际以 /api/chat/usage 的系统配置为准 */
+const DEFAULT_MAX_CHAT_ATTACHMENTS = 10
 
 // 打字光标组件
 const TypingCursor: React.FC = () => (
@@ -383,7 +389,7 @@ const ChatPage: React.FC = () => {
     return Math.min(Math.max(saved || 360, 280), max)
   })
   const historyDragRef = useRef<{ startX: number; startW: number; last: number } | null>(null)
-  const [imagePreviewHtml, setImagePreviewHtml] = useState('')
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([])
   const [cameraOpen, setCameraOpen] = useState(false)
   // 多任务选择弹窗
   const [taskSelectOpen, setTaskSelectOpen] = useState(false)
@@ -392,6 +398,7 @@ const ChatPage: React.FC = () => {
   const messagesRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<React.ComponentRef<typeof TextArea>>(null)
   const [usage, setUsage] = useState<chatApi.UsageInfo | null>(null)
+  const maxAttachments = Math.max(1, Number(usage?.max_attachments) || DEFAULT_MAX_CHAT_ATTACHMENTS)
 
   // 加载用量信息
   useEffect(() => {
@@ -618,6 +625,8 @@ const ChatPage: React.FC = () => {
   const openHistoryNode = useCallback(async (node: TreeNode) => {
     const key = node.key;
     if (key) {
+      setSelectedFiles([])
+      fileUploadCache.clear()
       message.loading({ content: t('loadingHistory'), key: 'history' });
       try {
         const result = await historyApi.readHistoryFile(key);
@@ -1006,30 +1015,43 @@ const ChatPage: React.FC = () => {
   // 文件上传 - 用 hidden input 替代 Upload 组件（避免文件累积）
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  /** 选中文件/旋转/删除后，同时维护 chatStore 的路径和上传缓存 */
+  const syncSelectedFiles = useCallback((next: File[]) => {
+    const keep = new Set(next.map((f) => f.name))
+    for (const f of selectedFiles) {
+      if (!keep.has(f.name)) fileUploadCache.delete(f.name)
+    }
+    for (const f of next) fileUploadCache.set(f.name, f)
+    setSelectedFiles(next)
+    setFilePaths(next.map((f) => f.name))
+  }, [selectedFiles, setFilePaths])
+
+  /** 追加选择：同名文件覆盖，其余保留；超过上限只追加到 N 个 */
+  const mergeSelectedFiles = useCallback((incoming: File[]) => {
+    const next = [...selectedFiles]
+    let hitLimit = false
+    for (const file of incoming) {
+      const sameName = next.findIndex((f) => f.name === file.name)
+      if (sameName >= 0) {
+        next[sameName] = file
+        continue
+      }
+      if (next.length >= maxAttachments) {
+        hitLimit = true
+        break
+      }
+      next.push(file)
+    }
+    if (hitLimit) message.warning(t('attachmentsMax', { n: maxAttachments }))
+    if (next.length !== selectedFiles.length || next.some((f, i) => f !== selectedFiles[i])) {
+      syncSelectedFiles(next)
+    }
+  }, [selectedFiles, syncSelectedFiles, t, maxAttachments])
+
   const handleNativeFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const fileList = e.target.files;
     if (!fileList || fileList.length === 0) return;
-
-    const paths: string[] = [];
-    const imgExtensions = ['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp'];
-    let imgsHtml = '';
-
-    for (let i = 0; i < fileList.length; i++) {
-      const file = fileList[i];
-      const name = file.name;
-      const ext = name.toLowerCase().substring(name.lastIndexOf('.'));
-      // 清除旧缓存后重新缓存
-      fileUploadCache.delete(name);
-      fileUploadCache.set(name, file);
-      if (imgExtensions.includes(ext)) {
-        const url = URL.createObjectURL(file);
-        imgsHtml += `<img src="${url}" style="max-height:60px;margin:2px;border-radius:4px;" />`;
-      }
-      paths.push(name);
-    }
-
-    setFilePaths(paths);
-    setImagePreviewHtml(imgsHtml ? `<div style="display:flex;flex-wrap:wrap;">${imgsHtml}</div>` : '');
+    mergeSelectedFiles(Array.from(fileList))
     // 清空 input，保证再次选择同一文件也能触发 onChange
     e.target.value = '';
   };
@@ -1042,14 +1064,16 @@ const ChatPage: React.FC = () => {
 
   // 处理摄像头拍照
   const handleCameraCapture = useCallback((file: File) => {
-    fileUploadCache.clear();
-    fileUploadCache.set(file.name, file);
-    setFilePaths([file.name]);
-    // 生成图片预览
-    const url = URL.createObjectURL(file);
-    const imgsHtml = `<div style="display:flex;flex-wrap:wrap;"><img src="${url}" style="max-height:60px;margin:2px;border-radius:4px;" /></div>`;
-    setImagePreviewHtml(imgsHtml);
-  }, [setFilePaths]);
+    mergeSelectedFiles([file]);
+  }, [mergeSelectedFiles]);
+
+  // 非图片附件用紧凑行展示：文件名 + 类型图标 + 大小，比只显示“1 个文件”可核对
+  const docFiles = useMemo(
+    () => selectedFiles
+      .map((file, index) => ({ file, index }))
+      .filter(({ file }) => !isImageFile(file)),
+    [selectedFiles],
+  )
 
   // 提取 HTML 预览
   const extractHtmlPreview = useCallback(() => {
@@ -1533,7 +1557,7 @@ const ChatPage: React.FC = () => {
             </Tooltip>
             <Tooltip title={t('newTopic')} placement="right">
               <Button type="text" icon={<PlusOutlined />} onClick={() => {
-                setImagePreviewHtml('')
+                setSelectedFiles([])
                 setFilePaths([])
                 fileUploadCache.clear()
                 if (companionMode) useCompanionStore.getState().clearMessages()
@@ -1952,9 +1976,71 @@ const ChatPage: React.FC = () => {
         transition: 'all 0.3s ease',
       }}>
         <Space orientation="vertical" style={{ width: '100%' }} size={6}>
-          {/* 图片预览 */}
-          {imagePreviewHtml && (
-            <div dangerouslySetInnerHTML={{ __html: imagePreviewHtml }} style={{ borderBottom: '1px solid var(--border-color)', padding: '4px 0' }} />
+          {/* 附件预览：图片可直接手动旋转，兜底 EXIF 漏网/截屏方向 */}
+          {selectedFiles.some(isImageFile) && (
+            <div style={{ borderBottom: '1px solid var(--border-color)', padding: '4px 0' }}>
+              <ImageRotateList
+                files={selectedFiles}
+                onChange={syncSelectedFiles}
+                onRemove={(i) => syncSelectedFiles(selectedFiles.filter((_, j) => j !== i))}
+                previewHeight={70}
+                showNonImages={false}
+              />
+            </div>
+          )}
+
+          {/* 文档附件：文件名/类型/大小，支持单个移除 */}
+          {docFiles.length > 0 && (
+            <div style={{
+              borderBottom: '1px solid var(--border-color)',
+              padding: '4px 0',
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: 6,
+            }}>
+              {docFiles.map(({ file, index }) => (
+                <div
+                  key={`${file.name}:${file.size}:${index}`}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    maxWidth: '100%',
+                    padding: '4px 8px',
+                    border: '1px solid var(--border-color)',
+                    borderRadius: 6,
+                    background: 'var(--bg-container)',
+                  }}
+                >
+                  {getFileIcon(file.name, { fontSize: 16 })}
+                  <span
+                    title={file.name}
+                    style={{
+                      maxWidth: 260,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      fontSize: 12,
+                    }}
+                  >
+                    {file.name}
+                  </span>
+                  {formatSize(file.size) && (
+                    <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                      {formatSize(file.size)}
+                    </Typography.Text>
+                  )}
+                  <Button
+                    size="small"
+                    type="text"
+                    danger
+                    aria-label={t('delete')}
+                    icon={<DeleteOutlined />}
+                    onClick={() => syncSelectedFiles(selectedFiles.filter((_, j) => j !== index))}
+                  />
+                </div>
+              ))}
+            </div>
           )}
 
           {/* 隐藏的文件上传 input */}
@@ -2008,12 +2094,12 @@ const ChatPage: React.FC = () => {
             {filePaths.length > 0 && (
               <>
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  {t('filesCount', { count: filePaths.length })}
+                  {t('filesCountLimit', { count: filePaths.length, max: maxAttachments })}
                 </Typography.Text>
                 <Button type="link" size="small" danger icon={<DeleteOutlined />}
                   onClick={() => {
                     setFilePaths([]);
-                    setImagePreviewHtml('');
+                    setSelectedFiles([]);
                     fileUploadCache.clear();
                   }} />
               </>
@@ -2048,7 +2134,7 @@ const ChatPage: React.FC = () => {
             <div style={{ width: 1, height: 20, background: token.colorBorderSecondary, margin: '0 2px' }} />
             <Button size="small" icon={<PlusOutlined />} onClick={() => {
               // 清除图片预览和文件缓存
-              setImagePreviewHtml('')
+              setSelectedFiles([])
               setFilePaths([])
               fileUploadCache.clear()
               if (companionMode) {

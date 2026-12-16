@@ -550,7 +550,9 @@ const QuestRecordsTab: React.FC = () => {
 // ════════════════════════════════════════════
 
 const QuestBankTab: React.FC = () => {
-  const { t } = useTranslation('questions')
+  const { t, i18n } = useTranslation('questions')
+  const isEn = i18n.language?.startsWith('en')
+  const tr = (key: string, zh: string, en: string) => t(key, { defaultValue: isEn ? en : zh })
   const [questions, setQuestions] = useState<QuestBankQuestion[]>([])
   const [loading, setLoading] = useState(true)
   const [total, setTotal] = useState(0)
@@ -650,6 +652,21 @@ const QuestBankTab: React.FC = () => {
       setMediaQuestion(data)
     } catch (e: any) {
       message.error(e?.response?.data?.detail || t('uploadFailed'))
+    }
+  }
+
+  const handleRotateMedia = async (key: string, degrees: number) => {
+    if (!mediaQuestion) return
+    try {
+      await apiClient.post(`/api/quest/admin/bank/${mediaQuestion.id}/media/${key}/rotate`, { degrees }, {
+        timeout: 120000,
+      })
+      message.success(tr('imageRotated', '配图已旋转', 'Image rotated'))
+      await loadQuestions()
+      const { data } = await apiClient.get(`/api/quest/admin/bank/${mediaQuestion.id}`)
+      setMediaQuestion(data)
+    } catch (e: any) {
+      message.error(e?.response?.data?.detail || tr('rotateFail', '配图旋转失败，请重试', 'Failed to rotate image. Please retry.'))
     }
   }
 
@@ -1125,6 +1142,7 @@ const QuestBankTab: React.FC = () => {
             onGenerateImage={handleGenerateImage}
             onGenerateMedia={handleGenerateMedia}
             onUploadMedia={handleUploadMedia}
+            onRotateMedia={handleRotateMedia}
             onDeleteMedia={handleDeleteMedia}
           />
         )}

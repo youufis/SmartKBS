@@ -18,6 +18,8 @@ export interface UsageInfo {
   engine?: 'cloud' | 'local' | 'hybrid';
   /** AI 联网问答总闸（管理端 AI_WEB_SEARCH_ENABLED）：关闭时前端不出现「联网」开关 */
   web_search_enabled?: boolean;
+  /** 单次对话最多附件数（系统配置 CHAT_MAX_ATTACHMENTS） */
+  max_attachments?: number;
 }
 
 /** 获取当前用户的每日用量 */

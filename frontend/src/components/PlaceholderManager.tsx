@@ -16,10 +16,11 @@
  */
 import { useTranslation } from 'react-i18next'
 import React, { useCallback, useMemo, useState } from 'react'
-import { Card, Button, Upload, Space, Tag, Spin, Image, Empty, Alert, Typography } from 'antd'
+import { Card, Button, Upload, Space, Tag, Spin, Image, Empty, Alert, Typography, Tooltip } from 'antd'
 import { message, modalApi } from '../utils/feedback'
 import {
   UploadOutlined, ReloadOutlined, DeleteOutlined, PictureOutlined, ExclamationCircleOutlined,
+  RotateLeftOutlined, RotateRightOutlined,
 } from '@ant-design/icons'
 import SVGViewer from './SVGViewer'
 import { authedFileUrl } from '../api/client'
@@ -49,6 +50,8 @@ interface PlaceholderManagerProps {
   onGenerateMedia?: (key: string) => Promise<void>
   /** 上传图片替换占位符 */
   onUploadMedia?: (key: string, file: File) => Promise<void>
+  /** 手动旋转已上传/生成的配图（±90/180） */
+  onRotateMedia?: (key: string, degrees: number) => Promise<void>
   /** 删除配图 */
   onDeleteMedia?: (key: string) => Promise<void>
   /** 万相生图（直接为试题生成配图） */
@@ -68,12 +71,17 @@ const PlaceholderManager: React.FC<PlaceholderManagerProps> = ({
   onDeleteSVG,
   onGenerateMedia,
   onUploadMedia,
+  onRotateMedia,
   onDeleteMedia,
   onGenerateImage,
   progressText = '',
 }) => {
-  const { t } = useTranslation('exam')
+  const { t, i18n } = useTranslation('exam')
+  const { t: tc } = useTranslation('common')
+  const isEn = i18n.language?.startsWith('en')
+  const tr = (key: string, zh: string, en: string) => tc(key, { defaultValue: isEn ? en : zh })
   const [uploadingKey, setUploadingKey] = useState<string | null>(null)
+  const [rotatingKey, setRotatingKey] = useState<string | null>(null)
   const [loadingKeys, setLoadingKeys] = useState<Set<string>>(new Set())
 
   const entries = useMemo(
@@ -106,6 +114,16 @@ const PlaceholderManager: React.FC<PlaceholderManagerProps> = ({
       markLoading(key, false)
     }
   }, [onGenerateMedia])
+
+  const handleRotateMedia = useCallback(async (key: string, degrees: number) => {
+    if (!onRotateMedia) return
+    setRotatingKey(key)
+    try {
+      await onRotateMedia(key, degrees)
+    } finally {
+      setRotatingKey(null)
+    }
+  }, [onRotateMedia])
 
   const handleRetryAll = useCallback(async () => {
     if (!onGenerateMedia || retryableKeys.length === 0) return
@@ -288,6 +306,28 @@ const PlaceholderManager: React.FC<PlaceholderManagerProps> = ({
                   {t('pmUpload')}
                 </Button>
               </Upload>
+            )}
+
+            {/* 手动旋转：EXIF 自动校正漏网的图，教师自己转一下 */}
+            {onRotateMedia && url && !isMissing && !entry.inline && (
+              <>
+                <Tooltip title={tr('rotateLeft', '左转 90°', 'Rotate left 90°')}>
+                  <Button
+                    size="small"
+                    icon={<RotateLeftOutlined />}
+                    loading={rotatingKey === key}
+                    onClick={() => void handleRotateMedia(key, -90)}
+                  />
+                </Tooltip>
+                <Tooltip title={tr('rotateRight', '右转 90°', 'Rotate right 90°')}>
+                  <Button
+                    size="small"
+                    icon={<RotateRightOutlined />}
+                    loading={rotatingKey === key}
+                    onClick={() => void handleRotateMedia(key, 90)}
+                  />
+                </Tooltip>
+              </>
             )}
 
             {/* 删除：删已有图片，或把占位符重置为待配图 */}

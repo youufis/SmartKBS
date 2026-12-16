@@ -1,5 +1,8 @@
 {
   "inlineImageCount": "Inline {{count}}",
+  "imageRotated": "Image rotated",
+  "rotateFail": "Failed to rotate image. Please retry.",
+  "rotateThenExtract": "Hover an image to rotate it, then click \"Start Extract\" below.",
   "manualUploadOrDrop": "Or drop images straight into this panel",
   "dropImageOnly": "Please drop image files (jpg/png/gif/webp/bmp)",
   "manualUploadImage": "Upload image",

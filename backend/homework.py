@@ -20,6 +20,7 @@ from backend.config import DATA_DIR, STU_DIR
 from backend.utils import get_user_base_dir, path_within
 from backend.api.config_router import get_config_value
 from backend.logger import logger
+from backend.image_orientation import normalize_image_bytes
 
 # ── 默认口径（管理员可用系统配置覆盖）──
 DEFAULT_MAX_FILES = 3
@@ -155,6 +156,9 @@ def save_upload(student: str, task_id: str, seq: int, content: bytes,
     """写盘（内容寻址：同内容只存一份），返回落盘信息"""
     stem, ext = os.path.splitext(display_name)
     ext = ext.lower()
+    if file_kind(ext) == "image":
+        # 先把 EXIF 方向烘进像素，后续 VL 读到的就是正图
+        content, _rotated = normalize_image_bytes(content, label=display_name)
     sha = hashlib.sha256(content).hexdigest()
     d = student_homework_dir(student, task_id)
     d.mkdir(parents=True, exist_ok=True)

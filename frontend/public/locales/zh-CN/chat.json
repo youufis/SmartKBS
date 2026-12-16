@@ -138,6 +138,8 @@
   "summary": "摘要",
   "knowledge": "知识",
   "filesCount": "{{count}} 个文件",
+  "filesCountLimit": "{{count}} 个文件 / 最多 {{max}} 个",
+  "attachmentsMax": "最多上传 {{n}} 个附件",
   "ragTip": "开启后 AI 会从试题库和课程大纲中检索相关知识辅助回答",
   "confirmDeleteFile": "确认删除{{type}}？",
   "historyLoaded": "已载入历史对话",

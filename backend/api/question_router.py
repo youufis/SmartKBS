@@ -30,6 +30,7 @@ from backend.question_db import (
 from backend.api.dependencies import get_current_user
 from backend.auth import can_manage_html_files
 from backend.logger import logger
+from backend.image_orientation import normalize_image_bytes, rotate_image_file
 from backend.ai_budget import budget
 
 # 出题入库统一走 question_factory（校验 → 查重 → 事务插入 → 连边）
@@ -51,6 +52,7 @@ from backend.question_media import (
     normalize_media_files,
     resolve_media_path,
     url_for,
+    versioned_url,
 )
 from backend.svg_safety import extract_svg
 from backend.subject_config import get_default_subject, require_subject
@@ -3182,6 +3184,11 @@ async def _vision_extract_questions(
     MAX_IMG_ROUNDS = 3
     all_q: list[dict] = []
     notes: list[str] = []
+    # 必须放在长图切片之前：90° 的竖长截图不转正会被当成宽图，切片失效
+    file_bytes, _exif_rotated = await asyncio.to_thread(
+        normalize_image_bytes, file_bytes, label="题目提取")
+    if _exif_rotated:
+        notes.append("图片已按 EXIF 方向校正")
     slices = _slice_tall_image(file_bytes, mime_type)
     if len(slices) > 1:
         notes.append(f"长图已自动切为 {len(slices)} 片")
@@ -4521,6 +4528,8 @@ async def _read_uploaded_image(file: UploadFile) -> tuple[bytes, str]:
     if not fmt:
         raise HTTPException(status_code=400, detail="上传内容不是可识别的图片文件")
     ext = ".jpg" if fmt == "jpg" else f".{fmt}"
+    content, _rotated = await asyncio.to_thread(
+        normalize_image_bytes, content, label=file.filename or "")
     return content, ext
 
 
@@ -4751,3 +4760,51 @@ async def delete_media_for_placeholder(
 
     return {"message": "配图已删除", "placeholder_key": placeholder_key,
             "media_summary": media_summary(placeholders, remaining_files)}
+
+
+@router.post("/{question_id}/media/{placeholder_key}/rotate", summary="手动旋转配图")
+async def rotate_media_for_placeholder(
+    question_id: int,
+    placeholder_key: str,
+    request: Request,
+    payload: dict[str, Any] = Body(...),
+):
+    """把已入库的配图物理旋转 90/180/270 度。
+
+    只做“手动兜底”：自动 EXIF 校正漏掉的图，教师可以在配图管理里转一下。
+    旋转后给 URL 加 v=时间戳，绕过 question_media 的一天的浏览器缓存。
+    """
+    user = get_current_user(request)
+    username = user["username"]
+    row = await _verify_question_owner(question_id, username, user.get("role", 2))
+
+    try:
+        degrees = int(payload.get("degrees") or 0)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="旋转角度不合法")
+    if abs(degrees) not in (90, 180, 270):
+        raise HTTPException(status_code=400, detail="只支持旋转 90/180/270 度")
+
+    placeholders, media_files = _question_media_rows(row)
+    entry = next((f for f in media_files if f.get("key") == placeholder_key), None)
+    if not entry or not str(entry.get("url") or ""):
+        raise HTTPException(status_code=404, detail="该配图不存在")
+
+    old_url = str(entry["url"])
+    path = resolve_media_path(old_url, question_id)
+    if not path:
+        raise HTTPException(status_code=404, detail="配图文件不存在，可能已被清理")
+
+    ok = await asyncio.to_thread(rotate_image_file, path, degrees)
+    if not ok:
+        raise HTTPException(status_code=400, detail="旋转失败：仅支持 JPEG/PNG/WebP 静态图")
+
+    new_url = versioned_url(old_url, datetime.now().strftime("%Y%m%d%H%M%S%f"))
+    entry["url"] = new_url
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    execute_update(
+        "UPDATE question_bank SET media_files=?, updated_at=? WHERE id=?",
+        (dump_json(media_files), now, question_id),
+    )
+    return {"message": "配图已旋转", "url": new_url, "placeholder_key": placeholder_key,
+            "degrees": degrees, "media_summary": media_summary(placeholders, media_files)}

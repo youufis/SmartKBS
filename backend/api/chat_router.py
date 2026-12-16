@@ -302,6 +302,14 @@ file_summary_cache = FileSummaryCache()
 
 # ── 用量查询 ──
 
+def _max_chat_attachments() -> int:
+    """单次对话最多附件数；配置异常时回退 10，绝不让聊天入口因此不可用。"""
+    try:
+        return max(1, int(get_config_value("CHAT_MAX_ATTACHMENTS", 10) or 10))
+    except (TypeError, ValueError):
+        return 10
+
+
 @router.get("/usage")
 async def get_usage(request: Request):
     """获取当前用户的每日用量信息"""
@@ -334,6 +342,7 @@ async def get_usage(request: Request):
 
     # 联网问答总闸（前端据此决定「联网」开关是否出现）
     web_search_enabled = bool(get_config_value("AI_WEB_SEARCH_ENABLED", False))
+    max_attachments = _max_chat_attachments()
 
     if role_val == 0:
         multimodal_enabled = True   # 对话模型按约定必须支持图片（不支持时由路由回落视觉模型）
@@ -342,7 +351,7 @@ async def get_usage(request: Request):
             "multimodal_enabled": multimodal_enabled,
             "model_name": model_name, "engine": engine,
             "kb_ready": kb_ready_flag, "kb_reason": kb_reason, "chat_mode": chat_mode,
-            "web_search_enabled": web_search_enabled,
+            "web_search_enabled": web_search_enabled, "max_attachments": max_attachments,
         }
 
     multimodal_enabled = True   # 同上：不再提供开关
@@ -355,7 +364,7 @@ async def get_usage(request: Request):
         "multimodal_enabled": multimodal_enabled,
         "model_name": model_name, "engine": engine,
         "kb_ready": kb_ready_flag, "kb_reason": kb_reason, "chat_mode": chat_mode,
-        "web_search_enabled": web_search_enabled,
+        "web_search_enabled": web_search_enabled, "max_attachments": max_attachments,
     }
 
 
@@ -376,6 +385,9 @@ async def chat_stream(req: ChatRequest, request: Request):
         raise HTTPException(status_code=400, detail=f"提问内容过长（限 {_MAX_PROMPT_CHARS} 字）")
     # C2: 附件路径限定在本人上传/历史目录内
     req.file_paths = _filter_allowed_file_paths(req.file_paths, username)
+    max_attachments = _max_chat_attachments()
+    if len(req.file_paths) > max_attachments:
+        raise HTTPException(status_code=400, detail=f"单次最多携带 {max_attachments} 个附件")
 
     # AI 对话权限检查（管理员 role=0 始终可用，教师和学生按配置决定）
     if role_val != 0:

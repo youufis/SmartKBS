@@ -14,6 +14,7 @@ import {
 } from '@ant-design/icons'
 import dayjs, { type Dayjs } from 'dayjs'
 import { useTranslation } from 'react-i18next'
+import ImageRotateList from '../../components/ImageRotateList'
 import * as tasksApi from '../../api/tasks'
 import type { HomeworkFileItem } from '../../api/tasks'
 import CameraCapture from '../../components/CameraCapture'
@@ -395,17 +396,13 @@ export const HomeworkSubmitModal: React.FC<SubmitProps> = ({ task, open, onClose
 
         {picked.length > 0 && (
           <Card size="small" title={t('hwPicked')}>
-            {picked.map((f, i) => (
-              <Space key={i} style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <Text ellipsis style={{ maxWidth: 380 }}>{f.name}</Text>
-                <Space>
-                  <Text type="secondary">{fmtSize(f.size)}</Text>
-                  <Button size="small" type="text" danger icon={<DeleteOutlined />}
-                    onClick={() => setPicked(picked.filter((_, j) => j !== i))}
-                  />
-                </Space>
-              </Space>
-            ))}
+            <ImageRotateList
+              files={picked}
+              onChange={setPicked}
+              onRemove={(i) => setPicked(picked.filter((_, j) => j !== i))}
+              previewHeight={70}
+              showSize
+            />
           </Card>
         )}
 

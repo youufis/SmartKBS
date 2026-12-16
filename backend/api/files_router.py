@@ -40,6 +40,7 @@ from backend.api.config_router import get_config_value
 from backend.config import ROOT_DIR, STU_DIR
 
 from backend.api.sharing_router import is_file_bound_to_course, is_file_shared_with_user
+from backend.image_orientation import normalize_image_bytes
 
 def _lesson_running_grants_file(owner: str, res_type: str, rel_paths: list[str], username: str) -> bool:
     """授课中的课堂清单引用的文件，对学生放行（学生点清单条目直达资源）。
@@ -272,6 +273,12 @@ async def upload_temp_file(request: Request, file: UploadFile = File(...)):
         if len(content) > max_size:
 
             raise HTTPException(status_code=400, detail="文件超过大小限制")
+
+        # EXIF 方向烘进像素：否则浏览器预览正常，视觉模型看到的是横图
+        if ext in _image_exts():
+
+            content, _rotated = await run_in_threadpool(
+                normalize_image_bytes, content, label=filename)
 
         # 计算内容哈希，相同内容的文件只保存一份
 
