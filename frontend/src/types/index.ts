@@ -58,10 +58,16 @@ export interface Message {
 
 // SSE 流式数据块
 export interface SSEChunk {
-  type: 'delta' | 'done' | 'error' | 'references';
+  type: 'delta' | 'done' | 'error' | 'references' | 'web_search';
   content?: string;
   session_id?: string;
   items?: KbReference[];
+  /** web_search：searching / done */
+  status?: string;
+  /** web_search：自动判定原因码 */
+  reason?: string;
+  /** web_search done：来源条数 */
+  count?: number;
 }
 
 // 用户管理 - 用户列表项

@@ -52,7 +52,7 @@ interface ChatStore {
   currentText: string;
   filePaths: string[];
   contextEnhance: boolean;
-  webSearch: boolean;
+  webSearching: boolean;
   historyTree: TreeNode[];
   historyLoading: boolean;
   historyContent: string;
@@ -64,7 +64,6 @@ interface ChatStore {
   newTopic: () => void;
   setFilePaths: (paths: string[]) => void;
   setContextEnhance: (v: boolean) => void;
-  setWebSearch: (v: boolean) => void;
   addSystemMessage: (content: string) => void;
   loadHistoryTree: (silent?: boolean) => Promise<void>;
   loadHistoryFile: (path: string) => Promise<void>;
@@ -80,14 +79,14 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
   currentText: '',
   filePaths: [],
   contextEnhance: false,
-  webSearch: false,
+  webSearching: false,
   historyTree: [],
   historyLoading: false,
   historyContent: '',
   historyFilename: null,
 
   sendMessage: async (prompt: string) => {
-    const { sessionId, filePaths, contextEnhance, webSearch, messages } = get();
+    const { sessionId, filePaths, contextEnhance, messages } = get();
     if (!prompt.trim() && filePaths.length === 0) return;
 
     const userMsg: Message = {
@@ -103,7 +102,7 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
       timestamp: Date.now(),
     };
 
-    set({ messages: [...messages, userMsg, aiMsg], isStreaming: true, currentText: '' });
+    set({ messages: [...messages, userMsg, aiMsg], isStreaming: true, currentText: '', webSearching: false });
 
     // 发送前检查 API Key 是否已配置
     try {
@@ -182,14 +181,14 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
     };
 
     await chatStream(
-      { prompt, file_paths: serverFilePaths, session_id: sessionId, context_enhance: contextEnhance, web_search: webSearch },
+      { prompt, file_paths: serverFilePaths, session_id: sessionId, context_enhance: contextEnhance },
       (inc: string) => {
         acc += inc;
         scheduleFlush();
       },
       (newSessionId: string) => {
         flush();
-        set({ isStreaming: false, sessionId: newSessionId || null, currentText: '' });
+        set({ isStreaming: false, sessionId: newSessionId || null, currentText: '', webSearching: false });
         abortController = null;
       },
       (error: string) => {
@@ -198,12 +197,16 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
         const last = msgs[msgs.length - 1];
         if (last && last.role === 'assistant') {
           last.content = `❌ ${error}`;
-          set({ messages: [...msgs], isStreaming: false, currentText: '' });
+          set({ messages: [...msgs], isStreaming: false, currentText: '', webSearching: false });
         }
         abortController = null;
       },
       abortController.signal,
-      (items) => { kbRefs.push(...items); }
+      (items) => { kbRefs.push(...items); },
+      (status) => {
+        if (status === 'searching') set({ webSearching: true });
+        else if (status === 'done') set({ webSearching: false });
+      }
     );
   },
 
@@ -212,16 +215,15 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
       abortController.abort();
       abortController = null;
     }
-    set({ isStreaming: false });
+    set({ isStreaming: false, webSearching: false });
   },
 
   newTopic: () => {
-    set({ messages: [], sessionId: null, currentText: '', filePaths: [] });
+    set({ messages: [], sessionId: null, currentText: '', filePaths: [], webSearching: false });
   },
 
   setFilePaths: (paths: string[]) => set({ filePaths: paths }),
   setContextEnhance: (v: boolean) => set({ contextEnhance: v }),
-  setWebSearch: (v: boolean) => set({ webSearch: v }),
 
   addSystemMessage: (content: string) => {
     const msg: Message = {

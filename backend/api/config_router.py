@@ -428,9 +428,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "CHAT_IDENTITY_GUARD_ENABLED": True,  # 平台身份 system 提示：修"自报通义千问/ChatGPT"
     "CHAT_SKILL_SEGMENT_MODE": "system",  # 技能段位置：system=放进系统消息；inline=退回拼进正文
     "CHAT_META_MAX_TOKENS": 600,          # 元问题回答的输出上限（闲聊不必长）
-    # ── AI 联网问答（批次1）：总闸关闭 = 客户端开关一律无效、请求零变化（零足迹）──
-    # 生效链路：AI 对话「联网」开关 → DashScope 原生 SSE 强制检索 → 引用来源随 references 事件回传
-    "AI_WEB_SEARCH_ENABLED": False,
+    # ── AI 自动联网问答：总闸默认开启；关闭 = 请求零变化（零足迹）──
+    # 生效链路：提示词判定需要联网 → DashScope 原生 SSE 强制检索 → 引用来源随 references 事件回传
+    "AI_WEB_SEARCH_ENABLED": True,
 }
 
 

@@ -755,8 +755,22 @@ def _ws_native_origin(api_base: str) -> Optional[str]:
     return None
 
 
+def web_search_available() -> bool:
+    """当前引擎/接入地址是否具备联网检索能力（不读总闸，只看技术条件）。
+
+    与 _ws_native_stream 的硬闸保持同一口径：Ollama/本地分流开启时绝不出网；
+    只有百炼原生域名才具备结构化来源回传能力。
+    """
+    try:
+        if llm_provider.ollama_active():
+            return False
+        return _ws_native_origin(ai_api_base()) is not None
+    except Exception:
+        return False
+
+
 def _ws_map_sources(results: list) -> list[dict]:
-    """search_results -> references 条目（doc_name/title/url/source=web），按 URL 去重、上限 8 条。"""
+    """search_results -> references 条目（doc_name/title/url/source=web），按 URL 去重、上限 10 条。"""
     from urllib.parse import urlparse
     out, seen = [], set()
     for r in results or []:
@@ -781,7 +795,7 @@ def _ws_map_sources(results: list) -> list[dict]:
             "source": "web",
             "index": idx,
         })
-        if len(out) >= 8:
+        if len(out) >= 10:
             break
     return out
 
