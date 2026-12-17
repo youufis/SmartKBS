@@ -505,5 +505,12 @@
   "exportResultTip": "Download the per-student result sheet of this practice (CSV)",
   "removeQuestion": "Remove this question",
   "removeQuestionConfirm": "Remove this question from the generated set?",
-  "questionRemoved": "Question removed"
+  "questionRemoved": "Question removed",
+  "manualSort": "Manual order",
+  "manualSortHint": "Turn on to reorder practice cards by dragging the handle on the left",
+  "manualSortFilterHint": "Search/filters are active. Clear them to reorder.",
+  "dragSortHint": "Drag to reorder",
+  "saving": "Saving…",
+  "listOrderSaved": "Practice order saved",
+  "listOrderFailed": "Failed to save practice order"
 }

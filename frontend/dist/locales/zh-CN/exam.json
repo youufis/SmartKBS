@@ -711,5 +711,12 @@
   "aiSubtotal": "小计",
   "aiSupply": "题库供给",
   "aiDurationRequired": "请填写考试时长（至少 5 分钟）",
-  "aiDuplicateType": "题型重复：每种题型只能配置一行"
+  "aiDuplicateType": "题型重复：每种题型只能配置一行",
+  "manualSort": "手动排序",
+  "manualSortHint": "勾选后可用左侧把手拖动考试卡片调整顺序（一次展示全部）",
+  "dragSortHint": "拖动调整顺序",
+  "listOrderSaved": "考试顺序已保存",
+  "listOrderFailed": "考试顺序保存失败",
+  "dragSortFilterHint": "当前有搜索/筛选条件，清空筛选后才能拖动排序",
+  "dragSortTruncated": "列表最多加载 100 条（当前展示 {{shown}} / 共 {{total}} 条），请先用筛选缩小范围再排序"
 }

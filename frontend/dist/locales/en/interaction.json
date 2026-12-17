@@ -823,5 +823,11 @@
   "aiReportFailed": "Generation failed, please retry later",
   "aiReportStillRunning": "Still running in the background; reopen later to view it",
   "aiReportRegenerate": "Regenerate",
-  "aiReportExport": "Export Word"
+  "aiReportExport": "Export Word",
+  "ipSortManual": "Manual order",
+  "ipSortManualHint": "Search/filters are active. Clear them to reorder.",
+  "ipDragHint": "Drag to reorder",
+  "ipSortSaved": "Quiz order saved",
+  "ipSortFailed": "Failed to save quiz order",
+  "ipSortDefault": "Default order"
 }

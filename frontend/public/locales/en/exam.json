@@ -711,5 +711,12 @@
   "aiSubtotal": "Subtotal",
   "aiSupply": "Bank supply",
   "aiDurationRequired": "Enter the exam duration (at least 5 minutes)",
-  "aiDuplicateType": "Duplicate question type: configure each type only once"
+  "aiDuplicateType": "Duplicate question type: configure each type only once",
+  "manualSort": "Manual order",
+  "manualSortHint": "When enabled, drag the handle on the left to reorder exams (all shown at once)",
+  "dragSortHint": "Drag to reorder",
+  "listOrderSaved": "Exam order saved",
+  "listOrderFailed": "Failed to save exam order",
+  "dragSortFilterHint": "Search/filters are active. Clear them to reorder.",
+  "dragSortTruncated": "Only the first 100 exams are loaded ({{shown}} of {{total}}). Narrow the list with filters before reordering."
 }

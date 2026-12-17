@@ -13,6 +13,7 @@ import {
 } from '@ant-design/icons'
 import FormulaRenderer from '../components/FormulaRenderer'
 import { RowList } from '../components/RowList'
+import { DragSortList } from '../components/DragSortList'
 import KnowledgePointSelect, { splitKps, joinKps } from '../components/KnowledgePointSelect'
 import MediaDisplay from '../components/MediaDisplay'
 import apiClient from '../api/client'
@@ -720,13 +721,32 @@ const TeacherView: React.FC = () => {
   const loadSessions = useCallback(async () => {
     setLoadingSessions(true)
     try {
-      const { data } = await apiClient.get('/api/practice/sessions')
+      // sort=custom：手动调过顺序的排前面，没调过的仍按创建时间倒序
+      const { data } = await apiClient.get('/api/practice/sessions', { params: { sort: 'custom' } })
       setSessions(data.sessions || [])
     } catch (err) {
       reportLoadError(err, { key: 'PracticePage.loadSessions', retry: () => { void loadSessionsRef.current() } })
     } finally { setLoadingSessions(false) }
   }, [])
   useEffect(() => { loadSessionsRef.current = loadSessions }, [loadSessions])
+
+  /** 拖动排序落库：本地立即生效，失败回滚成服务端顺序 */
+  const handleReorderClassSessions = async (nextIds: Array<number | string>) => {
+    const byId = new Map(classSessions.map((s: any) => [s.id, s]))
+    const ordered = nextIds.map((id) => byId.get(Number(id))).filter(Boolean) as any[]
+    if (ordered.length !== classSessions.length) { void loadSessions(); return }
+    setSessions([...ordered, ...wrongBookAll])
+    setOrderSaving(true)
+    try {
+      await apiClient.post('/api/practice/sessions/reorder', { ids: ordered.map((s) => s.id) })
+      message.success(t('listOrderSaved'))
+    } catch (err: any) {
+      message.error(err?.response?.data?.detail || t('listOrderFailed'))
+      void loadSessions()
+    } finally {
+      setOrderSaving(false)
+    }
+  }
 
   // publish=false → 存为草稿（学生看不到），之后在列表里用「发布」开关放出去
   const publishSession = async (publish = true) => {
@@ -982,6 +1002,8 @@ const TeacherView: React.FC = () => {
   const [pKw, setPKw] = useState('')
   const [pStatus, setPStatus] = useState<'all' | 'draft' | 'active' | 'ended'>('all')
   const [pSubject, setPSubject] = useState('')
+  // 默认按教师拖出来的顺序展示；拖动排序不分页
+  const [orderSaving, setOrderSaving] = useState(false)
 
   const pSubjects = useMemo(
     () => Array.from(new Set(classSessions.map((s: any) => String(s.subject || '').trim()).filter(Boolean)))
@@ -1350,6 +1372,7 @@ const TeacherView: React.FC = () => {
             placeholder={t('subject')} value={pSubject || undefined}
             onChange={(v) => { setPSubject(v || ''); setSessionPage(1) }}
             options={pSubjects} />
+
           {(pKw || pStatus !== 'all' || pSubject) && (
             <Button size="small"
               onClick={() => { setPKw(''); setPStatus('all'); setPSubject(''); setSessionPage(1) }}>
@@ -1400,7 +1423,18 @@ const TeacherView: React.FC = () => {
                 ? (wrongBookAll.length > 0 ? t('wbNoMatch') : undefined)
                 : (classSessions.length > 0 ? t('noMatchFilter') : undefined)} />
           // 卡片列表（与随堂测验/快速投票同款）：列宽不用斤斤计较，操作图标也一定在同一行
-          : <>
+          : tab === 'sessions' && !pKw && pStatus === 'all' && !pSubject ? (
+            // 未筛选时整页展示、可直接拖动（筛选后顺序含义不明确，回落到普通分页列表）
+            <Spin spinning={orderSaving} tip={t('saving')}>
+              <DragSortList
+                items={listSessions}
+                getId={(s: any) => s.id}
+                renderItem={(s: any) => renderSessionCard(s)}
+                onReorder={handleReorderClassSessions}
+                handleHint={t('dragSortHint')}
+              />
+            </Spin>
+          ) : <>
             {pageGroups.map((g) => (
               <div key={g.key || 'all'}>
                 {/* 分组头：日期（2026-10-30）或学生姓名，右挂条数 */}

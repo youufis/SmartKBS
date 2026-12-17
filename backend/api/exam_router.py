@@ -435,6 +435,7 @@ async def list_exams(
     pending_grading: int = Query(0, description="1=仅看仍有待批改答卷的考试"),
     scope: str = Query("all", description="all/my"),
     my_status: str = Query("", description="学生专用: todo=只看我还没参加的, done=只看我已交卷的"),
+    sort: str = Query("latest", description="latest=创建时间倒序, custom=教师手动调整的顺序"),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
 ):
@@ -468,6 +469,9 @@ async def list_exams(
         params.append(f"%{keyword}%")
 
     where = " AND ".join(conditions) if conditions else "1=1"
+    # 手动排序：sort_order 有值的按它排，从没调过顺序的保持"新的在前"（NULL 排后面）
+    exam_order = ("(e.sort_order IS NULL), e.sort_order, e.created_at DESC"
+                  if sort == "custom" else "e.created_at DESC")
 
     # ── 学生特殊处理：按班级匹配教师 ──
     if role == 2:
@@ -484,7 +488,7 @@ async def list_exams(
                 (SELECT COUNT(*) FROM exam_questions eq WHERE eq.exam_id = e.id) as question_count
                 FROM exams e
                 WHERE {where}
-                ORDER BY e.created_at DESC""",
+                ORDER BY {exam_order}""",
             tuple(params),
         )
 
@@ -541,7 +545,7 @@ async def list_exams(
             all_rows = execute_query(
                 f"""SELECT e.*,
                     (SELECT COUNT(*) FROM exam_questions eq WHERE eq.exam_id = e.id) as question_count
-                    FROM exams e WHERE {where} ORDER BY e.created_at DESC""",
+                    FROM exams e WHERE {where} ORDER BY {exam_order}""",
                 tuple(params),
             )
             kept = [r for r in (all_rows or []) if pending_counts.get(int(r["id"]), 0) > 0]
@@ -560,7 +564,7 @@ async def list_exams(
                     (SELECT COUNT(*) FROM exam_questions eq WHERE eq.exam_id = e.id) as question_count
                     FROM exams e
                     WHERE {where}
-                    ORDER BY e.created_at DESC
+                    ORDER BY {exam_order}
                     LIMIT ? OFFSET ?""",
                 tuple(params) + (page_size, offset),
             )
@@ -590,6 +594,31 @@ async def list_exams(
         "page": page,
         "page_size": page_size,
     }
+
+
+class ReorderIdsRequest(BaseModel):
+    ids: list[int] = Field(default_factory=list, description="按目标顺序排列的 id")
+
+
+@router.post("/reorder", summary="手动调整考试列表顺序")
+async def reorder_exams(req: ReorderIdsRequest, request: Request):
+    user = get_current_user(request)
+    if user.get("role", 2) not in (0, 1):
+        raise HTTPException(status_code=403, detail="仅教师/管理员可调整顺序")
+    ids = [int(i) for i in req.ids]
+    if not ids:
+        return {"updated": 0}
+    if len(set(ids)) != len(ids):
+        raise HTTPException(status_code=400, detail="排序列表中存在重复 id")
+    with get_connection() as conn:
+        c = conn.cursor()
+        c.executemany(
+            "UPDATE exams SET sort_order=? WHERE id=?",
+            [(idx + 1, eid) for idx, eid in enumerate(ids)],
+        )
+        conn.commit()
+    logger.info("用户 %s 调整考试列表顺序：%s 条", user["username"], len(ids))
+    return {"updated": len(ids)}
 
 
 @router.get("/{exam_id}")

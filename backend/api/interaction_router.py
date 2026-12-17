@@ -1061,6 +1061,7 @@ async def update_question(question_id: int, req: QuestionUpdate, request: Reques
 async def list_quizzes(
     request: Request,
     status: str = Query("", description="筛选状态"),
+    sort: str = Query("latest", description="latest=创建时间倒序, custom=教师手动调整的顺序"),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
 ):
@@ -1093,6 +1094,9 @@ async def list_quizzes(
             params.append(status)
 
     where = " AND ".join(conditions) if conditions else "1=1"
+    # 手动排序：sort_order 有值的按它排，没调过的保持"新的在前"（NULL 排后面）
+    quiz_order = ("(q.sort_order IS NULL), q.sort_order, q.created_at DESC"
+                  if sort == "custom" else "q.created_at DESC")
     offset = (page - 1) * page_size
 
     if role == 2:
@@ -1105,11 +1109,12 @@ async def list_quizzes(
                       q.target_scope, q.target_grade, q.target_class, q.target_users,
                       COALESCE(u.name, u.username) AS creator_name,
                       COALESCE(q.subject, '') AS subject,
-                      COALESCE(q.knowledge_points, '') AS knowledge_points
+                      COALESCE(q.knowledge_points, '') AS knowledge_points,
+                      q.sort_order
                 FROM interaction_quizzes q
                 JOIN users u ON q.creator_username = u.username AND u.role IN (0, 1)
                 WHERE {where}
-                ORDER BY CASE WHEN q.status = 'active' THEN 0 ELSE 1 END, q.created_at DESC""",
+                ORDER BY CASE WHEN q.status = 'active' THEN 0 ELSE 1 END, {quiz_order}""",
             tuple(params),
         )
         rows = []
@@ -1134,11 +1139,12 @@ async def list_quizzes(
                         q.target_scope, q.target_grade, q.target_class, q.target_users,
                         COALESCE(u.name, u.username) AS creator_name,
                         COALESCE(q.subject, '') AS subject,
-                        COALESCE(q.knowledge_points, '') AS knowledge_points
+                        COALESCE(q.knowledge_points, '') AS knowledge_points,
+                        q.sort_order
                 FROM interaction_quizzes q
                 LEFT JOIN users u ON q.creator_username = u.username
                 WHERE {where}
-                ORDER BY q.created_at DESC LIMIT ? OFFSET ?""",
+                ORDER BY {quiz_order} LIMIT ? OFFSET ?""",
             tuple(params + [page_size, offset]),
         )
 
@@ -1194,6 +1200,28 @@ async def list_quizzes(
             q["subject"] = fallback.get(q["id"], "")
 
     return {"quizzes": quizzes}
+
+
+class ReorderIdsRequest(BaseModel):
+    ids: list[int] = []
+
+
+@router.post("/quizzes/reorder", summary="手动调整随堂测验列表顺序")
+async def reorder_quizzes(req: ReorderIdsRequest, request: Request):
+    user = get_current_user(request)
+    if user.get("role", 2) not in (0, 1):
+        raise HTTPException(status_code=403, detail="仅教师/管理员可调整顺序")
+    ids = [int(i) for i in req.ids]
+    if not ids:
+        return {"updated": 0}
+    if len(set(ids)) != len(ids):
+        raise HTTPException(status_code=400, detail="排序列表中存在重复 id")
+    execute_batch([
+        ("UPDATE interaction_quizzes SET sort_order=? WHERE id=?", (idx + 1, qid))
+        for idx, qid in enumerate(ids)
+    ])
+    logger.info("用户 %s 调整随堂测验顺序：%s 条", user["username"], len(ids))
+    return {"updated": len(ids)}
 
 
 @router.post("/quizzes/{quiz_id}/answer", summary="提交测验答案")
