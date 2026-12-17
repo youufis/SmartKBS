@@ -40,7 +40,7 @@ from backend.api.config_router import get_config_value
 from backend.config import ROOT_DIR, STU_DIR
 
 from backend.api.sharing_router import is_file_bound_to_course, is_file_shared_with_user
-from backend.image_orientation import normalize_image_bytes
+from backend.image_orientation import prepare_image_bytes
 
 def _lesson_running_grants_file(owner: str, res_type: str, rel_paths: list[str], username: str) -> bool:
     """授课中的课堂清单引用的文件，对学生放行（学生点清单条目直达资源）。
@@ -256,29 +256,46 @@ async def upload_temp_file(request: Request, file: UploadFile = File(...)):
 
     try:
 
+        is_image = ext in _image_exts()
         max_size = 10 * 1024 * 1024
 
-        if ext in get_config_value("IMAGE_EXTENSIONS", ['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.tiff', '.webp']):
+        if is_image:
 
-            max_size = 5 * 1024 * 1024
+            max_size = int(get_config_value("MAX_IMAGE_SIZE_MB", 5) or 5) * 1024 * 1024
+            # 手机原图可能 6~12MB，先收进来再转正/缩放，最终仍按 max_size 入库
+            raw_limit = max(20 * 1024 * 1024, max_size)
+
+        else:
+
+            raw_limit = max_size
 
         # M6: 先按声明大小拒绝超限文件, 不全量读入内存
 
-        if file.size is not None and file.size > max_size:
+        if file.size is not None and file.size > raw_limit:
 
             raise HTTPException(status_code=400, detail="文件超过大小限制")
 
-        content = await file.read()
+        content = await file.read(raw_limit + 1)
 
-        if len(content) > max_size:
+        if len(content) > raw_limit:
 
             raise HTTPException(status_code=400, detail="文件超过大小限制")
 
-        # EXIF 方向烘进像素：否则浏览器预览正常，视觉模型看到的是横图
-        if ext in _image_exts():
+        if is_image:
 
-            content, _rotated = await run_in_threadpool(
-                normalize_image_bytes, content, label=filename)
+            try:
+
+                content, _changed = await run_in_threadpool(
+                    prepare_image_bytes, content,
+                    max_bytes=max_size, max_edge=3000, label=filename)
+
+            except ValueError as exc:
+
+                raise HTTPException(status_code=400, detail=str(exc))
+
+            if len(content) > max_size:
+
+                raise HTTPException(status_code=400, detail="图片处理后仍超过大小限制")
 
         # 计算内容哈希，相同内容的文件只保存一份
 

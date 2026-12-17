@@ -66,6 +66,75 @@ def _encode_fixed(fixed, fmt: str, icc_profile: bytes | None = None) -> bytes | 
     return buf.getvalue() or None
 
 
+def prepare_image_bytes(
+    data: bytes, *, max_bytes: int, max_edge: int, label: str = "",
+) -> tuple[bytes, bool]:
+    """统一上传前处理：EXIF 转正；超尺寸/超体积时缩放压缩到限制内。
+
+    - 方向正确、尺寸和体积都在限制内：原样返回，不重编码；
+    - 需要处理时保持原格式，先按 ``max_edge`` 缩放，再必要时逐步缩小；
+    - 无法压到 ``max_bytes`` 以内时抛 ``ValueError``，由调用方转成 400。
+    """
+    if not data:
+        return data, False
+
+    try:
+        from PIL import Image, ImageOps
+    except Exception:
+        return data, False
+
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            fmt = (im.format or "").upper()
+            if fmt not in _SUPPORTED_FORMATS or getattr(im, "n_frames", 1) > 1:
+                return data, False
+
+            try:
+                orientation = int(im.getexif().get(_ORIENTATION_TAG, 1) or 1)
+            except (TypeError, ValueError):
+                orientation = 1
+
+            needs = (orientation in _VALID_ORIENTATIONS
+                     or (max_edge > 0 and max(im.size) > max_edge)
+                     or len(data) > max_bytes)
+            if not needs:
+                return data, False
+
+            fixed = ImageOps.exif_transpose(im)
+            if max_edge > 0 and max(fixed.size) > max_edge:
+                fixed.thumbnail((max_edge, max_edge), Image.LANCZOS)
+
+            icc = im.info.get("icc_profile")
+            for _ in range(8):
+                out = _encode_fixed(fixed, fmt, icc)
+                if out and len(out) <= max_bytes:
+                    logger.info(
+                        "图片已准备%s: %s -> %s, %d 字节 -> %d 字节",
+                        f" ({label})" if label else "",
+                        im.size,
+                        fixed.size,
+                        len(data),
+                        len(out),
+                    )
+                    return out, True
+                if max(fixed.size) <= 400:
+                    break
+                fixed = fixed.resize(
+                    (max(1, int(fixed.width * 0.85)), max(1, int(fixed.height * 0.85))),
+                    Image.LANCZOS,
+                )
+            raise ValueError(f"图片处理后仍超过 {max_bytes // (1024 * 1024)}MB")
+    except ValueError:
+        raise
+    except Exception as exc:
+        logger.warning(
+            "图片准备失败%s，保留原图: %s",
+            f" ({label})" if label else "",
+            exc,
+        )
+        return data, False
+
+
 def normalize_image_bytes(data: bytes, *, label: str = "") -> tuple[bytes, bool]:
     """把 EXIF 方向烘进像素，返回 ``(bytes, 是否发生旋转)``。
 

@@ -36,6 +36,7 @@ from backend.database import (
     execute_query, execute_query_dict, execute_insert_update, get_connection,
 )
 from backend import homework
+from backend.image_orientation import prepare_image_bytes
 from backend.logger import logger
 from backend.ai_budget import budget
 
@@ -2499,16 +2500,34 @@ async def submit_task_files(task_id: str, request: Request,
                 raise HTTPException(
                     status_code=400,
                     detail=f"{display}：该作业只收 {'、'.join(sorted(allowed))}")
+            is_image = homework.file_kind(ext) == "image"
+            raw_limit = max(20 * 1024 * 1024, max_bytes) if is_image else max_bytes
+            if up.size is not None and up.size > raw_limit:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"{display}：{'原图超过 20MB，请压缩后重传' if is_image and raw_limit > max_bytes else f'超过单文件上限 {homework.task_max_file_mb(task)}MB'}")
             content = await up.read()
             if not content:
                 raise HTTPException(status_code=400, detail=f"{display}：空文件")
-            if len(content) > max_bytes:
+            if len(content) > raw_limit:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"{display}：超过单文件上限 {homework.task_max_file_mb(task)}MB")
+                    detail=f"{display}：{'原图超过 20MB，请压缩后重传' if is_image and raw_limit > max_bytes else f'超过单文件上限 {homework.task_max_file_mb(task)}MB'}")
             if not homework.sniff_ok(ext, content):
                 raise HTTPException(status_code=400,
                                     detail=f"{display}：文件内容与扩展名不符，已拒绝")
+
+            if is_image:
+                try:
+                    content, _changed = await asyncio.to_thread(
+                        prepare_image_bytes, content,
+                        max_bytes=max_bytes, max_edge=0, label=display)
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=f"{display}：{exc}")
+                if len(content) > max_bytes:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"{display}：图片处理后仍超过 {homework.task_max_file_mb(task)}MB")
 
             info = homework.save_upload(username, task_id, seq, content, display)
             written.append(info["abs_path"])

@@ -290,8 +290,12 @@ export const HomeworkSubmitModal: React.FC<SubmitProps> = ({ task, open, onClose
         message.error(`${f.name}: ${t('hwErrExt')}（${allowed.join('、')}）`)
         return false
       }
-      if (f.size > maxMb * 1024 * 1024) {
-        message.error(`${f.name}: ${t('hwErrSize', { mb: maxMb })}`)
+      const isImage = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp'].includes(ext)
+      const rawLimitMb = isImage ? Math.max(20, maxMb) : maxMb
+      if (f.size > rawLimitMb * 1024 * 1024) {
+        message.error(`${f.name}: ${isImage
+          ? t('hwErrImageSize', { mb: rawLimitMb })
+          : t('hwErrSize', { mb: maxMb })}`)
         return false
       }
       next.push(f)
