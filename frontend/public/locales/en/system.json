@@ -1458,6 +1458,7 @@
   "hwPicked": "Ready to upload",
   "hwErrExt": "Unsupported file type",
   "hwErrSize": "Exceeds the {{mb}}MB limit",
+  "hwErrImageSize": "Original image is limited to {{mb}}MB; it will be compressed before submission",
   "hwErrCount": "At most {{n}} files per submission",
   "hwPickFirst": "Choose files first",
   "hwSubmitNow": "Submit",

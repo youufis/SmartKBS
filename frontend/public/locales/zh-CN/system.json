@@ -1458,6 +1458,7 @@
   "hwPicked": "待上传",
   "hwErrExt": "不支持的文件类型",
   "hwErrSize": "超过单文件上限 {{mb}}MB",
+  "hwErrImageSize": "原图最多 {{mb}}MB，系统会自动压缩后再提交",
   "hwErrCount": "一次最多提交 {{n}} 个文件",
   "hwPickFirst": "请先选择要提交的文件",
   "hwSubmitNow": "提交作业",

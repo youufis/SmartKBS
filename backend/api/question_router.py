@@ -30,7 +30,7 @@ from backend.question_db import (
 from backend.api.dependencies import get_current_user
 from backend.auth import can_manage_html_files
 from backend.logger import logger
-from backend.image_orientation import normalize_image_bytes, rotate_image_file
+from backend.image_orientation import normalize_image_bytes, prepare_image_bytes, rotate_image_file
 from backend.ai_budget import budget
 
 # 出题入库统一走 question_factory（校验 → 查重 → 事务插入 → 连边）
@@ -3296,6 +3296,12 @@ async def extract_questions_from_image(
     _fmt = _sniff_image_format(file_bytes)
     if not _fmt:
         raise HTTPException(status_code=400, detail="上传内容不是可识别的图片文件")
+    try:
+        file_bytes, _changed = await asyncio.to_thread(
+            prepare_image_bytes, file_bytes,
+            max_bytes=10 * 1024 * 1024, max_edge=0, label="题目提取")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     # MIME 按真实格式定, 不信扩展名
     _fmt_mime = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png",
                  "gif": "image/gif", "webp": "image/webp", "bmp": "image/bmp"}

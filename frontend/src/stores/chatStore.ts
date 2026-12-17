@@ -8,31 +8,37 @@ import apiClient from '../api/client';
 import { promoteChatAssets } from '../api/files';
 import { buildAttachmentsComment } from '../utils/chatAttachments';
 
-/** 上传文件列表到服务器，返回服务器端路径数组 */
-async function uploadFiles(filePaths: string[]): Promise<{ path: string; name: string }[]> {
-  const results: { path: string; name: string }[] = [];
+interface UploadBatch {
+  uploaded: { path: string; name: string }[];
+  failed: { name: string; detail: string }[];
+}
+
+/** 上传文件列表到服务器；失败的附件不再静默丢弃 */
+async function uploadFiles(filePaths: string[]): Promise<UploadBatch> {
+  const uploaded: { path: string; name: string }[] = [];
+  const failed: { name: string; detail: string }[] = [];
   for (const fp of filePaths) {
     // filePaths 可能是浏览器 File 对象的 name 或临时路径
     // 尝试通过已保存的 fileMap 获取 File 对象
+    const fileObj = fileUploadCache.get(fp);
+    const name = fileObj?.name || fp;
+    if (!fileObj) {
+      failed.push({ name, detail: '附件已失效，请重新选择' });
+      continue;
+    }
     try {
       const formData = new FormData();
-      // 如果是 File 对象路径，尝试从缓存获取
-      const fileObj = fileUploadCache.get(fp);
-      if (fileObj) {
-        formData.append('file', fileObj, fileObj.name);
-      } else {
-        // 没有 File 对象，跳过
-        continue;
-      }
+      formData.append('file', fileObj, fileObj.name);
       const { data } = await apiClient.post('/api/files/upload-temp', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
-      if (data.path) results.push({ path: data.path, name: fileObj.name || fp });
-    } catch (e) {
-      console.error('文件上传失败:', fp, e);
+      if (data.path) uploaded.push({ path: data.path, name });
+      else failed.push({ name, detail: '服务端未返回文件路径' });
+    } catch (e: any) {
+      failed.push({ name, detail: e?.response?.data?.detail || e?.message || '上传失败' });
     }
   }
-  return results;
+  return { uploaded, failed };
 }
 
 /** 文件上传缓存：文件名 -> File 对象 */
@@ -120,7 +126,16 @@ export const useChatStore = create<ChatStore>()((set, get) => ({
     let serverFilePaths: string[] = [];
     let attachments: ChatAttachment[] = [];
     if (filePaths.length > 0) {
-      const uploaded = await uploadFiles(filePaths);
+      const { uploaded, failed } = await uploadFiles(filePaths);
+      if (failed.length) {
+        const detail = failed.map((f) => `${f.name}: ${f.detail}`).join('；');
+        const msgs = get().messages;
+        const last = msgs[msgs.length - 1];
+        if (last && last.role === 'assistant') last.content = `❌ 附件上传失败：${detail}`;
+        set({ messages: [...msgs], isStreaming: false, currentText: '' });
+        abortController = null;
+        return;
+      }
       if (uploaded.length) {
         try {
           const promoted = await promoteChatAssets(uploaded.map((u) => ({ path: u.path, name: u.name })));
