@@ -46,11 +46,19 @@ _GREETING_EXACT: frozenset[str] = frozenset({
     "测试", "test", "testing", "随便", "不知道",
 })
 
-# ── 闲聊但只需"如实说明做不到"的请求：不检索、也不套讲稿模板 ──
-_OFF_PLATFORM: tuple[str, ...] = (
-    r"今天(天气|气温)|天气(怎么样|如何)|现在几点|今天(几号|星期几|周几)",
+# ── 平台外请求：实时信息类允许联网兜底；纯闲聊类直接拒绝 ──
+# 注意：这里只负责"是不是平台外"，不判断"该不该联网"；联网路由在 web_need.py。
+_REALTIME_REQUESTS: tuple[str, ...] = (
+    r"今天.{0,8}(天气|气温|几号|日期|星期几|周几)",
+    r"明天.{0,8}(天气|气温)",
+    r"现在(几点|时间)|天气(怎么样|如何|预报)",
+)
+_CHITCHAT_REQUESTS: tuple[str, ...] = (
     r"讲(个|一个)?笑话|说(个|一个)?笑话|来(个|段)(相声|故事)",
     r"(帮我)?(点|叫|下)(外卖|单)|发(个)?红包",
+    # 只认整句寒暄，避免把「最近怎么提高数学成绩」误判成闲聊
+    r"^最近(怎么样|过得怎么样|过得好吗|好吗)[呀啊吧呢]*$",
+    r"^过得怎么样[呀啊吧呢]*$",
 )
 
 # 元问题允许的最大长度：超长句里的"你是谁"多半是材料内容，仍交给检索
@@ -83,9 +91,12 @@ def is_meta_question(text: str) -> Optional[str]:
     for rx in _META_PATTERNS:
         if re.search(rx, norm):
             return "身份/能力询问"
-    for rx in _OFF_PLATFORM:
+    for rx in _REALTIME_REQUESTS:
         if re.search(rx, norm):
-            return "平台外请求"
+            return "平台外-实时"
+    for rx in _CHITCHAT_REQUESTS:
+        if re.search(rx, norm):
+            return "平台外-闲聊"
     return None
 
 

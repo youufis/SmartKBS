@@ -8,7 +8,7 @@
 >
 > - 🏠 **Entry · Home and To-Dos** — dual-layout role-aware dashboard (auto-rotation / manual pin), student task list (multi-facet filters · views · focus mode), always-visible lesson checklist, global platform guide (Kai · colloquial search · permission notes · one-click jump)
 > - 🧑‍🏫 **Teach · Teaching and Resources** — course syllabus (five-level tree · three view modes · role-aware knowledge-point resources), AI lesson cast, AI podcast, AI interactive classroom (OpenMAIC cloud engine · multi-agent lessons · lesson materials · cloud import), AI teaching assistant (teaching snapshot), smart question bank (generate / extract / manual entry / id link · reference links · cross-subject formula and chemical-equation rendering · unified long-stem and option layout · list thumbnails · adaptive previews · filter / hand-picked Word export), deterministic figure rendering (function graphs / charts / geometry · manual rotation) with tag maintenance, online exams (AI exam creation · pre-publish checklist · zero-attempt unpublish · per-student question & option shuffling · drag-to-reorder list), paper composing with Word export (native formulas, no dropped questions), AI resource recommendations, AI-generated HTML resources (2D canvas / 3D interactive scenes), resource centre and management (tree table · filters · bulk delete), file centre (bulk delete), local library (standalone knowledge base · AI summary & tags)
-> - 🎓 **Learn · Learning and Practice** — AI knowledge Q&A (attachment append · auto image orientation & compression), AI learning companion (profile · memory · care · attachment append), explore canvas (AI-powered infinite canvas), course exercises, targeted practice (question mix · bank picking · AI-graded subjective answers · roster reminders · drag-to-reorder list), wrong-answer review, daily picks and trending news, code practice
+> - 🎓 **Learn · Learning and Practice** — AI knowledge Q&A (prompt-based auto web search · attachment append · auto image orientation & compression), AI learning companion (profile · memory · care · attachment append), explore canvas (AI-powered infinite canvas), course exercises, targeted practice (question mix · bank picking · AI-graded subjective answers · roster reminders · drag-to-reorder list), wrong-answer review, daily picks and trending news, code practice
 > - 🎪 **Practise · Classroom Activities** — class quiz (AI-graded subjective answers · manual re-grading · pick from question bank · drag-to-reorder list), classroom voting, question management, class drill (presentation view), class ladder, buzzer rounds, group discussions, collaborative whiteboard, smart roll call and attendance, knowledge quests, assignments (chat / files · auto image orientation & compression · auto-grade on submission · top-up / forced regrade · expected roster & reminders), lesson checklist (four states · modal editor · evidence-based completion · AI checkpoints · scores · progress matrix)
 > - 📊 **Assess · Analytics and Motivation** — AI learning analytics, AI class summary (all activities), AI class reports (participation / supervision / resources), teaching briefing, progress and activity monitoring, data export, growth portfolio and the AI portrait, hall of glory (AI citations), plus 12-level titles, achievement badges and the automatic points engine
 > - ⚙️ **Manage · System Management** — users and permissions (CSV import in seconds · grade promotion & graduation archive by class of), announcements, notification centre (AI summary), AI skill management, system configuration (cloud/local dual engine + briefing policy + log rotation + chat attachment limit), online incremental upgrade, multi-theme appearance
@@ -40,6 +40,7 @@
 > - 🖥 **Class drill**: presentation view with larger type, adjustable font size and true fullscreen
 > - 🤖 **Assignments**: auto-grading on submit, grade-pending / force regrade, list and settings
 > - 🤖 **AI exams & content**: AI exam creation and composing, class reports, notification and library summaries
+> - 🌐 **AI web Q&A**: decides from the prompt when fresh web information is needed, with source links; master switch on by default and switchable off
 > - 📝 **Targeted practice**: 3:1 type preset or free mix, bank-based picking
 > - 🧲 **List ordering**: exam, practice and class-quiz lists can be dragged into any order; the order is stored and survives refresh
 > - 📄 **Question import & export**: Word / PDF formulas and figures, three Word export layouts
@@ -53,7 +54,7 @@
 > - 🔔 **Notifications**: class-checklist notification label completed
 > - 🏷 **Brand & performance**: SmartKBS naming unified, hot paths decoupled and indexed
 >
-> 🔄 **Upgrade notes**: desktop installs over the previous version with data preserved; the lesson checklist now uses four states with a 30-day make-up window; HTML / files no longer complete on open; retakes keep the best score; chat attachments default to 10 per message with a configurable limit.
+> 🔄 **Upgrade notes**: desktop installs over the previous version with data preserved; the lesson checklist now uses four states with a 30-day make-up window; HTML / files no longer complete on open; retakes keep the best score; chat attachments default to 10 per message with a configurable limit; AI chat now decides web search from the prompt, with the master switch on by default and switchable off.
 
 ---
 
@@ -77,7 +78,7 @@ Uploads are handled the same way everywhere: knowledge Q&A, homework submission,
 
 **Subject-agnostic by configuration, stages built in.** Subject lists, grades, classes, question types, titles, AI models and prompt templates all come from configuration; switching the course system means changing configuration, not code. Subject display order can also be dragged directly in the Curriculum sidebar (admins only, applies school-wide). The platform itself started from a single "Artificial Intelligence" course and was later generalised into a multi-subject layout — "zero subject hard-coding" is a delivered fact, not a slogan. Three stages are preset — primary, junior secondary and senior secondary — with 12 grades from Grade 1 to Senior 3. A teacher can hold a multi-grade teaching scope such as `高一|高二` (Senior 1 | Senior 2), and all reads and writes are confined to that scope; courses, exercise submission and resource sharing open on the grade intersection.
 
-**Three-tier retrieval, dual engines.** AI goes through a single invocation service: it first queries the cloud Bailian knowledge base, falls back to the local library on a miss, and only then calls the model directly — three tiers, degrading step by step, with citations attached to answers. Generation can run on the cloud (DashScope / DeepSeek) or on local Ollama, switchable across cloud / hybrid / local tiers; whether retrieval runs — and whether traffic leaves the network — is controlled by independent switches, so the two dimensions do not affect each other. Every teacher-facing AI page shows the current model, whether it is cloud or local, and why it degraded — who is answering and whether sources were consulted is visible at a glance; students do not see it.
+**Three-tier retrieval, dual engines.** AI goes through a single invocation service: it first queries the cloud Bailian knowledge base, falls back to the local library on a miss, and only then calls the model directly — three tiers, degrading step by step, with citations attached to answers. Generation can run on the cloud (DashScope / DeepSeek) or on local Ollama, switchable across cloud / hybrid / local tiers; whether web search runs is decided from the prompt (the master switch can disable it), while retrieval and generation remain independent. Every teacher-facing AI page shows the current model, whether it is cloud or local, and why it degraded — who is answering and whether sources were consulted is visible at a glance; students do not see it.
 
 | Operating combination | Generation | Retrieval | Typical scenario |
 | --- | --- | --- | --- |
@@ -90,7 +91,7 @@ Uploads are handled the same way everywhere: knowledge Q&A, homework submission,
 | Feature scale | 54 feature areas across six chapters under five main lines (including the entry aggregation layer), 60+ features |
 | Stages and grades | Primary / junior secondary / senior secondary; 12 preset grades (Grade 1 to Senior 3) |
 | Subject constraint | Zero subject hard-coding: subjects, question types, titles and prompts are all configuration |
-| AI capability | 3-tier retrieval fallback; cloud / hybrid / local engine tiers |
+| AI capability | 3-tier retrieval fallback; cloud / hybrid / local engine tiers; prompt-based auto web search |
 | Motivation | 12-level titles + achievement badges + automatic points engine |
 | Data storage | 3 SQLite databases + local directories; fully offline capable |
 | Roles | Student / teacher / admin, each with its own AI |
@@ -157,7 +158,7 @@ The six chapters map one-to-one onto the tracks listed in the preface (🏠 Entr
 | --- | --- | --- | :---: |
 | 🏠 Entry | [Home and To-Dos](#ch-home) | Dual-layout role-aware dashboard (auto-rotation / manual pin), aggregated student to-dos | 2 |
 | 🧑‍🏫 Teach | [Teaching and Resources](#ch-teach) | Course syllabus (drag-to-order subjects and courses · role-aware knowledge-point resources), AI lesson cast, AI interactive classroom (OpenMAIC cloud engine · materials · cloud import · archive export), AI podcast, AI teaching assistant (teaching snapshot · structured output), question bank management (generate / image extraction / Word·PDF import / manual entry / id link · reference links · cross-subject formulas · unified long-stem and option layout · list thumbnails · figure management · manual rotation) and tag maintenance (with recycle bin), exam publishing (AI exam creation · per-student shuffling · pre-publish checklist), smart paper generation and Word export (with figures), AI teaching resource recommendations, AI-generated HTML resources (2D / 3D scenes), resource centre, resource management (tree table · filters · bulk delete · in-app preview), file centre (bulk delete · in-app preview), local library (AI summary & tags) | 14 |
-| 🎓 Learn | [Learning and Practice](#ch-learn) | AI chat (attachment append · auto image orientation & compression), AI companion (profile · long-term memory · care · attachment append), explore canvas, course exercises, targeted practice (question mix / bank picking), wrong-answer review, daily picks and news, code practice | 8 |
+| 🎓 Learn | [Learning and Practice](#ch-learn) | AI chat (prompt-based auto web search · attachment append · auto image orientation & compression), AI companion (profile · long-term memory · care · attachment append), explore canvas, course exercises, targeted practice (question mix / bank picking), wrong-answer review, daily picks and news, code practice | 8 |
 | 🎪 Practise | [Classroom Activities](#ch-practice) | Class quiz, voting, questions, class drill (presentation view), class ladder, buzzer rounds, discussions, whiteboard, attendance and roll call, assignments (chat / files · auto image orientation & compression · auto-grade on submission · top-up / forced regrade), knowledge quests, lesson checklist (four states · modal editor · evidence-based completion · AI checkpoints · scores · progress) | 10 |
 | 📊 Assess | [Analytics and Motivation](#ch-assess) | Learning analytics, class summary (all activities), AI class reports (participation / supervision / resources), teaching briefing, progress, activity monitoring, view tracking, exports, points, classroom points, hall of glory (AI citations), growth portfolio, My portrait | 12 |
 | ⚙️ Manage | [System Management](#ch-manage) | Users (incl. grade promotion & graduation archive by class of), announcements, configuration (cloud/local dual engine · external engine plugins · chat attachment limit), skills, notifications (AI summary), upgrade, about, other services | 8 |
@@ -1338,6 +1339,7 @@ Current version **9.4.0**. Merged into an outline by feature; per-commit detail 
 - 🖥 **Class drill**: presentation view with larger type, adjustable font size and true fullscreen
 - 🤖 **Assignments**: auto-grading on submit, grade-pending / force regrade, list and settings
 - 🤖 **AI exams & content**: AI exam creation and composing, class reports, notification and library summaries
+- 🌐 **AI web Q&A**: decides from the prompt when fresh web information is needed, with source links; master switch on by default and switchable off
 - 📝 **Targeted practice**: 3:1 type preset or free mix, bank-based picking
 - 📄 **Question import & export**: Word / PDF formulas and figures, three Word export layouts
 - ⚡ **Question bank**: paging and thumbnails, reference deep links, unified long-stem and formula rendering
@@ -1363,7 +1365,6 @@ Current version **9.4.0**. Merged into an outline by feature; per-commit detail 
 - 📊 **Analytics & motivation**: learning analytics, class summary, teaching briefing, activity monitor, growth portfolio, points / titles / badges
 - 🖥 **AI & engines**: cloud / hybrid / local engines, streaming, TTS / ASR / image generation, knowledge retrieval
 - 🧊 **3D interactive resources**: 2D / 3D lab scenes with fixed page skeleton and AI-filled scenes, offline capable
-- 🌐 **AI web search**: opt-in search with source links, off by default with zero footprint
 - 🎓 **Grade promotion & graduation archive**: class-pair migration, per-run rollback, archive by cohort
 - 🏫 **Interactive classroom plugin**: OpenMAIC cloud engine, off by default
 - 📚 **Local library & AI chain**: standalone local library; cloud KB → local library → LLM unified chain

@@ -48,7 +48,7 @@ class ChatRequest(BaseModel):
     context_enhance: bool = False
     use_agent: bool = False  # 已废弃（智能体链路已移除）；保留字段仅为兼容旧前端
     rag_enabled: bool = False  # 「知识」开关：开启后从试题库/课程大纲检索相关知识辅助回答
-    web_search: bool = False  # 「联网」开关：需管理端 AI_WEB_SEARCH_ENABLED 打开才生效；生效时走 DashScope 联网检索并回传来源
+    web_search: bool = False  # 已废弃：仅旧客户端兼容；true=强制联网，false/缺省=按提示词自动判定
 
 
 # ── 附件路径白名单（C2）──
@@ -340,8 +340,8 @@ async def get_usage(request: Request):
     model_name = (llm_provider.ollama_model_for("chat") if _gen_local
                   else get_config_value("MODEL_NAME", DEFAULT_CHAT_MODEL))
 
-    # 联网问答总闸（前端据此决定「联网」开关是否出现）
-    web_search_enabled = bool(get_config_value("AI_WEB_SEARCH_ENABLED", False))
+    # 联网问答总闸（默认开；新前端不再显示用户开关，仅旧客户端/诊断使用）
+    web_search_enabled = bool(get_config_value("AI_WEB_SEARCH_ENABLED", True))
     max_attachments = _max_chat_attachments()
 
     if role_val == 0:
@@ -417,6 +417,22 @@ async def chat_stream(req: ChatRequest, request: Request):
             media_type="text/event-stream"
         )
 
+    # ── 联网自动判定：只看当前提示词，不看历史/KB/画像 ──
+    from backend.api.ai_service import web_search_available
+    from backend import web_need as _web_need
+    master_on = bool(get_config_value("AI_WEB_SEARCH_ENABLED", True))
+    web_need_flag, web_reason = False, "master_off"
+    if master_on:
+        web_need_flag, web_reason = _web_need.decide(
+            req.prompt, has_files=bool(req.file_paths), available=web_search_available(),
+        )
+        # 旧桌面端兼容：true 视为强制联网；false/缺省不再抑制自动判定
+        if req.web_search and not req.file_paths and web_reason not in (
+                "meta", "meta_ability", "user_off", "engine_unavailable"):
+            web_need_flag, web_reason = True, "legacy_force"
+    logger.info(f"[联网自动] user={username} need={web_need_flag} reason={web_reason} "
+                f"prompt={(req.prompt or '')[:80]}")
+
     # 用 StreaminingResponse 包装同步生成器（FastAPI 自动在线程池运行）
     return StreamingResponse(
         _chat_event_generator(
@@ -427,7 +443,8 @@ async def chat_stream(req: ChatRequest, request: Request):
             context_enhance=req.context_enhance,
             use_agent=req.use_agent,
             rag_enabled=req.rag_enabled,
-            web_search=req.web_search,
+            web_search=web_need_flag,
+            web_search_reason=web_reason,
             memory_prompt=req.prompt,
             award_chat_title="AI 对话",
         ),
@@ -442,6 +459,7 @@ def _chat_event_generator(
     use_agent: bool = True,
     rag_enabled: bool = False,
     web_search: bool = False,
+    web_search_reason: str = "",
     memory_prompt: Optional[str] = None,
     scene: str = "chat",
     award_chat_title: str = "",
@@ -471,8 +489,8 @@ def _chat_event_generator(
     _mode = _mode_cfg()["mode"]
     use_agent = False  # 智能体链路已移除：对话生成直连，检索由下方 RAG 段完成
     rag_enabled = (_mode in ("kb_direct", "kb_local"))
-    # 联网开关：客户端可带，但只有管理端总闸打开才生效（关闭态零足迹：不改请求、不出增量）
-    web_search = bool(web_search) and bool(get_config_value("AI_WEB_SEARCH_ENABLED", False))
+    # 联网总闸默认开；关闭态零足迹：不改请求、不出增量
+    web_search = bool(web_search) and bool(get_config_value("AI_WEB_SEARCH_ENABLED", True))
 
     try:
         # ── V8.6.1 对话分层组稿 ──
@@ -492,6 +510,13 @@ def _chat_event_generator(
         else:
             enhanced_prompt = enhance_prompt_with_user_context(prompt, user_payload)
         valid_file_paths = [fp for fp in file_paths if fp and os.path.exists(fp)]
+
+        # ── 联网自动（判定结果由 chat_stream 按提示词给出）──
+        web_active = bool(web_search and scene == "chat" and not valid_file_paths)
+        if meta_reason and meta_reason != "平台外-实时":
+            web_active = False
+        if web_active:
+            yield f"data: {json.dumps({'type': 'web_search', 'status': 'searching', 'reason': web_search_reason or 'auto'}, ensure_ascii=False)}\n\n"
 
         # ── V6.7 RAG 增强：由「知识」开关(rag_enabled)控制 ──
         chat_kb_takeover = False  # 知识开关+云端就绪：本次走「直连+知识库」，可关思考链提速
@@ -588,7 +613,7 @@ def _chat_event_generator(
                 enhanced_prompt,
                 username=username, user_payload=user_payload,
                 kb_context=kb_context, skill_segment=skill_segment,
-                meta_reason=meta_reason,
+                meta_reason=meta_reason, web_search=web_active,
             )
             # 附件摘要/文件分支仍需要一个"含身份"的单条文本，这里给检索模式与
             # 多模态路径准备合并版（它们各自的 messages 结构不支持独立 system）。
@@ -693,10 +718,11 @@ def _chat_event_generator(
                                                 enable_thinking=False if (chat_kb_takeover or meta_reason) else None,
                                                 system=system_text or None,
                                                 max_tokens=_meta_max_tokens(meta_reason),
-                                                web_search=web_search and not meta_reason):
+                                                web_search=web_active):
                     # 联网来源（原生 SSE 末帧携带）：复用 references 事件协议下发
                     _srcs = chunk.get("sources")
                     if _srcs:
+                        yield f"data: {json.dumps({'type': 'web_search', 'status': 'done', 'count': len(_srcs), 'reason': web_search_reason or 'auto'}, ensure_ascii=False)}\n\n"
                         yield f"data: {json.dumps({'type': 'references', 'items': _srcs}, ensure_ascii=False)}\n\n"
                     _full = chunk["text"]
                     # 增量推送：仅发送相对上一帧的新增片段（回退切换等场景下前缀不匹配时整段补发）

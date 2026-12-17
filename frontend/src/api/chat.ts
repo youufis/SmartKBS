@@ -16,7 +16,7 @@ export interface UsageInfo {
   chat_mode?: 'llm' | 'kb' | 'kb_local';
   /** 直连大模型时实际应答的引擎：cloud=百炼，local=Ollama，hybrid=本地优先（故障回落云端） */
   engine?: 'cloud' | 'local' | 'hybrid';
-  /** AI 联网问答总闸（管理端 AI_WEB_SEARCH_ENABLED）：关闭时前端不出现「联网」开关 */
+  /** AI 联网问答总闸（默认开启）：新前端不显示用户开关，保留给旧客户端/诊断 */
   web_search_enabled?: boolean;
   /** 单次对话最多附件数（系统配置 CHAT_MAX_ATTACHMENTS） */
   max_attachments?: number;
@@ -53,7 +53,7 @@ export interface ChatParams {
   file_paths?: string[];
   session_id?: string | null;
   context_enhance?: boolean;
-  /** 「联网」开关：需管理端总闸打开后服务端才受理；关闭态服务端直接忽略 */
+  /** 已废弃：旧客户端兼容；true=强制联网，false/缺省=按提示词自动判定 */
   web_search?: boolean;
   // V6.9：use_agent / rag_enabled 已废弃——聊天链路由系统配置全局裁决，服务端忽略客户端值
 }
@@ -68,7 +68,8 @@ export async function chatStream(
   onDone: (sessionId: string) => void,
   onError: (error: string) => void,
   signal?: AbortSignal,
-  onReferences?: (items: KbReference[]) => void
+  onReferences?: (items: KbReference[]) => void,
+  onWebSearch?: (status: string, reason: string, count?: number) => void
 ): Promise<void> {
   const token = localStorage.getItem('smartkb_token');
 
@@ -122,6 +123,9 @@ export async function chatStream(
                 break;
               case 'references':
                 onReferences?.(data.items || []);
+                break;
+              case 'web_search':
+                onWebSearch?.(data.status || '', data.reason || '', data.count);
                 break;
             }
           } catch {
