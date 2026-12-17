@@ -27,10 +27,18 @@ export async function listExams(params?: {
   /** 学生端：todo = 只看我还没参加的，done = 只看我已交卷的（服务端在分页前过滤） */
   my_status?: 'todo' | 'done';
   scope?: string;
+  /** latest=创建时间倒序（默认）；custom=教师手动调整过的顺序 */
+  sort?: 'latest' | 'custom';
   page?: number;
   page_size?: number;
 }): Promise<ExamListResponse> {
   const { data } = await apiClient.get('/api/exams', { params });
+  return data;
+}
+
+/** 手动调整考试列表顺序（教师/管理员；ids 为目标顺序） */
+export async function reorderExams(ids: number[]): Promise<{ updated: number }> {
+  const { data } = await apiClient.post('/api/exams/reorder', { ids });
   return data;
 }
 

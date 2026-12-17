@@ -35,6 +35,7 @@ import { confirmUnanswered, unansweredIndexes } from '../utils/submitGuard'
 import AnswerNav from '../components/AnswerNav'
 import { draftKey, loadDraft, clearDraft, useDebouncedDraft, countAnswered } from '../utils/answerDraft'
 import { RowList } from '../components/RowList'
+import { DragSortList } from '../components/DragSortList'
 import { toPercent, toPercentInt, percentStatus, percentColor, percentLevelKey } from '../utils/score'
 import { optionLetter, stripOptionPrefix, coerceAnswerToLetters } from '../utils/quizOptions'
 const { Title, Text } = Typography
@@ -77,7 +78,13 @@ const InteractionPage: React.FC = () => {
   // 教师端分类：全部 / 进行中 / 已结束；外加按学科筛
   const [quizStatus, setQuizStatus] = useState<'all' | 'draft' | 'active' | 'ended'>('all')
   const [quizSubject, setQuizSubject] = useState('')
-  const [quizSort, setQuizSort] = useState<'newest' | 'oldest' | 'title'>('newest')
+  // 排序方式记在本机：老师选了「手动排序」，下次进页面还按手动顺序看
+  // 默认按教师拖出来的顺序展示（可直接拖动）；排序方式记在本机
+  const [quizSort, setQuizSort] = useState<'newest' | 'oldest' | 'title' | 'manual'>(() => {
+    const saved = localStorage.getItem('smartkbs.quizSort')
+    return saved === 'newest' || saved === 'oldest' || saved === 'title' ? saved : 'manual'
+  })
+  const [quizOrderSaving, setQuizOrderSaving] = useState(false)
   const [quizSubmitting, setQuizSubmitting] = useState(false)
   const [quizResult, setQuizResult] = useState<any>(null)
   const [quizResultsView, setQuizResultsView] = useState<any>(null)
@@ -161,7 +168,9 @@ const InteractionPage: React.FC = () => {
   const loadQuizzes = async () => {
     setQuizLoading(true)
     try {
-      const { data } = await apiClient.get('/api/interaction/quizzes', { params: { page_size: 100 } })
+      // sort=custom：手动调过顺序的排前面，没调过的仍按创建时间倒序
+      const { data } = await apiClient.get('/api/interaction/quizzes',
+        { params: { page_size: 100, sort: 'custom' } })
       setQuizzes(data.quizzes || [])
     } catch (err) { reportLoadError(err, { key: 'InteractionPage.loadQuizzes', retry: () => { void loadQuizzes() } }) }
     setQuizLoading(false)
@@ -171,6 +180,24 @@ const InteractionPage: React.FC = () => {
   useEffect(() => {
     loadQuizzes()
   }, [])
+
+  /** 拖动排序落库：本地立即生效，失败回滚成服务端顺序 */
+  const handleReorderQuizzes = async (nextIds: Array<number | string>) => {
+    const byId = new Map(quizzes.map((q: any) => [q.id, q]))
+    const ordered = nextIds.map((id) => byId.get(Number(id))).filter(Boolean) as any[]
+    if (ordered.length !== quizzes.length) { void loadQuizzes(); return }
+    setQuizzes(ordered)
+    setQuizOrderSaving(true)
+    try {
+      await apiClient.post('/api/interaction/quizzes/reorder', { ids: ordered.map((q) => q.id) })
+      message.success(t('ipSortSaved'))
+    } catch (err: any) {
+      message.error(err?.response?.data?.detail || t('ipSortFailed'))
+      void loadQuizzes()
+    } finally {
+      setQuizOrderSaving(false)
+    }
+  }
 
   // ── AI 生成测验 ──
   const handleAiGenerateQuiz = async (values: any) => {
@@ -615,6 +642,8 @@ const InteractionPage: React.FC = () => {
   const quizEndedCount = quizzes.filter(q => quizLiveOf(q) === 'ended').length
   const quizAnswersTotal = quizzes.reduce((s: number, q: any) => s + (Number(q.answer_count) || 0), 0)
   const qkw = quizKeyword.trim().toLowerCase()
+  // 手动排序模式下所有筛选都无效才有意义（筛选后拖动会打乱"谁排谁前面"）
+  const quizFiltersDirty = !!(quizKeyword || quizSubject || quizStatus !== 'all' || quizFilter !== 'all')
   const visibleQuizzes = [...quizzes]
     .filter(q => {
       if (quizFilter !== 'all' && quizStateOf(q) !== quizFilter) return false
@@ -623,94 +652,16 @@ const InteractionPage: React.FC = () => {
       if (!qkw) return true
       return `${q.title || ''} ${q.description || ''}`.toLowerCase().includes(qkw)
     })
-    .sort((a, b) => quizSort === 'title'
+    .sort((a, b) => quizSort === 'manual'
+      ? 0
+      : quizSort === 'title'
       ? String(a.title || '').localeCompare(String(b.title || ''), 'zh-Hans-CN')
       : quizSort === 'oldest'
       ? String(a.created_at || '').localeCompare(String(b.created_at || ''))
       : String(b.created_at || '').localeCompare(String(a.created_at || '')))
 
-  const tabItems = [
-    {
-      key: 'quizzes',
-      label: <span><ThunderboltOutlined /> {t('title')}</span>,
-      children: (
-        <div>
-          {/* 使用 QuizEditor 组件（完整编辑器） */}
-          <QuizEditor
-            open={quizEditorOpen}
-            editing={!!quizEditorEditId}
-            initialTitle={quizEditorInit?.title || ''}
-            initialDescription={quizEditorInit?.description || ''}
-            initialSubject={quizEditorInit?.subject || ''}
-            initialKps={quizEditorInit?.kps || []}
-            initialQuestions={quizEditorInit?.questions || []}
-            initialScope={quizEditorInit?.scope}
-            onCancel={() => { setQuizEditorOpen(false); setQuizEditorEditId(null); setQuizEditorInit(null) }}
-            onSave={handleCreateQuiz}
-          />
-          <Spin spinning={quizLoading}>
-            {/* 工具条：关键词 + 分类（学生看待作答/已完成，教师看进行中/已结束）+ 学科 + 排序 */}
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 12 }}>
-              <Input allowClear prefix={<SearchOutlined />} placeholder={t('ipSearchPh')}
-                value={quizKeyword} style={{ width: 220 }}
-                onChange={e => { setQuizKeyword(e.target.value); setQuizPage(1) }} />
-              {isStudent ? (
-                <Segmented value={quizFilter}
-                  onChange={(v) => { setQuizFilter(v as 'all' | 'todo' | 'draft' | 'done'); setQuizPage(1) }}
-                  options={[
-                    { value: 'all', label: t('ipFilterAll') },
-                    { value: 'todo', label: `${t('ipFilterTodo')} (${quizTodoCount})` },
-                    { value: 'draft', label: `${t('ipFilterDrafting')} (${quizDraftCount})` },
-                    { value: 'done', label: `${t('ipFilterDone')} (${quizDoneCount})` },
-                  ]} />
-              ) : (
-                <Segmented value={quizStatus}
-                  onChange={(v) => { setQuizStatus(v as 'all' | 'draft' | 'active' | 'ended'); setQuizPage(1) }}
-                  options={[
-                    { value: 'all', label: `${t('ipFilterAll')} (${quizzes.length})` },
-                    { value: 'draft', label: `${t('draft')} (${quizDraftTabCount})` },
-                    { value: 'active', label: `${t('playing')} (${quizLiveCount})` },
-                    { value: 'ended', label: `${t('ended')} (${quizEndedCount})` },
-                  ]} />
-              )}
-              {/* 学科：只列本页数据里真实出现过的，避免选到空结果 */}
-              <Select allowClear value={quizSubject || undefined} style={{ width: 130 }}
-                placeholder={t('subject')}
-                onChange={(v) => { setQuizSubject(v || ''); setQuizPage(1) }}
-                options={Array.from(new Set(quizzes.map((q: any) => String(q.subject || '').trim()).filter(Boolean)))
-                  .sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'))
-                  .map((s) => ({ value: s, label: s }))} />
-              <Select value={quizSort} style={{ width: 140 }}
-                onChange={(v) => { setQuizSort(v); setQuizPage(1) }}
-                options={[
-                  { value: 'newest', label: t('ipSortNewest') },
-                  { value: 'oldest', label: t('ipSortOldest') },
-                  { value: 'title', label: t('ipSortTitle') },
-                ]} />
-              {(quizKeyword || quizSubject || quizFilter !== 'all' || quizStatus !== 'all') && (
-                <Button size="small" onClick={() => {
-                  setQuizKeyword(''); setQuizFilter('all'); setQuizStatus('all'); setQuizSubject(''); setQuizPage(1)
-                }}>{t('ipClearFilter')}</Button>
-              )}
-            </div>
-            {quizzes.length === 0
-              ? <Empty description={isStudent ? t('ipNoListTitle') : t('ipNoListTeacher')}>
-                  {isStudent && <div><Text type="secondary" style={{ fontSize: 12 }}>{t('ipNoListHint')}</Text></div>}
-                </Empty>
-              : visibleQuizzes.length === 0
-              ? <Empty description={t('ipNoMatch')}>
-                  <Button size="small" onClick={() => {
-                    setQuizKeyword(''); setQuizFilter('all'); setQuizStatus('all'); setQuizSubject(''); setQuizPage(1)
-                  }}>
-                    {t('ipClearFilter')}
-                  </Button>
-                </Empty>
-              : (
-              <>
-                <RowList
-                  items={visibleQuizzes.slice((quizPage - 1) * quizPageSize, quizPage * quizPageSize)}
-                  split={false}
-                  renderItem={(quiz: any) => (
+  // 卡片单独成函数：普通模式（RowList）与手动排序模式（DragSortList）共用同一套渲染
+  const renderQuizCard = (quiz: any) => (
                   <Card size="small" style={{ marginBottom: 8, cursor: isStudent ? 'pointer' : 'default' }}
                     hoverable={isStudent}
                     onClick={isStudent
@@ -848,7 +799,111 @@ const InteractionPage: React.FC = () => {
                       </Space>
                     </div>
                   </Card>
+  )
+
+  const tabItems = [
+    {
+      key: 'quizzes',
+      label: <span><ThunderboltOutlined /> {t('title')}</span>,
+      children: (
+        <div>
+          {/* 使用 QuizEditor 组件（完整编辑器） */}
+          <QuizEditor
+            open={quizEditorOpen}
+            editing={!!quizEditorEditId}
+            initialTitle={quizEditorInit?.title || ''}
+            initialDescription={quizEditorInit?.description || ''}
+            initialSubject={quizEditorInit?.subject || ''}
+            initialKps={quizEditorInit?.kps || []}
+            initialQuestions={quizEditorInit?.questions || []}
+            initialScope={quizEditorInit?.scope}
+            onCancel={() => { setQuizEditorOpen(false); setQuizEditorEditId(null); setQuizEditorInit(null) }}
+            onSave={handleCreateQuiz}
+          />
+          <Spin spinning={quizLoading}>
+            {/* 工具条：关键词 + 分类（学生看待作答/已完成，教师看进行中/已结束）+ 学科 + 排序 */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 12 }}>
+              <Input allowClear prefix={<SearchOutlined />} placeholder={t('ipSearchPh')}
+                value={quizKeyword} style={{ width: 220 }}
+                onChange={e => { setQuizKeyword(e.target.value); setQuizPage(1) }} />
+              {isStudent ? (
+                <Segmented value={quizFilter}
+                  onChange={(v) => { setQuizFilter(v as 'all' | 'todo' | 'draft' | 'done'); setQuizPage(1) }}
+                  options={[
+                    { value: 'all', label: t('ipFilterAll') },
+                    { value: 'todo', label: `${t('ipFilterTodo')} (${quizTodoCount})` },
+                    { value: 'draft', label: `${t('ipFilterDrafting')} (${quizDraftCount})` },
+                    { value: 'done', label: `${t('ipFilterDone')} (${quizDoneCount})` },
+                  ]} />
+              ) : (
+                <Segmented value={quizStatus}
+                  onChange={(v) => { setQuizStatus(v as 'all' | 'draft' | 'active' | 'ended'); setQuizPage(1) }}
+                  options={[
+                    { value: 'all', label: `${t('ipFilterAll')} (${quizzes.length})` },
+                    { value: 'draft', label: `${t('draft')} (${quizDraftTabCount})` },
+                    { value: 'active', label: `${t('playing')} (${quizLiveCount})` },
+                    { value: 'ended', label: `${t('ended')} (${quizEndedCount})` },
+                  ]} />
+              )}
+              {/* 学科：只列本页数据里真实出现过的，避免选到空结果 */}
+              <Select allowClear value={quizSubject || undefined} style={{ width: 130 }}
+                placeholder={t('subject')}
+                onChange={(v) => { setQuizSubject(v || ''); setQuizPage(1) }}
+                options={Array.from(new Set(quizzes.map((q: any) => String(q.subject || '').trim()).filter(Boolean)))
+                  .sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'))
+                  .map((s) => ({ value: s, label: s }))} />
+              <Select value={quizSort} style={{ width: 140 }}
+                onChange={(v) => {
+                  setQuizSort(v)
+                  try { localStorage.setItem('smartkbs.quizSort', v) } catch { /* 隐私模式忽略 */ }
+                  setQuizPage(1)
+                }}
+                options={[
+                  { value: 'manual', label: t('ipSortDefault') },
+                  { value: 'newest', label: t('ipSortNewest') },
+                  { value: 'oldest', label: t('ipSortOldest') },
+                  { value: 'title', label: t('ipSortTitle') },
+                ]} />
+              {(quizKeyword || quizSubject || quizFilter !== 'all' || quizStatus !== 'all') && (
+                <Button size="small" onClick={() => {
+                  setQuizKeyword(''); setQuizFilter('all'); setQuizStatus('all'); setQuizSubject(''); setQuizPage(1)
+                }}>{t('ipClearFilter')}</Button>
+              )}
+            </div>
+            {quizzes.length === 0
+              ? <Empty description={isStudent ? t('ipNoListTitle') : t('ipNoListTeacher')}>
+                  {isStudent && <div><Text type="secondary" style={{ fontSize: 12 }}>{t('ipNoListHint')}</Text></div>}
+                </Empty>
+              : visibleQuizzes.length === 0
+              ? <Empty description={t('ipNoMatch')}>
+                  <Button size="small" onClick={() => {
+                    setQuizKeyword(''); setQuizFilter('all'); setQuizStatus('all'); setQuizSubject(''); setQuizPage(1)
+                  }}>
+                    {t('ipClearFilter')}
+                  </Button>
+                </Empty>
+              : quizSort === 'manual' ? (
+              <>
+                {quizFiltersDirty && (
+                  <Alert type="info" showIcon style={{ marginBottom: 8 }} title={t('ipSortManualHint')} />
                 )}
+                <Spin spinning={quizOrderSaving}>
+                  <DragSortList
+                    items={visibleQuizzes}
+                    getId={(q: any) => q.id}
+                    renderItem={renderQuizCard}
+                    onReorder={handleReorderQuizzes}
+                    disabled={quizFiltersDirty || isStudent}
+                    handleHint={t('ipDragHint')}
+                  />
+                </Spin>
+              </>
+              ) : (
+              <>
+                <RowList
+                  items={visibleQuizzes.slice((quizPage - 1) * quizPageSize, quizPage * quizPageSize)}
+                  split={false}
+                  renderItem={renderQuizCard}
               />
               <div style={{ marginTop: 12, textAlign: 'center' }}>
                 <Pagination

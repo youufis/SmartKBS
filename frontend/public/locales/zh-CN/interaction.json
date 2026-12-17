@@ -823,5 +823,11 @@
   "aiReportFailed": "生成失败，请稍后重试",
   "aiReportStillRunning": "后台仍在生成，稍后重新打开即可查看",
   "aiReportRegenerate": "重新生成",
-  "aiReportExport": "导出 Word"
+  "aiReportExport": "导出 Word",
+  "ipSortManual": "手动排序",
+  "ipSortManualHint": "当前有搜索/筛选条件，清空后才能拖动排序",
+  "ipDragHint": "拖动调整顺序",
+  "ipSortSaved": "测验顺序已保存",
+  "ipSortFailed": "测验顺序保存失败",
+  "ipSortDefault": "默认顺序"
 }

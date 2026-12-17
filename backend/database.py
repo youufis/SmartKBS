@@ -1196,6 +1196,8 @@ def init_db():
                 # 知识点：AI 建测验的"主题"就是知识点（2026-10-17 起统一成一个字段），
                 # 手动建卷也加了这个字段 —— 落库后可按知识点统计/复用
                 ("knowledge_points", "TEXT DEFAULT ''"),
+                # 随堂测验列表的手动排序（NULL=未调整，保持"新的在前"）
+                ("sort_order", "INTEGER DEFAULT NULL"),
             ]:
                 try:
                     c.execute(f"ALTER TABLE interaction_quizzes ADD COLUMN {col_def[0]} {col_def[1]}")

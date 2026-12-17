@@ -37,6 +37,7 @@ import ResetActivityButton from '../components/ResetActivityButton'
 import { closeWithDirtyGuard } from '../utils/dirtyClose'
 import { reportLoadError } from '../utils/loadError'
 import { RowList } from '../components/RowList'
+import { DragSortList } from '../components/DragSortList'
 import { toPercent, percentColor, percentStatus } from '../utils/score'
 
 const { TextArea } = Input
@@ -116,6 +117,8 @@ const ExamPage: React.FC = () => {
   // 否则会出现「卡片 13（份答卷）/ 列表 9（场考试）」这种看着像丢数据的错位
   const [searchParams, setSearchParams] = useSearchParams()
   const [pendingOnly, setPendingOnly] = useState(() => searchParams.get('grading') === 'pending')
+  // 列表默认按教师拖出来的顺序展示（一次取 100 条，不再分页）
+  const [listOrderSaving, setListOrderSaving] = useState(false)
   // 关键字搜索（后端一直是支持的，页面此前没给入口）；学生另有「待参加 / 已参加」筛选
   const [keyword, setKeyword] = useState('')
   const [myStatus, setMyStatus] = useState<'all' | 'todo' | 'done'>('all')
@@ -286,8 +289,10 @@ const ExamPage: React.FC = () => {
         // 「仅看待批改」是教师/管理员的批阅入口，学生列表不受它影响
         pending_grading: !isStudent && pendingOnly ? 1 : undefined,
         scope,
-        page,
-        page_size: pageSize,
+        sort: !isStudent ? 'custom' : undefined,
+        // 教师端整页拉取：拖动排序需要知道完整顺序，不再分页
+        page: isStudent ? page : 1,
+        page_size: isStudent ? pageSize : 100,
       })
       setExams(res.exams)
       setTotal(res.total)
@@ -299,6 +304,27 @@ const ExamPage: React.FC = () => {
   }, [statusFilter, subjectFilter, keyword, myStatus, page, pageSize, isStudent, t, pendingOnly])
 
   useEffect(() => { const fn = async () => { loadExams() }; fn() }, [loadExams])
+
+  // 有筛选时「拖动排序」的含义不明确（只看到子集），先禁用把手并提示
+  const examListFiltered = !!(statusFilter || subjectFilter || keyword.trim() || pendingOnly)
+
+  /** 手动排序落库：先本地生效，失败则回滚成服务端顺序 */
+  const handleReorderExams = async (nextIds: Array<number | string>) => {
+    const byId = new Map(exams.map((e) => [e.id, e]))
+    const next = nextIds.map((id) => byId.get(Number(id))).filter(Boolean) as ExamInfo[]
+    if (next.length !== exams.length) { loadExams(); return }
+    setExams(next)
+    setListOrderSaving(true)
+    try {
+      await examsApi.reorderExams(next.map((e) => e.id))
+      message.success(t('listOrderSaved'))
+    } catch (err: any) {
+      message.error(err?.response?.data?.detail || t('listOrderFailed'))
+      loadExams()
+    } finally {
+      setListOrderSaving(false)
+    }
+  }
 
   // 从课程导学「绑定资源」点进来：/exam?open=<考试id> 只读预览这场考试
   // （未绑定到课程知识点或无权的考试，后端 403 + detail，这里给友好提示）
@@ -1344,6 +1370,7 @@ const ExamPage: React.FC = () => {
               </Checkbox>
             </Col>
           )}
+
           <Col>
             <Typography.Text type="secondary" style={{ fontSize: 13 }}>
               {!isStudent && pendingOnly ? t('exPendingHint', { count: total }) : t('totalExams', { count: total })}
@@ -1448,16 +1475,19 @@ const ExamPage: React.FC = () => {
             <Empty description={t('noExams')} />
           ) : (
             <>
-              <RowList items={exams} split={false} renderItem={renderExamCardTeacher} />
-              <div style={{ marginTop: 12, textAlign: 'center' }}>
-                <Pagination
-                  current={page} pageSize={pageSize} total={total}
-                  showSizeChanger showTotal={(total) => t('totalExams', { count: total })}
-                  pageSizeOptions={['10', '20', '50']}
-                  onChange={(p, ps) => { setPage(p); setPageSize(ps) }}
-                  size="small"
-                />
-              </div>
+              {examListFiltered && (
+                <Alert type="info" showIcon style={{ marginBottom: 8 }} title={t('dragSortFilterHint')} />
+              )}
+              {total > exams.length && (
+                <Alert type="warning" showIcon style={{ marginBottom: 8 }}
+                  title={t('dragSortTruncated', { shown: exams.length, total })} />
+              )}
+              <Spin spinning={listOrderSaving} tip={t('saving')}>
+                <DragSortList items={exams} getId={(exam) => exam.id}
+                  renderItem={(exam) => renderExamCardTeacher(exam)}
+                  onReorder={handleReorderExams} handleHint={t('dragSortHint')}
+                  disabled={examListFiltered} />
+              </Spin>
             </>
           )
         )}

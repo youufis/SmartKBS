@@ -505,5 +505,12 @@
   "exportResultTip": "下载本次练习的逐人成绩明细（CSV）",
   "removeQuestion": "移除该题",
   "removeQuestionConfirm": "从本次生成结果中移除这道题？",
-  "questionRemoved": "已移除该题"
+  "questionRemoved": "已移除该题",
+  "manualSort": "手动排序",
+  "manualSortHint": "打开后可用左侧把手拖动练习卡片调整顺序",
+  "manualSortFilterHint": "当前有搜索/筛选条件，清空后才能拖动排序",
+  "dragSortHint": "拖动调整顺序",
+  "saving": "保存中…",
+  "listOrderSaved": "练习顺序已保存",
+  "listOrderFailed": "练习顺序保存失败"
 }

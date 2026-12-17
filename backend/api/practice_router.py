@@ -836,19 +836,26 @@ async def create_session(req: PracticeCreateSession, request: Request):
 
 
 @router.get("/sessions")
-async def list_teacher_sessions(request: Request):
+async def list_teacher_sessions(
+    request: Request,
+    sort: str = Query("latest", description="latest=创建时间倒序, custom=教师手动调整的顺序"),
+):
     """[教师] 查看自己创建的练习任务（root 可查看全部）"""
     user = get_current_user(request)
     username = user["username"]
     role = user.get("role", 2)
 
+    # 手动排序：sort_order 有值的按它排，没调过的保持"新的在前"（NULL 排后面）
+    order_sql = ("ORDER BY (sort_order IS NULL), sort_order, created_at DESC"
+                 if sort == "custom" else "ORDER BY created_at DESC")
+
     if role == 0:
-        rows = execute_query('SELECT * FROM practice_sessions ORDER BY created_at DESC')
+        rows = execute_query(f'SELECT * FROM practice_sessions {order_sql}')
     else:
         # 自己创建的 + 系统推给自己任教学生的错题巩固（后者 creator='system'，按创建者查会漏）
         rows = execute_query(
-            "SELECT * FROM practice_sessions "
-            "WHERE creator_username=? OR source='wrong_book' ORDER BY created_at DESC",
+            f"SELECT * FROM practice_sessions "
+            f"WHERE creator_username=? OR source='wrong_book' {order_sql}",
             (username,),
         )
         scope_students = _teacher_scope_students(username)
@@ -919,6 +926,31 @@ async def list_teacher_sessions(request: Request):
         })
 
     return {"sessions": sessions}
+
+
+class ReorderIdsRequest(BaseModel):
+    ids: list[int] = []
+
+
+@router.post("/sessions/reorder", summary="手动调整同步练习列表顺序")
+async def reorder_practice_sessions(req: ReorderIdsRequest, request: Request):
+    user = get_current_user(request)
+    if user.get("role", 2) not in (0, 1):
+        raise HTTPException(status_code=403, detail="仅教师/管理员可调整顺序")
+    ids = [int(i) for i in req.ids]
+    if not ids:
+        return {"updated": 0}
+    if len(set(ids)) != len(ids):
+        raise HTTPException(status_code=400, detail="排序列表中存在重复 id")
+    with get_connection() as conn:
+        c = conn.cursor()
+        c.executemany(
+            "UPDATE practice_sessions SET sort_order=? WHERE id=?",
+            [(idx + 1, sid) for idx, sid in enumerate(ids)],
+        )
+        conn.commit()
+    logger.info("用户 %s 调整同步练习顺序：%s 条", user["username"], len(ids))
+    return {"updated": len(ids)}
 
 
 @router.get("/sessions/{session_id}")

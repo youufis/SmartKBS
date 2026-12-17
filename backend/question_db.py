@@ -112,6 +112,8 @@ def init_question_db():
             for col_def in [
                 ("school_name", "TEXT DEFAULT ''"),
                 ("semester", "TEXT DEFAULT ''"),
+                # 考试列表的手动排序（NULL=未调整，保持"新的在前"）
+                ("sort_order", "INTEGER DEFAULT NULL"),
             ]:
                 try:
                     c.execute(f"ALTER TABLE exams ADD COLUMN {col_def[0]} {col_def[1]}")
@@ -255,6 +257,11 @@ def init_question_db():
                 pass
             try:
                 c.execute("ALTER TABLE practice_sessions ADD COLUMN source TEXT DEFAULT 'teacher'")
+            except sqlite3.OperationalError:
+                pass
+            # 手动排序（NULL=未调整，列表仍按 created_at DESC）
+            try:
+                c.execute("ALTER TABLE practice_sessions ADD COLUMN sort_order INTEGER DEFAULT NULL")
             except sqlite3.OperationalError:
                 pass
             try:
