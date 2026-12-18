@@ -101,8 +101,31 @@ web.config.iis
 stu/
 root/
 
-# ── 桌面版（构建产物 + 源码，整目录排除） ──
-desktop/
+# ── 桌面版：只排产物，源码必须纳管 ──
+# 以前整目录 desktop/ 一刀切，于是"干净检出 → 重新打包"根本打不出来；
+# 更要命的是 main.js 里有一段安全策略（同源链接在应用内开窗、不把 JWT 拼进 URL，
+# 见 2026-12 文件中心 SVG 内联执行修复），丢了它桌面版点课件就 401。
+desktop/*
+!desktop/main.js
+!desktop/preload.js
+!desktop/package.json
+!desktop/package-lock.json
+!desktop/electron-builder.yml
+!desktop/package-all.ps1
+!desktop/copy-backend.ps1
+!desktop/chk_eol.ps1
+!desktop/_backend_entry.py
+!desktop/smartkb-backend.spec
+!desktop/installer/
+!desktop/resources/
+# installer/ 里偶尔会留下手工体检编出来的 exe（package-all 自己的体检产物是编到 %TEMP% 的）
+desktop/installer/skb-nsh-check.exe
+# 下面是真产物，继续忽略
+desktop/backend-dist/
+desktop/build/
+desktop/release/
+desktop/node_modules/
+desktop/__pycache__/
 .venv/
 youufis/
 chenshaofeng/

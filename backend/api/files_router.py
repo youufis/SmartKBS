@@ -104,6 +104,18 @@ _DENY_TOP_DIRS = {
 
 }
 
+# 顶层打开即在主站源执行脚本的"文档类"扩展名：downloads 下只许下载，不许 inline 渲染
+
+# （H2/M2 只挡了 .html/.htm；.svg 在 DOWNLOAD_ALLOWED_EXTENSIONS 里，
+
+#   教师传一个带 onload 的 svg，管理员/学生点"下载"即在其会话里执行脚本）
+
+_DOWNLOAD_ATTACHMENT_EXTS = (
+
+    ".html", ".htm", ".xhtml", ".svg", ".svgz", ".xml", ".mht", ".mhtml",
+
+)
+
 # 允许匿名访问的公开文档(必须位于项目根目录)
 
 _PUBLIC_ROOT_FILES = {"USER_MANUAL.md", "README.md", "README.en.md"}
@@ -864,11 +876,13 @@ async def serve_static_file(path: str, request: Request):
 
         )
 
-    # H2/M2: downloads 目录里的 HTML 一律附件下载 —— inline 打开会在主站源执行,
+    # H2/M2: downloads 里的可执行文档一律附件下发 —— 顶层 inline 打开就在主站源跑脚本,
 
-    # 学生上传的 HTML 被管理员/教师浏览时即成存储型 XSS（课件预览走 html 目录的沙箱 iframe）
+    # 上传的恶意 .svg/.html 被管理员/教师/学生直接打开时即成存储型 XSS
 
-    if "/downloads/" in rel_path and rel_path.lower().endswith((".html", ".htm")):
+    # （课件预览走 html 目录，那条路是另一套口径，见下面的 HTML 分支）
+
+    if "/downloads/" in rel_path and rel_path.lower().endswith(_DOWNLOAD_ATTACHMENT_EXTS):
 
         return FileResponse(
 
@@ -878,9 +892,19 @@ async def serve_static_file(path: str, request: Request):
 
             content_disposition_type="attachment",
 
+            # 双保险：万一有客户端/代理无视 Content-Disposition，也不许把内容"猜"成 HTML/SVG 执行
+
+            headers={"X-Content-Type-Options": "nosniff"},
+
         )
 
-    # 预览桥：html 目录的 inline HTML 注入 token 桥 + 存储 shim（沙箱 iframe 内 API 鉴权自愈）
+    # 课件：html 目录的 HTML 一律 inline 返回 —— 课件本身就要跑脚本，这是功能
+
+    # ⚠ 这里**不做**鉴权代理、也不注入令牌：课件靠同源 Cookie 调 API；
+
+    #   前端 iframe 带 allow-same-origin（否则课件 API 全 401），因此它只防跨站、
+
+    #   不防课件自身 —— 教师写的 HTML 被顶层直接打开时等同同源脚本。真隔离需另立项。
 
     if requested_path.lower().endswith((".html", ".htm")):
 
