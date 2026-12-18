@@ -13,7 +13,7 @@
 > - 📊 **Assess · Analytics and Motivation** — AI learning analytics, AI class summary (all activities), AI class reports (participation / supervision / resources), teaching briefing, progress and activity monitoring, data export, growth portfolio and the AI portrait, hall of glory (AI citations), plus 12-level titles, achievement badges and the automatic points engine
 > - ⚙️ **Manage · System Management** — users and permissions (CSV import in seconds · grade promotion & graduation archive by class of), announcements, notification centre (AI summary), AI skill management, system configuration (cloud/local dual engine + briefing policy + log rotation + chat attachment limit), online incremental upgrade, multi-theme appearance
 >
-> SSE streaming and WebSocket channels carry classroom concurrency. AI runs on Alibaba Cloud DashScope (Qwen / Wanxiang), DeepSeek or a local Ollama engine, switchable across cloud / hybrid / local tiers; every byte of data stays in local SQLite files and local directories, so the platform can run fully offline.
+> SSE streaming and WebSocket channels carry classroom concurrency. AI runs on Alibaba Cloud DashScope (Qwen / Wanxiang), DeepSeek or a local Ollama engine, switchable across cloud / hybrid / local tiers; every byte of data stays in local SQLite files and local directories, so the platform can run fully offline; front-end dependencies follow a security baseline and are upgraded with each release (e.g. axios 1.22).
 >
 
 **Version 9.4.0** ｜ **Backend FastAPI** ｜ **Frontend React 19 + TypeScript** ｜ **License AGPL-3.0**
@@ -34,26 +34,19 @@
 
 > 📌 **Highlights of V9.4.0** (outline · grouped by feature)
 >
-> - 🏠 **Dashboard layouts**: two layouts each for students and teachers, weekly auto-rotation / manual pinning
-> - 📊 **Dashboard experience**: learning data moved up, metrics de-duplicated, three fixed announcement rows, wide-screen / mobile tuning
-> - 🧩 **Class checklists**: four-state lifecycle, evidence-based completion, AI prep & checkpoints, progress and reminders
-> - 🖥 **Class drill**: presentation view with larger type, adjustable font size and true fullscreen
-> - 🤖 **Assignments**: auto-grading on submit, grade-pending / force regrade, list and settings
-> - 🤖 **AI exams & content**: AI exam creation and composing, class reports, notification and library summaries
-> - 🌐 **AI web Q&A**: decides from the prompt when fresh web information is needed, with source links; master switch on by default and switchable off
-> - 📝 **Targeted practice**: 3:1 type preset or free mix, bank-based picking
-> - 🧲 **List ordering**: exam, practice and class-quiz lists can be dragged into any order; the order is stored and survives refresh
-> - 📄 **Question import & export**: Word / PDF formulas and figures, three Word export layouts
-> - ⚡ **Question bank**: paging and thumbnails, reference deep links, unified long-stem and formula rendering
-> - 🧭 **Platform guide (Kai)**: hybrid retrieval, role-aware permissions, popular questions and page actions
-> - 🖥 **Preview & figures**: one in-app preview, single figure entry, figures in Word
-> - ⬇️ **Exports & auth**: authenticated report downloads, expired sessions go to login
+> - 🏠 **Home and entry**: dual-layout dashboard (auto-rotation / manual pin), learning data moved up with metrics de-duplicated, three fixed announcement rows, wide-screen and mobile tuning; Kai platform guide (colloquial search / permission notes / one-click jump)
+> - 🧩 **Lesson checklist**: four-state lifecycle, modal editor, evidence-based completion, AI prep and checkpoints, progress matrix with reminders, visible while teaching
+> - 🎪 **Classroom activities**: drill presentation view (larger type · adjustable · true fullscreen), quiz / practice / exam picking from the question bank, AI grading and manual re-grading of subjective answers
+> - 🤖 **Assignments**: auto-grading on submit, top-up / forced regrade, expected roster with reminders, list and settings
+> - 📝 **Exams and composing**: AI exam creation and paper composing, pre-publish checklist, per-student shuffling, drag-to-reorder lists, retakes keep the best score
+> - ⚡ **Question bank**: generate / extract / import / manual entry with Word · PDF formulas and figures; paging and thumbnails, reference deep links, unified long-stem and formula layout, three Word export layouts
+> - 🌐 **AI chat**: prompt-based automatic web search with source links, three-tier retrieval, attachment append and document cards, configurable per-message limit
+> - 🎬 **AI content generation**: lesson cast (paginated script · per-sentence voice), podcast, HTML resources (2D / 3D), class reports, notification and library summaries
+> - 🖥 **Files and preview**: one in-app preview, single figure entry with manual rotation, executable documents download-only, no session token in file links
+> - 📎 **Uploads and attachments**: one orientation-correction and auto-compression rule (Q&A / extraction / assignments / figures)
 > - 🎓 **Student side**: sticky overview, progress matrix, filters and reminders
-> - 🎬 **AI lesson cast**: outline editor styling fix
-> - 📎 **Uploads & attachments**: unified orientation correction and automatic compression for Q&A, image extraction and homework; manual figure rotation; chat attachments append, show document cards and honour a configurable per-message limit
-> - 🔔 **Notifications**: class-checklist notification label completed
-> - 🏷 **Brand & performance**: SmartKBS naming unified, hot paths decoupled and indexed
-> - 🛡 **File security & auth**: executable documents (HTML / SVG / XML) are download-only with site-wide nosniff; their URLs carry no session token, and same-origin links open in-app on desktop
+> - 🛡 **Security and dependencies**: site-wide nosniff, authenticated report downloads, expired sessions go to login; axios upgraded to 1.22.0 (follow-redirects 1.16.3), two high-severity advisories cleared
+> - 🏷 **Engineering and performance**: SmartKBS naming unified, hot paths decoupled and indexed, test suite no longer shipped in the repo
 >
 > 🔄 **Upgrade notes**: desktop installs over the previous version with data preserved; the lesson checklist now uses four states with a 30-day make-up window; HTML / files no longer complete on open; retakes keep the best score; chat attachments default to 10 per message with a configurable limit; AI chat now decides web search from the prompt, with the master switch on by default and switchable off.
 
@@ -1337,26 +1330,19 @@ Current version **9.4.0**. Merged into an outline by feature; per-commit detail 
 
 ### v9.4.0
 
-- 🏠 **Dashboard layouts**: two layouts each for students and teachers, weekly auto-rotation / manual pinning
-- 📊 **Dashboard experience**: learning data moved up, metrics de-duplicated, three fixed announcement rows, wide-screen / mobile tuning
-- 🧩 **Class checklists**: four-state lifecycle, evidence-based completion, AI prep & checkpoints, progress and reminders
-- 🖥 **Class drill**: presentation view with larger type, adjustable font size and true fullscreen
-- 🤖 **Assignments**: auto-grading on submit, grade-pending / force regrade, list and settings
-- 🤖 **AI exams & content**: AI exam creation and composing, class reports, notification and library summaries
-- 🌐 **AI web Q&A**: decides from the prompt when fresh web information is needed, with source links; master switch on by default and switchable off
-- 📝 **Targeted practice**: 3:1 type preset or free mix, bank-based picking
-- 📄 **Question import & export**: Word / PDF formulas and figures, three Word export layouts
-- ⚡ **Question bank**: paging and thumbnails, reference deep links, unified long-stem and formula rendering
-- 🧭 **Platform guide (Kai)**: hybrid retrieval, role-aware permissions, popular questions and page actions
-- 🖥 **Preview & figures**: one in-app preview, single figure entry, figures in Word
-- ⬇️ **Exports & auth**: authenticated report downloads, expired sessions go to login
+- 🏠 **Home and entry**: dual-layout dashboard (auto-rotation / manual pin), learning data moved up with metrics de-duplicated, three fixed announcement rows, wide-screen and mobile tuning; Kai platform guide (colloquial search / permission notes / one-click jump)
+- 🧩 **Lesson checklist**: four-state lifecycle, modal editor, evidence-based completion, AI prep and checkpoints, progress matrix with reminders, visible while teaching
+- 🎪 **Classroom activities**: drill presentation view (larger type · adjustable · true fullscreen), quiz / practice / exam picking from the question bank, AI grading and manual re-grading of subjective answers
+- 🤖 **Assignments**: auto-grading on submit, top-up / forced regrade, expected roster with reminders, list and settings
+- 📝 **Exams and composing**: AI exam creation and paper composing, pre-publish checklist, per-student shuffling, drag-to-reorder lists, retakes keep the best score
+- ⚡ **Question bank**: generate / extract / import / manual entry with Word · PDF formulas and figures; paging and thumbnails, reference deep links, unified long-stem and formula layout, three Word export layouts
+- 🌐 **AI chat**: prompt-based automatic web search with source links, three-tier retrieval, attachment append and document cards, configurable per-message limit
+- 🎬 **AI content generation**: lesson cast (paginated script · per-sentence voice), podcast, HTML resources (2D / 3D), class reports, notification and library summaries
+- 🖥 **Files and preview**: one in-app preview, single figure entry with manual rotation, executable documents download-only, no session token in file links
+- 📎 **Uploads and attachments**: one orientation-correction and auto-compression rule (Q&A / extraction / assignments / figures)
 - 🎓 **Student side**: sticky overview, progress matrix, filters and reminders
-- 🎬 **AI lesson cast**: outline editor styling fix
-- 📎 **Uploads & attachments**: unified orientation correction and automatic compression for Q&A, image extraction and homework; manual figure rotation; chat attachments append, show document cards and honour a configurable per-message limit
-- 🔔 **Notifications**: class-checklist notification label completed
-- 🏷 **Brand & performance**: SmartKBS naming unified, hot paths decoupled and indexed
-- 🧲 **List ordering**: exam, practice and class-quiz lists can be dragged into any order; the order is stored and survives refresh
-- 🛡 **File security & auth**: executable documents (HTML / SVG / XML) are download-only with site-wide nosniff; their URLs carry no session token, and same-origin links open in-app on desktop
+- 🛡 **Security and dependencies**: site-wide nosniff, authenticated report downloads, expired sessions go to login; axios upgraded to 1.22.0 (follow-redirects 1.16.3), two high-severity advisories cleared
+- 🏷 **Engineering and performance**: SmartKBS naming unified, hot paths decoupled and indexed, test suite no longer shipped in the repo
 
 ### v7.x – v9.3.0
 
@@ -1525,6 +1511,7 @@ SmartKBS/
 │   ├── config.py                 # global configuration constants
 │   ├── database.py               # business DB smartkb.db + grade/class master data
 │   ├── question_db.py            # question bank DB questions.db
+│   ├── local_kb.py               # local library (SQLite FTS5 + vector search)
 │   ├── auth.py                   # JWT · bcrypt · token-version SSO
 │   ├── middleware.py             # auth middleware and role correction
 │   ├── permission_service.py     # unified grade/class permissions
@@ -1584,6 +1571,8 @@ SmartKBS/
 | --- | --- |
 | `backend/smartkb.db` | users, points, roll call, tasks, notifications and other business data |
 | `backend/questions.db` | question bank and exam data |
+| `backend/local_kb.db` | local library documents and FTS5 index |
+| `kb_files/`, `kb_vectors/` | local library originals and vector cache |
 | `backend/system_config.json` | runtime configuration (subjects, models, API keys) — kept out of the repository because it holds secrets |
 | `root/`, `stu/` | admin and per-student data directories (chat history, teaching HTML, portraits) |
 | `question_media/` | question figures, one directory per question id |
@@ -1603,6 +1592,7 @@ SmartKBS/
 | --- | --- |
 | Core business data (users/points/roll call/tasks/notifications, etc.) | `backend/smartkb.db` (SQLite) |
 | Question bank and exam data | `backend/questions.db` (SQLite) |
+| Local library documents and index | `backend/local_kb.db` (SQLite FTS5) + `kb_vectors/` |
 | Chat history | `<user_dir>/ChatHistory/` organized by date |
 | Teaching resources | `<user_dir>/html/` independent per account |
 | System configuration | `backend/system_config.json` |
@@ -1614,7 +1604,7 @@ SmartKBS/
 
 ---
 
-> 💾 **Backup checklist** — to migrate or restore, keep `backend/smartkb.db`, `backend/questions.db`, `backend/system_config.json` and the `root/`, `stu/`, `question_media/` directories; for the desktop edition, back up the whole `%APPDATA%\smartkbs-desktop\` folder.
+> 💾 **Backup checklist** — to migrate or restore, keep `backend/smartkb.db`, `backend/questions.db`, `backend/local_kb.db`, `backend/system_config.json` and the `root/`, `stu/`, `question_media/`, `kb_files/`, `kb_vectors/` directories; for the desktop edition, back up the whole `%APPDATA%\smartkbs-desktop\` folder.
 
 ---
 

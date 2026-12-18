@@ -17,7 +17,7 @@
     "@ant-design/icons": "^6.2.3",
     "@monaco-editor/react": "^4.7.0",
     "antd": "^6.4.3",
-    "axios": "^1.16.1",
+    "axios": "^1.22.0",
     "i18next": "^26.3.4",
     "i18next-browser-languagedetector": "^8.2.1",
     "i18next-http-backend": "^4.0.0",
