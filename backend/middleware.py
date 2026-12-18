@@ -164,9 +164,53 @@ class AuthMiddleware(BaseHTTPMiddleware):
         return response
 
 
+#: 兜底安全头：业务自己已经设过的同名头不覆盖（附件响应会单独带 nosniff）
+_SECURITY_HEADERS = (
+    (b"x-content-type-options", b"nosniff"),
+    (b"referrer-policy", b"same-origin"),
+)
+
+
+class SecurityHeadersMiddleware:
+    """全站兜底安全响应头。
+
+    - ``X-Content-Type-Options: nosniff``：阻止浏览器把 ``text/plain`` 之类"猜"成
+      HTML/JS 去执行。**依赖 backend/media_types 先把 .webp/.woff2 等缺失的 MIME
+      映射补齐**，否则图片/字体会被当成文本拒载（公式字体、webp 配图直接空白）。
+    - ``Referrer-Policy: same-origin``：跨站请求不带 Referer。文件 URL 里仍可能有
+      ``?token=``（图片/音视频的口径），别让它顺着外链漏给第三方；同站内部不变。
+
+    刻意写成**纯 ASGI 中间件**而不是 BaseHTTPMiddleware：只在 ``http.response.start``
+    上补两个头，不碰 body、不缓冲分块。这个站点的对话/生成接口是 SSE，历史上已经被
+    "多包一层就攒流"坑过一次（见下面 GZip 那段注释），不能再来一次。
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers") or [])
+                existing = {key.lower() for key, _ in headers}
+                for key, value in _SECURITY_HEADERS:
+                    if key not in existing:
+                        headers.append((key, value))
+                message["headers"] = headers
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
 def register_middleware(app: FastAPI):
-    """注册中间件"""
+    """注册中间件（Starlette 的 add_middleware 是"后加在外层"，顺序即洋葱皮）"""
     app.add_middleware(AuthMiddleware)
+    # 放最外层：401/403、静态文件、SPA 外壳都能戴帽
+    app.add_middleware(SecurityHeadersMiddleware)
 
 
 # ── SSE 与"压不动"的响应必须跳过 GZip ──────────────────────────────────────

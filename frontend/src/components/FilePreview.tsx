@@ -122,7 +122,11 @@ const FilePreview: React.FC<Props> = ({ url, name = '' }) => {
     )
   }
 
-  // HTML 与未知类型：保持原沙箱预览（脚本拿不到主站令牌）
+  // HTML 与未知类型：走 iframe。注意 allow-same-origin 是**必须**的 ——
+  // 课件要调 /api/*、要显示登录态图片，靠的就是同源 Cookie；去掉它课件全 401。
+  // 代价：allow-scripts + allow-same-origin 等于没有隔离，只防跨站、不防课件自身
+  // （它能读 parent.localStorage）。因此绝不能把令牌放进这里加载的 URL ——
+  // 见 api/client.ts 的 authedFileUrl 对 HTML/SVG 不拼 token。
   return (
     <iframe
       src={previewSrc(url)}

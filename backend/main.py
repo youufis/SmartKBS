@@ -34,6 +34,8 @@ from backend.question_db import init_question_db
 
 from backend.logger import logger
 
+import backend.media_types  # noqa: F401  —— 补 .webp/.woff2 等 MIME 映射，nosniff 依赖它
+
 from backend.middleware import register_middleware, SSEAwareGZipMiddleware
 
 # 从 version.json 读取版本号
