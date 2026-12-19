@@ -7,6 +7,8 @@
   "pdfZoomIn": "放大",
   "pdfZoomOut": "缩小",
   "pdfOpenNewTab": "在新标签打开",
+  "moveEarlier": "前移",
+  "moveLater": "后移",
   "rotateLeft": "左转 90°",
   "rotateRight": "右转 90°",
   "rotateImage": "旋转图片",

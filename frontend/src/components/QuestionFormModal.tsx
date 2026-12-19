@@ -494,6 +494,7 @@ const QuestionFormModal: React.FC<Props> = ({
                   question={mediaQuestion}
                   onChanged={setMediaQuestion}
                   reloadList={onSaved}
+                  active={tab === 'media'}
                 />
               ),
             },

@@ -536,13 +536,17 @@ const GLOBAL_CONFIG_FIELDS: ConfigField[] = [
   { key: 'QUESTION_GEN_TOKENS_PER_ITEM', labelKey: 'field_QUESTION_GEN_TOKENS_PER_ITEM', descKey: 'field_QUESTION_GEN_TOKENS_PER_ITEM_desc', bucket: 'aiBucketQuestion', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
   { key: 'QUESTION_GEN_TOKENS_MIN', labelKey: 'field_QUESTION_GEN_TOKENS_MIN', descKey: 'field_QUESTION_GEN_TOKENS_MIN_desc', bucket: 'aiBucketQuestion', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
   { key: 'QUESTION_GEN_TOKENS_MAX', labelKey: 'field_QUESTION_GEN_TOKENS_MAX', descKey: 'field_QUESTION_GEN_TOKENS_MAX_desc', longDescKey: 'field_QUESTION_GEN_TOKENS_MAX_tip', bucket: 'aiBucketQuestion', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
-  { key: 'IMAGE_EXTRACT_MAX_TOKENS', labelKey: 'field_IMAGE_EXTRACT_MAX_TOKENS', descKey: 'field_IMAGE_EXTRACT_MAX_TOKENS_desc', bucket: 'aiBucketQuestion', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
+  // ── aiBucketImgExtract：智能提取 → 从图片提取（backend/api/question_router.py 读这三个）──
+  { key: 'MAX_EXTRACT_IMAGES', labelKey: 'field_MAX_EXTRACT_IMAGES', descKey: 'field_MAX_EXTRACT_IMAGES_desc', bucket: 'aiBucketImgExtract', type: 'number', group: 'aioutput', required: false, unitKey: 'unitCount' },
+  { key: 'EXTRACT_IMAGE_CONCURRENCY', labelKey: 'field_EXTRACT_IMAGE_CONCURRENCY', descKey: 'field_EXTRACT_IMAGE_CONCURRENCY_desc', bucket: 'aiBucketImgExtract', type: 'number', group: 'aioutput', required: false, unitKey: 'unitThread' },
+  { key: 'IMAGE_EXTRACT_MAX_TOKENS', labelKey: 'field_IMAGE_EXTRACT_MAX_TOKENS', descKey: 'field_IMAGE_EXTRACT_MAX_TOKENS_desc', bucket: 'aiBucketImgExtract', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
   { key: 'AI_TOKENS_EXAM_PLAN', labelKey: 'field_AI_TOKENS_EXAM_PLAN', descKey: 'field_AI_TOKENS_EXAM_PLAN_desc', bucket: 'aiBucketQuestion', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
   { key: 'AI_TOKENS_EXAM_REQUIREMENTS', labelKey: 'field_AI_TOKENS_EXAM_REQUIREMENTS', descKey: 'field_AI_TOKENS_EXAM_REQUIREMENTS_desc', bucket: 'aiBucketQuestion', type: 'number', group: 'aioutput', level: 'advanced', required: false, unitKey: 'unitToken' },
   // 文档试题导入：Word 公式 OCR 并发 / PDF 渲染参数
-  { key: 'DOCX_OCR_WORKERS', labelKey: 'field_DOCX_OCR_WORKERS', descKey: 'field_DOCX_OCR_WORKERS_desc', bucket: 'aiBucketQuestion', type: 'number', group: 'aioutput', required: false, unitKey: 'unitThread' },
-  { key: 'PDF_RENDER_DPI', labelKey: 'field_PDF_RENDER_DPI', descKey: 'field_PDF_RENDER_DPI_desc', bucket: 'aiBucketQuestion', type: 'number', group: 'aioutput', required: false },
-  { key: 'PDF_MAX_PAGES', labelKey: 'field_PDF_MAX_PAGES', descKey: 'field_PDF_MAX_PAGES_desc', bucket: 'aiBucketQuestion', type: 'number', group: 'aioutput', required: false, unitKey: 'unitPage' },
+  // ── aiBucketDocExtract：智能提取 → 上传文档（Word OCR / PDF 渲染）──
+  { key: 'DOCX_OCR_WORKERS', labelKey: 'field_DOCX_OCR_WORKERS', descKey: 'field_DOCX_OCR_WORKERS_desc', bucket: 'aiBucketDocExtract', type: 'number', group: 'aioutput', required: false, unitKey: 'unitThread' },
+  { key: 'PDF_RENDER_DPI', labelKey: 'field_PDF_RENDER_DPI', descKey: 'field_PDF_RENDER_DPI_desc', bucket: 'aiBucketDocExtract', type: 'number', group: 'aioutput', required: false },
+  { key: 'PDF_MAX_PAGES', labelKey: 'field_PDF_MAX_PAGES', descKey: 'field_PDF_MAX_PAGES_desc', bucket: 'aiBucketDocExtract', type: 'number', group: 'aioutput', required: false, unitKey: 'unitPage' },
   // ── aiBucketLongtext ──
   { key: 'AI_TOKENS_LESSON_PLAN', labelKey: 'field_AI_TOKENS_LESSON_PLAN', descKey: 'field_AI_TOKENS_LESSON_PLAN_desc', bucket: 'aiBucketLongtext', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
   { key: 'AI_TOKENS_COURSEWARE_HTML', labelKey: 'field_AI_TOKENS_COURSEWARE_HTML', descKey: 'field_AI_TOKENS_COURSEWARE_HTML_desc', bucket: 'aiBucketLongtext', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
@@ -585,8 +589,9 @@ const GLOBAL_CONFIG_FIELDS: ConfigField[] = [
   { key: 'AI_TOKENS_RESOURCE_USAGE_REPORT', labelKey: 'field_AI_TOKENS_RESOURCE_USAGE_REPORT', descKey: 'field_AI_TOKENS_RESOURCE_USAGE_REPORT_desc', bucket: 'aiBucketReport', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
   { key: 'AI_TOKENS_NOTIFICATION_SUMMARY', labelKey: 'field_AI_TOKENS_NOTIFICATION_SUMMARY', descKey: 'field_AI_TOKENS_NOTIFICATION_SUMMARY_desc', bucket: 'aiBucketReport', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
   { key: 'AI_TOKENS_KB_SUMMARY', labelKey: 'field_AI_TOKENS_KB_SUMMARY', descKey: 'field_AI_TOKENS_KB_SUMMARY_desc', bucket: 'aiBucketReport', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
-  { key: 'EXAM_WA_MAX_QUESTIONS', labelKey: 'field_EXAM_WA_MAX_QUESTIONS', descKey: 'field_EXAM_WA_MAX_QUESTIONS_desc', type: 'number', group: 'aioutput', required: false, unitKey: 'unitItem' },
-  { key: 'EXAM_WA_RATE_CEILING', labelKey: 'field_EXAM_WA_RATE_CEILING', descKey: 'field_EXAM_WA_RATE_CEILING_desc', type: 'number', group: 'aioutput', required: false },
+  // ── aiBucketExamReview：全班错因讲评（考试发布 → 错因讲评）──
+  { key: 'EXAM_WA_MAX_QUESTIONS', labelKey: 'field_EXAM_WA_MAX_QUESTIONS', descKey: 'field_EXAM_WA_MAX_QUESTIONS_desc', bucket: 'aiBucketExamReview', type: 'number', group: 'aioutput', required: false, unitKey: 'unitItem' },
+  { key: 'EXAM_WA_RATE_CEILING', labelKey: 'field_EXAM_WA_RATE_CEILING', descKey: 'field_EXAM_WA_RATE_CEILING_desc', bucket: 'aiBucketExamReview', type: 'number', group: 'aioutput', required: false },
   // 直连模式多轮记忆（backend/chat_memory.py；知识库接管的生成步骤同样生效）
   { key: 'CHAT_MEMORY_ENABLED', labelKey: 'field_CHAT_MEMORY_ENABLED', descKey: 'field_CHAT_MEMORY_ENABLED_desc', longDescKey: 'field_CHAT_MEMORY_ENABLED_tip', type: 'boolean', group: 'memory', level: 'basic' },
   { key: 'CHAT_MEMORY_MAX_TURNS', labelKey: 'field_CHAT_MEMORY_MAX_TURNS', descKey: 'field_CHAT_MEMORY_MAX_TURNS_desc', type: 'number', group: 'memory', required: false, unitKey: 'unitTurn' },
@@ -662,6 +667,8 @@ const GLOBAL_CONFIG_FIELDS: ConfigField[] = [
   // 上传限制与类型白名单
   { key: 'MAX_DOC_SIZE_MB', labelKey: 'field_MAX_DOC_SIZE_MB', descKey: 'field_MAX_DOC_SIZE_MB_desc', type: 'number', group: 'upload', level: 'basic', unitKey: 'unitMB' },
   { key: 'MAX_IMAGE_SIZE_MB', labelKey: 'field_MAX_IMAGE_SIZE_MB', descKey: 'field_MAX_IMAGE_SIZE_MB_desc', type: 'number', group: 'upload', level: 'basic', unitKey: 'unitMB' },
+  { key: 'MAX_MEDIA_UPLOAD_BATCH', labelKey: 'field_MAX_MEDIA_UPLOAD_BATCH', descKey: 'field_MAX_MEDIA_UPLOAD_BATCH_desc', type: 'number', group: 'upload', level: 'basic', required: false, unitKey: 'unitCount' },
+  { key: 'MEDIA_UPLOAD_MAX_EDGE', labelKey: 'field_MEDIA_UPLOAD_MAX_EDGE', descKey: 'field_MEDIA_UPLOAD_MAX_EDGE_desc', type: 'number', group: 'upload', level: 'basic', required: false, unitKey: 'unitPixel' },
   { key: 'IMAGE_EXTENSIONS', labelKey: 'field_IMAGE_EXTENSIONS', descKey: 'field_IMAGE_EXTENSIONS_desc', type: 'tags_select', extMode: true, group: 'upload', presets: IMAGE_EXT_PRESETS },
   { key: 'DOCUMENT_EXTENSIONS', labelKey: 'field_DOCUMENT_EXTENSIONS', descKey: 'field_DOCUMENT_EXTENSIONS_desc', type: 'tags_select', extMode: true, group: 'upload', presets: DOC_EXT_PRESETS },
   // ── 文件提交类作业（上传限额是天花板：教师建作业时只能在这个框里往下调）──

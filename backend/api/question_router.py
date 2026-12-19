@@ -1629,6 +1629,48 @@ async def archive_question_creator(req: CreatorArchiveRequest, request: Request)
     return {"success": True, "archived": len(ids)}
 
 
+def _media_upload_limits() -> tuple[int, int, int]:
+    """(一批最多传几张, 单张字节上限, 长边像素上限)。配图面板据此切批与决定是否先压缩。"""
+    def _int(key: str, default: int, lo: int, hi: int) -> int:
+        try:
+            val = int(get_config_value(key, default))
+        except (TypeError, ValueError):
+            val = default
+        return max(lo, min(hi, val))
+
+    max_batch = _int("MAX_MEDIA_UPLOAD_BATCH", 10, 1, 30)
+    max_mb = _int("MAX_IMAGE_SIZE_MB", 5, 1, 200)
+    max_edge = _int("MEDIA_UPLOAD_MAX_EDGE", 2400, 600, 6000)
+    return max_batch, max_mb * 1024 * 1024, max_edge
+
+
+@router.get("/media-upload-limits", summary="配图上传的一批张数与单张大小上限")
+async def get_media_upload_limits(request: Request):
+    """配图面板用：一次最多传几张、单张多大。
+
+    与 `/extract-image-limits` 一样必须声明在 `/{question_id}` 之前。
+    """
+    get_current_user(request)
+    max_batch, max_bytes, max_edge = _media_upload_limits()
+    return {"max_batch": max_batch, "max_bytes": max_bytes,
+            "max_mb": max_bytes // (1024 * 1024), "max_edge": max_edge}
+
+
+@router.get("/extract-image-limits", summary="图片提取的张数/并发上限（前端据此渲染）")
+async def get_extract_image_limits(request: Request):
+    """把系统配置里的张数上限与并发路数下发给前端。
+
+    token 预算（IMAGE_EXTRACT_MAX_TOKENS）不在这里下发：它是系统配置页的项，
+    提取页不再重复暴露，避免两个地方都能改同一个值。
+
+    必须声明在 `/{question_id}` **之前**：FastAPI 按声明顺序匹配，
+    先命中 `/{question_id}` 时这条字面路径会被当成 int 解析而报 422。
+    """
+    get_current_user(request)          # 登录即可，值本身不敏感
+    max_images, concurrency = _extract_image_limits()
+    return {"max_images": max_images, "concurrency": concurrency}
+
+
 @router.get("/{question_id}")
 async def get_question(question_id: int, request: Request):
     """获取单道试题详情（含参考答案与解析, 学生不可访问）"""
@@ -2557,7 +2599,9 @@ async def list_question_types():
 
 def _persist_extracted_questions(questions: list[dict[str, Any]], subject: str,
                                  difficulty: str, username: str,
-                                 source_label: str) -> list[dict[str, Any]]:
+                                 source_label: str,
+                                 origin_labels: list[str] | None = None,
+                                 diagnostics: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """提取结果统一入库(同步/后台任务共用), 返回带 id 的题目列表。
 
     实现已收敛到 backend/question_factory（校验 → 查重 → 事务插入 → 连边），
@@ -2580,6 +2624,16 @@ def _persist_extracted_questions(questions: list[dict[str, Any]], subject: str,
         difficulty=difficulty,
     )
     saved = outcome["stats"]["saved"]
+    if diagnostics is not None:
+        # "识别到了但一道都没入库"是最难自查的失败：原因只在日志里。
+        # 这里把统计与拒收理由一并带回调用方，供接口直接告诉老师。
+        diagnostics.update({
+            "requested": outcome["stats"].get("requested", 0),
+            "saved": saved,
+            "duplicated": outcome["stats"].get("duplicated", 0),
+            "rejected": outcome["stats"].get("rejected", 0),
+            "reject_reasons": [r.get("reason", "") for r in (outcome.get("rejected") or [])[:5]],
+        })
     if saved:
         logger.info(f"[提取入库] source={source_label} 新入库={saved} "
                     f"重复回填={outcome['stats']['duplicated']} 不合格={outcome['stats']['rejected']}")
@@ -2589,7 +2643,7 @@ def _persist_extracted_questions(questions: list[dict[str, Any]], subject: str,
     out: list[dict[str, Any]] = []
     for e in sorted(outcome["saved"] + outcome["duplicated"],
                     key=lambda x: x.get("source_index", 0)):
-        out.append({
+        entry: dict[str, Any] = {
             "id": e["id"],
             "type": e["type"],
             "question_text": e["question_text"],
@@ -2603,7 +2657,14 @@ def _persist_extracted_questions(questions: list[dict[str, Any]], subject: str,
             "media_placeholders": e["media_placeholders"],
             "media_files": e.get("media_files") or [],
             **({"duplicated": True} if e.get("duplicated") else {}),
-        })
+        }
+        # 多图提取：把"来自第几张图"带回前端，用于按图分组核对。
+        # 入批去重会把同一题折叠到首次出现的下标，所以重复题自然归到前面那张图。
+        if origin_labels:
+            idx = int(e.get("source_index") or 0)
+            if 0 <= idx < len(origin_labels):
+                entry["source_image"] = origin_labels[idx]
+        out.append(entry)
     return out
 
 
@@ -2739,12 +2800,16 @@ async def _run_pdf_pages(pdf_doc, subject: str, difficulty: str,
             detail += "。失败原因：" + "；".join(notes[:2])
         raise HTTPException(status_code=502, detail=detail)
 
-    saved = _persist_extracted_questions(all_q, subject, difficulty, username, "pdf")
+    pdf_diag: dict[str, Any] = {}
+    saved = _persist_extracted_questions(
+        all_q, subject, difficulty, username, "pdf", diagnostics=pdf_diag)
     fig_warn = _safe_attach(_attach_pdf_figures, saved, pdf_doc, label="PDF 插图")
     page_total = len([p for p in pdf_doc.pages if p])
     dup = sum(1 for q in saved if isinstance(q, dict) and q.get("duplicated"))
     fresh = len(saved) - dup
     note = f"PDF 共 {page_total} 页，识别 {len(all_q)} 题，新增 {fresh} 题"
+    if not saved:
+        note += "；" + _zero_saved_hint(pdf_diag)
     if dup:
         note += f"（重复回填 {dup} 条）"
     if not has_answer_key:
@@ -2754,7 +2819,12 @@ async def _run_pdf_pages(pdf_doc, subject: str, difficulty: str,
         note += "；" + "；".join(extras)
     logger.info(f"用户 {username} PDF 提取完成: {note}")
     return {
-        "message": f"成功从 PDF 提取 {fresh} 道试题" + (f"（另 {dup} 条重复）" if dup else ""),
+        # 三种情况分开说：全新 / 全是重复 / 全被拒。"成功提取 0 道（另 N 条重复）"读着像失败
+        "message": (
+            f"PDF 识别到 {len(all_q)} 道题，但都未通过入库校验" if not saved
+            else (f"这 {dup} 道题题库里已有（重复回填，未新增）" if fresh == 0
+                  else f"成功从 PDF 提取 {fresh} 道试题" + (f"（另 {dup} 条重复）" if dup else ""))
+        ),
         "questions": saved,
         "total": len(saved),
         "note": note,
@@ -2985,9 +3055,14 @@ async def extract_questions_from_text(
                 merged = merge_questions(ok_batches)
                 if not merged:
                     raise ValueError("分批提取均失败: " + "; ".join(failed[:3]))
-                saved = _persist_extracted_questions(merged, _subject, _difficulty, username, _source_label)
+                _b_diag: dict[str, Any] = {}
+                saved = _persist_extracted_questions(
+                    merged, _subject, _difficulty, username, _source_label,
+                    diagnostics=_b_diag)
                 _fig_warn = _safe_attach(_attach_docx_figures, saved, _doc_ctx)
                 note = f"分 {len(batches)} 批提取，成功 {len(batches) - len(failed)} 批，入库 {len(saved)} 道题"
+                if not saved:
+                    note += "；" + _zero_saved_hint(_b_diag)
                 if failed:
                     note += "；未成功：" + "；".join(failed[:3])
                 _extra = [_doc_note] + nonlocal_warns + _fig_warn
@@ -2996,7 +3071,8 @@ async def extract_questions_from_text(
                     note += "；" + "；".join(_extra)
                 logger.info(f"用户 {username} 分批智能提取完成: {note}")
                 return {"questions": saved, "total": len(saved), "note": note,
-                        "message": f"成功提取 {len(saved)} 道试题"}
+                        "message": (f"成功提取 {len(saved)} 道试题" if saved
+                                    else f"识别到 {len(merged)} 道题，但都未通过入库校验")}
 
             task_id = await task_manager.create_task(
                 description=f"教师 {username} 智能提取（约{est or '?'}题/{len(batches)}批）",
@@ -3006,17 +3082,23 @@ async def extract_questions_from_text(
                     "estimated": est,
                     "message": f"文档较长（约识别 {est} 道题，分 {len(batches)} 批提取），已转后台处理，请稍候…"}
 
-    saved_questions = _persist_extracted_questions(questions, subject, difficulty, username, source_label)
+    txt_diag: dict[str, Any] = {}
+    saved_questions = _persist_extracted_questions(
+        questions, subject, difficulty, username, source_label, diagnostics=txt_diag)
     fig_warnings = _safe_attach(_attach_docx_figures, saved_questions, doc_ctx) if doc_ctx else []
     fig_warnings = list(dict.fromkeys((_formula_warn if doc_ctx is not None else []) + fig_warnings))
     if fig_warnings:
         extra = "；".join(fig_warnings)
         extract_note = f"{extract_note}；{extra}" if extract_note else extra
+    if not saved_questions:
+        hint = _zero_saved_hint(txt_diag)
+        extract_note = f"{extract_note}；{hint}" if extract_note else hint
 
     source_display = {"docx": "Word文档", "txt": "文本文件", "md": "Markdown文件", "pdf": "PDF文件", "json": "JSON文件", "json_import": "JSON文件", "paste": "粘贴文本"}
     logger.info(f"用户 {username} 从{source_display.get(source_label, '文件')}提取并入库 {len(saved_questions)} 道试题")
     return {
-        "message": f"成功提取 {len(saved_questions)} 道试题",
+        "message": (f"成功提取 {len(saved_questions)} 道试题" if saved_questions
+                    else f"识别到 {len(questions)} 道题，但都未通过入库校验"),
         "questions": saved_questions,
         "total": len(saved_questions),
         "note": extract_note,
@@ -3240,96 +3322,264 @@ async def _vision_extract_questions(
     return merged, notes
 
 
-async def _extract_image_questions(
-    file_bytes: bytes, mime_type: str, subject: str, difficulty: str,
-    username: str, api_key: str, model_name: str,
-) -> dict[str, Any]:
-    """图片提取的真实实现：同步端点与后台任务共用一份，避免两套逻辑漂移。"""
-    merged, notes = await _vision_extract_questions(
-        file_bytes, mime_type, subject, difficulty, api_key, model_name)
-    if not merged:
-        raise HTTPException(status_code=502, detail="未提取到任何试题（模型输出解析失败，请重试或换更清晰的截图）")
+# ── 图片提取：支持一次多张 ────────────────────────────────────
+# 张数上限与并发路数都做成系统配置项（系统配置 → AI 输出与解析）；
+# 这里是读不到配置时的兜底值
+_MAX_EXTRACT_IMAGES = 10
+_MAX_EXTRACT_CONCURRENCY = 2
+_MAX_EXTRACT_TOTAL_MB = 60
+_MAX_EXTRACT_IMG_BYTES = 20 * 1024 * 1024
+_EXTRACT_IMG_EXTS = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp'}
+_EXTRACT_FMT_MIME = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png",
+                     "gif": "image/gif", "webp": "image/webp", "bmp": "image/bmp"}
 
-    saved_questions = _persist_extracted_questions(merged, subject, difficulty, username, "image_extract")
-    logger.info(f"用户 {username} 图片提取: 模型输出 {len(merged)} 题, 入库 {len(saved_questions)} 题")
+
+def _extract_image_limits() -> tuple[int, int]:
+    """(一次最多几张, 并发几路)。配置越界/被改坏时按 1..30 与 1..4 收口。"""
+    def _int(key: str, default: int, lo: int, hi: int) -> int:
+        try:
+            val = int(get_config_value(key, default))
+        except (TypeError, ValueError):
+            val = default
+        return max(lo, min(hi, val))
+
+    return (_int("MAX_EXTRACT_IMAGES", _MAX_EXTRACT_IMAGES, 1, 30),
+            _int("EXTRACT_IMAGE_CONCURRENCY", _MAX_EXTRACT_CONCURRENCY, 1, 4))
+
+
+async def _read_extract_image(uf: UploadFile) -> tuple[bytes, str]:
+    """单张图：大小前置 → 硬上限 → 魔法字节验真 → 方向校正，返回 (bytes, mime)。
+
+    必须在请求返回前读完：UploadFile 在响应结束时就关了，后台任务再去 read 会炸。
+    """
+    if uf.size is not None and uf.size > _MAX_EXTRACT_IMG_BYTES:
+        raise HTTPException(status_code=400, detail="图片过大（上限 20MB），请压缩后重试")
+    raw = await uf.read(_MAX_EXTRACT_IMG_BYTES + 1)
+    if len(raw) > _MAX_EXTRACT_IMG_BYTES:
+        raise HTTPException(status_code=400, detail="图片过大（上限 20MB），请压缩后重试")
+    if len(raw) < 100:
+        raise HTTPException(status_code=400, detail="图片内容过小，请上传清晰的试卷截图")
+    from backend.api.image_gen_service import _sniff_image_format
+    fmt = _sniff_image_format(raw)
+    if not fmt:
+        raise HTTPException(status_code=400, detail="上传内容不是可识别的图片文件")
+    try:
+        raw, _changed = await asyncio.to_thread(
+            prepare_image_bytes, raw, max_bytes=10 * 1024 * 1024, max_edge=0, label="题目提取")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    # MIME 按真实格式定，不信扩展名
+    return raw, _EXTRACT_FMT_MIME.get(fmt, "image/jpeg")
+
+
+def _zero_saved_hint(diag: dict[str, Any] | None = None) -> str:
+    """「识别到了但一道都没入库」的统一说法。
+
+    图片、PDF、Word、粘贴四条路径都会走到这里：只回"提取 0 道"老师无从下手，
+    而拒收理由以前只在日志里。没有理由时也给一句可操作的兜底。
+    """
+    reasons = [r for r in ((diag or {}).get("reject_reasons") or []) if r]
+    head = "；".join(dict.fromkeys(reasons))[:200]
+    return "未入库原因：" + (head or "题干/选项/答案缺失或格式异常，建议检查原文或换更清晰的来源")
+
+
+def _join_extract_notes(notes: list[str], limit: int = 5) -> str:
+    """notes 会整段进前端 toast / 错误提示：不截断的话 10 张图的清单能铺满整屏"""
+    if not notes:
+        return ""
+    head = "；".join(notes[:limit])
+    return head if len(notes) <= limit else f"{head}；…等 {len(notes)} 条"
+
+
+async def _extract_images_questions(
+    prepared: list[tuple[bytes, str] | None], prep_notes: list[str],
+    subject: str, difficulty: str, username: str, api_key: str, model_name: str,
+    concurrency: int = 1,
+) -> dict[str, Any]:
+    """多张图片 → 试题列表（同步端点与后台任务共用）。
+
+    四处刻意设计：
+      1. 逐张识别、用完即把字节置空 —— 10 张原图同时驻留内存没必要；
+      2. 单张失败只记一笔、继续后面的 —— 一张糊掉的截图不该让另外 9 张白跑
+         （视觉调用是花钱的，整批失败等于钱白花）；
+      3. 并发只决定"同时在路上"几路，结果一律按下标拼回去 ——
+         按完成先后入库会把第 3 张的题算到第 1 张头上；
+      4. 全部合并成一份再入库 —— 一次查重、一次回填，source_index 保序，
+         前端按 source_image 分组时"图片顺序 = 题号顺序"。
+    """
+    from backend.ai_task_manager import report_progress
+    total = len(prepared)
+    conc = max(1, min(int(concurrency or 1), max(1, total)))
+    sem = asyncio.Semaphore(conc)
+    lock = asyncio.Lock()
+    # 每张图的结果先落进自己的格子，最后按下标拼回：并发不会打乱"图序 = 题序"
+    per_image: list[tuple[list[dict[str, Any]], list[str], str | None] | None] = [None] * total
+    finished = 0
+
+    async def _one(idx: int) -> None:
+        nonlocal finished
+        item = prepared[idx]
+        if item is None:              # 请求阶段就没读出来的，note 已经记过
+            return
+        async with sem:
+            img_bytes, mime_type = item
+            try:
+                questions, sub_notes = await _vision_extract_questions(
+                    img_bytes, mime_type, subject, difficulty, api_key, model_name)
+                per_image[idx] = (questions, sub_notes, None)
+            except HTTPException as exc:
+                per_image[idx] = ([], [], str(exc.detail))
+                logger.warning(
+                    f"[图片提取] {username} 第 {idx + 1}/{total} 张失败: {exc.detail}")
+            except Exception as exc:   # 单张异常不连坐整批
+                per_image[idx] = ([], [], str(exc))
+                logger.exception(f"[图片提取] {username} 第 {idx + 1}/{total} 张异常")
+            finally:
+                prepared[idx] = None   # 让这一张的字节尽快被回收
+            async with lock:
+                finished += 1
+                report_progress(phase="extract", done=finished, total=total,
+                                message=f"已完成 {finished}/{total} 张")
+
+    report_progress(phase="extract", done=0, total=total, message=f"准备识别 {total} 张")
+    await asyncio.gather(*(_one(i) for i in range(total)))
+
+    all_q: list[dict[str, Any]] = []
+    origins: list[str] = []      # 与 all_q 等长：该题来自第几张图
+    notes: list[str] = list(prep_notes)
+    ok_images = 0
+    for idx, entry in enumerate(per_image, start=1):
+        if entry is None:
+            continue
+        questions, sub_notes, err = entry
+        if err:
+            notes.append(f"第 {idx} 张：{err}")
+            continue
+        if not questions:
+            notes.append(f"第 {idx} 张未识别到试题")
+            continue
+        ok_images += 1
+        all_q.extend(questions)
+        origins.extend([str(idx)] * len(questions))
+        for note in sub_notes:
+            notes.append(f"第 {idx} 张：{note}")
+
+    if not all_q:
+        raise HTTPException(
+            status_code=502,
+            detail=_join_extract_notes(notes)
+            or "未提取到任何试题（模型输出解析失败，请重试或换更清晰的截图）")
+
+    report_progress(phase="extract", done=total, total=total)
+    diag: dict[str, Any] = {}
+    saved_questions = _persist_extracted_questions(
+        all_q, subject, difficulty, username, "image_extract",
+        origin_labels=origins, diagnostics=diag)
+    logger.info(
+        f"用户 {username} 图片提取: {ok_images}/{total} 张可用, "
+        f"模型输出 {len(all_q)} 题, 入库 {len(saved_questions)} 题")
+
+    if not saved_questions:
+        # 识别出来了但一道都没入库：只回"提取 0 道"老师无从下手，把拒收理由说出来
+        head = f"从 {ok_images} 张图片" if total > 1 else ""
+        msg = f"{head}识别到 {diag.get('requested', len(all_q))} 道题，但都未通过入库校验"
+        notes.append(_zero_saved_hint(diag))
+        if ok_images < total:
+            msg += f"（{total - ok_images} 张未成功）"
+    else:
+        msg = (f"从 {ok_images} 张图片提取 {len(saved_questions)} 道试题" if total > 1
+               else f"成功从图片提取 {len(saved_questions)} 道试题")
+        if ok_images < total:
+            msg += f"（{total - ok_images} 张未成功）"
     return {
-        "message": f"成功从图片提取 {len(saved_questions)} 道试题",
+        "message": msg,
         "questions": saved_questions,
         "total": len(saved_questions),
-        "note": "；".join(notes),
+        "note": _join_extract_notes(notes),
+        "images": total,
+        "images_ok": ok_images,
     }
 
 
-@router.post("/extract-from-image", summary="从图片中智能提取试题（使用视觉模型）")
+@router.post("/extract-from-image", summary="从图片中智能提取试题（支持一次多张）")
 async def extract_questions_from_image(
     request: Request,
     subject: str = Form(""),
     difficulty: str = Form("medium"),
     background: str = Form("0"),
-    file: UploadFile = File(...),
+    files: list[UploadFile] | None = File(None),
+    file: UploadFile | None = File(None),
 ):
-    """从图片（截图/扫描件）中提取试题，使用视觉模型识别"""
+    """从图片（截图/扫描件）中提取试题，使用视觉模型识别。
+
+    多张用 `files` 传多份；`file` 保留给只发单文件的旧客户端（桌面端打包版）。
+    """
     user = get_current_user(request)
     username = user["username"]
-
     if not can_manage_html_files(username):
         raise HTTPException(status_code=403, detail="权限不足：需要教师或管理员权限")
     subject = _question_subject(subject)
 
-    # 验证图片格式
-    filename_lower = (file.filename or "").lower()
-    ext = os.path.splitext(filename_lower)[1]
-    supported_images = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp'}
-    if ext not in supported_images:
-        raise HTTPException(status_code=400, detail=f"不支持的图片格式: {ext}，支持 jpg/png/gif/webp/bmp")
+    uploads = [f for f in (files or []) if f is not None and (f.filename or "").strip()]
+    if not uploads and file is not None and (file.filename or "").strip():
+        uploads = [file]
+    if not uploads:
+        raise HTTPException(status_code=400, detail="请选择要提取的图片")
+    max_images, concurrency = _extract_image_limits()
+    if len(uploads) > max_images:
+        raise HTTPException(
+            status_code=400, detail=f"一次最多 {max_images} 张图片，请分批提取")
 
-    # 读取图片（直接在内存处理，不落盘）。M3: 大小前置 + 硬上限 + 魔法字节验真
-    _MAX_IMG_BYTES = 20 * 1024 * 1024
-    if file.size is not None and file.size > _MAX_IMG_BYTES:
-        raise HTTPException(status_code=400, detail="图片过大（上限 20MB），请压缩后重试")
-    file_bytes = await file.read(_MAX_IMG_BYTES + 1)
-    if len(file_bytes) > _MAX_IMG_BYTES:
-        raise HTTPException(status_code=400, detail="图片过大（上限 20MB），请压缩后重试")
-    if len(file_bytes) < 100:
-        raise HTTPException(status_code=400, detail="图片内容过小，请上传清晰的试卷截图")
-    from backend.api.image_gen_service import _sniff_image_format
-    _fmt = _sniff_image_format(file_bytes)
-    if not _fmt:
-        raise HTTPException(status_code=400, detail="上传内容不是可识别的图片文件")
-    try:
-        file_bytes, _changed = await asyncio.to_thread(
-            prepare_image_bytes, file_bytes,
-            max_bytes=10 * 1024 * 1024, max_edge=0, label="题目提取")
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    # MIME 按真实格式定, 不信扩展名
-    _fmt_mime = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png",
-                 "gif": "image/gif", "webp": "image/webp", "bmp": "image/bmp"}
-    mime_type = _fmt_mime.get(_fmt, "image/jpeg")
-    # 获取 API Key
+    # 便宜的校验先做：别让老师等到第 8 张才发现第 1 张是 PDF
+    bad_ext = []
+    declared_bytes = 0
+    for i, uf in enumerate(uploads, start=1):
+        ext = os.path.splitext((uf.filename or "").lower())[1]
+        if ext not in _EXTRACT_IMG_EXTS:
+            bad_ext.append(f"第 {i} 张({ext or '未知格式'})")
+        declared_bytes += uf.size or 0
+    if bad_ext:
+        raise HTTPException(
+            status_code=400,
+            detail=f"不支持的图片格式：{'、'.join(bad_ext)}，支持 jpg/png/gif/webp/bmp")
+    if declared_bytes > _MAX_EXTRACT_TOTAL_MB * 1024 * 1024:
+        raise HTTPException(
+            status_code=400, detail=f"图片总大小超过 {_MAX_EXTRACT_TOTAL_MB}MB，请分批提取")
+
     api_key, _ = get_api_keys(username)
     if not api_key:
         raise HTTPException(status_code=400, detail="未配置 API Key")
-
-    # 调用视觉模型提取试题
     model_name = resolve_vl_model(get_config_value("MODEL_VL_NAME", ""))
+
+    # 必须在请求生命周期内读完：后台任务启动时 UploadFile 已经关了。
+    # 单张读失败只跳过这一张，不连坐整批。
+    prepared: list[tuple[bytes, str] | None] = []
+    prep_notes: list[str] = []
+    for i, uf in enumerate(uploads, start=1):
+        try:
+            prepared.append(await _read_extract_image(uf))
+        except HTTPException as exc:
+            prepared.append(None)
+            prep_notes.append(f"第 {i} 张：{exc.detail}")
+    if not any(prepared):
+        raise HTTPException(status_code=400,
+                            detail=_join_extract_notes(prep_notes) or "没有可用的图片")
+
+    async def _run_images() -> dict[str, Any]:
+        return await _extract_images_questions(
+            prepared, prep_notes, subject, difficulty, username, api_key, model_name,
+            concurrency=concurrency)
 
     if (background or "").strip().lower() in ("1", "true", "yes"):
         from backend.ai_task_manager import task_manager
-
-        async def _run_image() -> dict[str, Any]:
-            return await _extract_image_questions(
-                file_bytes, mime_type, subject, difficulty, username, api_key, model_name)
-
         task_id = await task_manager.create_task(
-            description=f"教师 {username} 图片提取试题",
-            coro_factory=_run_image,
+            description=f"教师 {username} 图片提取试题（{len(uploads)} 张）",
+            coro_factory=_run_images,
         )
         return {"mode": "task", "task_id": task_id,
-                "message": "图片提取已转后台处理，请稍候…"}
+                "message": f"{len(uploads)} 张图片提取已转后台处理，请稍候…"}
 
-    return await _extract_image_questions(
-        file_bytes, mime_type, subject, difficulty, username, api_key, model_name)
+    return await _run_images()
 
 
 def _normalize_question_json(q: dict[str, Any]) -> dict[str, Any]:

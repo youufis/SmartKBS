@@ -243,6 +243,8 @@ export interface QuestionInfo {
   };
   /** 配图统计（出题/生图接口返回，用于提示哪些图没成功） */
   media_summary?: { placeholders: number; media_files: number; done: number; pending: number; failed: number };
+  /** 多图提取返回：这道题来自第几张图（"1"、"2"…），用于按图分组核对 */
+  source_image?: string;
 }
 
 // ── AI 智能批改类型 ──

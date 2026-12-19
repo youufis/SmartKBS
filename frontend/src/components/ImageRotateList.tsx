@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react'
 import { Button, Space, Tooltip, Typography } from 'antd'
 import {
-  DeleteOutlined, FileOutlined, RotateLeftOutlined, RotateRightOutlined,
+  DeleteOutlined, FileOutlined, LeftOutlined, RightOutlined,
+  RotateLeftOutlined, RotateRightOutlined,
 } from '@ant-design/icons'
 import { useTranslation } from 'react-i18next'
 import { message } from '../utils/feedback'
@@ -19,6 +20,10 @@ interface Props {
   showNonImages?: boolean
   /** 是否显示文件大小（作业提交需要；聊天预览不需要） */
   showSize?: boolean
+  /** 是否在文件名前显示序号（多图提取：顺序即出题顺序） */
+  showIndex?: boolean
+  /** 显示前移/后移按钮，用于调整顺序（多图提取：顺序即出题顺序） */
+  sortable?: boolean
 }
 
 function formatBytes(n: number): string {
@@ -33,9 +38,13 @@ const FileCard: React.FC<{
   previewHeight: number
   readonly?: boolean
   showSize?: boolean
+  index?: number
+  total?: number
+  showIndex?: boolean
   onRotate?: (degrees: number) => void
+  onMove?: (dir: -1 | 1) => void
   onRemove?: () => void
-}> = ({ file, rotating, previewHeight, readonly, showSize, onRotate, onRemove }) => {
+}> = ({ file, rotating, previewHeight, readonly, showSize, index, total, showIndex, onRotate, onMove, onRemove }) => {
   const { t, i18n } = useTranslation('common')
   const isEn = i18n.language?.startsWith('en')
   const tr = (key: string, zh: string, en: string) => t(key, { defaultValue: isEn ? en : zh })
@@ -83,15 +92,39 @@ const FileCard: React.FC<{
         )}
       </div>
       <Typography.Text ellipsis style={{ width: '100%', fontSize: 12, textAlign: 'center' }} title={file.name}>
-        {file.name}
+        {showIndex && typeof index === 'number' ? `${index + 1}. ` : ''}{file.name}
       </Typography.Text>
       {showSize && file.size > 0 && (
         <Typography.Text type="secondary" style={{ fontSize: 11 }}>
           {formatBytes(file.size)}
         </Typography.Text>
       )}
-      {!readonly && (image || onRemove) && (
+      {!readonly && (image || onRemove || onMove) && (
         <Space size={2} className="image-rotate-actions" style={rotating ? { opacity: 1 } : undefined}>
+          {onMove && (
+            <>
+              <Tooltip title={tr('moveEarlier', '前移', 'Move earlier')}>
+                <Button
+                  size="small"
+                  type="text"
+                  aria-label={tr('moveEarlier', '前移', 'Move earlier')}
+                  icon={<LeftOutlined />}
+                  disabled={!index || rotating}
+                  onClick={() => onMove(-1)}
+                />
+              </Tooltip>
+              <Tooltip title={tr('moveLater', '后移', 'Move later')}>
+                <Button
+                  size="small"
+                  type="text"
+                  aria-label={tr('moveLater', '后移', 'Move later')}
+                  icon={<RightOutlined />}
+                  disabled={index === undefined || total === undefined || index >= total - 1 || rotating}
+                  onClick={() => onMove(1)}
+                />
+              </Tooltip>
+            </>
+          )}
           {image && (
             <>
               <Tooltip title={rotatable ? tr('rotateLeft', '左转 90°', 'Rotate left 90°') : tr('rotateGifUnsupported', 'GIF 动图不支持手动旋转', 'Animated GIFs cannot be rotated')}>
@@ -138,6 +171,7 @@ const FileCard: React.FC<{
 /** 本地选择的图片/文件预览 + 手动旋转（方案三兜底）。 */
 const ImageRotateList: React.FC<Props> = ({
   files, onChange, onRemove, previewHeight = 90, readonly = false, showNonImages = true, showSize = false,
+  showIndex = false, sortable = false,
 }) => {
   const { t, i18n } = useTranslation('common')
   const isEn = i18n.language?.startsWith('en')
@@ -157,6 +191,15 @@ const ImageRotateList: React.FC<Props> = ({
     } finally {
       setRotating(null)
     }
+  }
+
+  const move = (index: number, dir: -1 | 1) => {
+    const to = index + dir
+    if (to < 0 || to >= files.length) return
+    const next = files.slice()
+    const [moved] = next.splice(index, 1)
+    next.splice(to, 0, moved)
+    onChange(next)
   }
 
   const visibleCount = showNonImages ? files.length : files.filter(isImageFile).length
@@ -182,7 +225,11 @@ const ImageRotateList: React.FC<Props> = ({
           previewHeight={previewHeight}
           readonly={readonly}
           showSize={showSize}
+          index={index}
+          total={files.length}
+          showIndex={showIndex}
           onRotate={(degrees) => void rotate(index, degrees)}
+          onMove={sortable ? (dir) => move(index, dir) : undefined}
           onRemove={onRemove ? () => onRemove(index) : undefined}
         />
         )
