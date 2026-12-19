@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { Layout, Card, Table, Button, Modal, Form, Input, Select, Segmented, InputNumber, Tag, Space, Typography, Tooltip, Popconfirm, Popover, Row, Col, Divider, Empty, Tabs, Upload, DatePicker, Dropdown, Badge, theme } from 'antd'
+import { Layout, Card, Table, Button, Modal, Form, Input, Select, Segmented, InputNumber, Tag, Space, Typography, Tooltip, Popconfirm, Popover, Row, Col, Divider, Empty, Tabs, Upload, DatePicker, Dropdown, Badge, theme, type MenuProps } from 'antd'
 import { message, modalApi } from '../utils/feedback'
 import {
   PlusOutlined, ReloadOutlined, EditOutlined, DeleteOutlined, ClearOutlined,
   LoadingOutlined, BookOutlined, FilterOutlined, FileTextOutlined, UploadOutlined, TagsOutlined,
   BarChartOutlined, ExclamationCircleOutlined, UndoOutlined,
-  PictureOutlined, UpOutlined, ToolOutlined, DownloadOutlined,
+  PictureOutlined, UpOutlined, ToolOutlined, DownloadOutlined, SnippetsOutlined,
 } from '@ant-design/icons'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import dayjs, { type Dayjs } from 'dayjs'
@@ -14,7 +14,11 @@ import apiClient from '../api/client'
 import { authedFileUrl } from '../api/client'
 import KnowledgePointSelect, { splitKps, joinKps } from '../components/KnowledgePointSelect'
 import useSubjectOptions from '../hooks/useSubjectOptions'
-import { pollAiTask } from '../api/aiTask'
+import { pollAiTask, pollAiTaskWithProgress } from '../api/aiTask'
+import {
+  imagesFromDataTransfer, isSupportedImage, nameForPasted, readClipboardImages, shrinkImageIfNeeded,
+} from '../utils/imageClipboard'
+import { usePasteImages } from '../utils/usePasteImages'
 import ImageRotateList from '../components/ImageRotateList'
 import { describeProgress } from '../utils/aiProgress'
 import { useAuthStore } from '../stores/authStore'
@@ -56,6 +60,24 @@ const DIFFICULTY_COLORS: Record<string, string> = {
  * 实测点一个复选框阻塞主线程约 1.1 秒，加这条后回到几十毫秒。
  */
 const CELL_UPDATE = (record: QuestionInfo, prevRecord: QuestionInfo) => record !== prevRecord
+
+/** 一次最多提取几张：真正生效的值由系统配置下发（读不到时用这个兜底） */
+const DEFAULT_EXTRACT_MAX_IMAGES = 10
+
+/** 提取结果按「来源图片」分组：多页试卷逐张上传时，老师要能对回原图核对 */
+function groupExtractedByImage(list: QuestionInfo[]) {
+  const groups: { key: string; label: string; items: { q: QuestionInfo; idx: number }[] }[] = []
+  list.forEach((q, idx) => {
+    const key = String(q.source_image || '')
+    let group = groups.find((g) => g.key === key)
+    if (!group) {
+      group = { key, label: key, items: [] }
+      groups.push(group)
+    }
+    group.items.push({ q, idx })
+  })
+  return groups
+}
 
 const DIFFICULTY_LABELS: Record<string, string> = {
   easy: 'easy',
@@ -191,12 +213,111 @@ const QuestionBankPage: React.FC = () => {
   const [extractDifficulty, setExtractDifficulty] = useState('medium')
   const [extractText, setExtractText] = useState('')
   const [extractFile, setExtractFile] = useState<File | null>(null)
-  const [extractImageFile, setExtractImageFile] = useState<File | null>(null)
+  /** 多图提取：数组顺序 = 提取顺序 = 题号顺序 */
+  const [extractImageFiles, setExtractImageFilesState] = useState<File[]>([])
+  /** 与 state 同步的 ref：add/remove 要在同一个事件里连续判断上限，不能等渲染 */
+  const extractImagesRef = useRef<File[]>([])
+  const setExtractImageFiles = useCallback((next: File[]) => {
+    extractImagesRef.current = next
+    setExtractImageFilesState(next)
+  }, [])
+  /** 后台任务上报的「正在识别第 i/N 张」 */
+  const [extractProgress, setExtractProgress] = useState('')
+  /** 一次能选几张：跟着系统配置走，避免"界面让选 10 张、后端只收 3 张" */
+  const [extractMaxImages, setExtractMaxImages] = useState(DEFAULT_EXTRACT_MAX_IMAGES)
+
   const [extracting, setExtracting] = useState(false)
   const [extractedQuestions, setExtractedQuestions] = useState<QuestionInfo[]>([])
   const [extractError, setExtractError] = useState<string | null>(null)
   const [extractElapsed, setExtractElapsed] = useState(0)
   const extractTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  /** 张数上限来自系统配置，首次打开提取页签时拉一次 */
+  const extractLimitsLoadedRef = useRef(false)
+  useEffect(() => {
+    if (!showGeneratePanel || genTab !== 'extract' || extractLimitsLoadedRef.current) return
+    extractLimitsLoadedRef.current = true
+    apiClient.get('/api/questions/extract-image-limits')
+      .then(({ data }) => {
+        const n = Math.floor(Number(data?.max_images))
+        if (Number.isFinite(n) && n > 0) setExtractMaxImages(n)
+
+      })
+      .catch(() => { extractLimitsLoadedRef.current = false })   // 失败就下次再试，不打扰老师
+  }, [showGeneratePanel, genTab])
+
+  /** 追加图片：去重、限流到系统配置的张数上限，并顺手清掉「文档」以免两种输入混着提交 */
+  const addExtractImages = useCallback((files: File[]) => {
+    const imgs = files.filter(isSupportedImage)
+    if (!imgs.length) {
+      message.warning(t('dropImageOnly'))
+      return
+    }
+    const next = extractImagesRef.current.slice()
+    let dropped = 0
+    for (const f of imgs) {
+      const dup = next.some((x) => x.name === f.name && x.size === f.size && x.lastModified === f.lastModified)
+      if (dup) continue
+      if (next.length >= extractMaxImages) {
+        dropped += 1
+        continue
+      }
+      next.push(f)
+    }
+    if (dropped) message.warning(t('imageLimitHit', { max: extractMaxImages }))
+    if (next.length === extractImagesRef.current.length) return
+    setExtractImageFiles(next)
+    setExtractFile(null)
+    setExtractError(null)
+  }, [t, setExtractImageFiles, extractMaxImages])
+
+  // 只在「智能提取」页签激活时接管 Ctrl+V：粘到别处的图（比如题干编辑器）不应被这里吃掉
+  usePasteImages({
+    active: showGeneratePanel && genTab === 'extract',
+    onFiles: addExtractImages,
+    onNothing: () => message.warning(t('dropImageOnly')),
+  })
+
+  /** 「粘贴」按钮：浏览器不给读剪贴板（HTTP / 未授权）时降级成按键提示 */
+  const handleExtractPaste = async () => {
+    try {
+      const files = await readClipboardImages()
+      if (!files.length) {
+        message.warning(t('pasteEmpty'))
+        return
+      }
+      addExtractImages(files)
+    } catch {
+      message.warning(t('pasteManualHint'))
+    }
+  }
+
+  /**
+   * 右键菜单：浏览器自带的右键「粘贴」只出现在可编辑元素上，这块是普通 div，
+   * 原生菜单里没有粘贴项 —— 所以自己造一个。
+   */
+  const extractContextMenu: MenuProps = {
+    items: [
+      { key: 'paste', label: t('contextPasteImage'), icon: <SnippetsOutlined /> },
+      ...(extractImageFiles.length ? [{ key: 'clear', label: t('clearImages') }] : []),
+    ],
+    onClick: ({ key, domEvent }) => {
+      domEvent.preventDefault()
+      if (key === 'paste') void handleExtractPaste()
+      if (key === 'clear') setExtractImageFiles([])
+    },
+  }
+
+  /** 拖拽入口：截图工具把图落到页面上比先存盘再点「选择图片」快得多 */
+  const handleExtractDrop = (e: React.DragEvent) => {
+    e.preventDefault()
+    const files = imagesFromDataTransfer(e.dataTransfer)
+    if (!files.length) {
+      message.warning(t('dropImageOnly'))
+      return
+    }
+    addExtractImages(files)
+  }
 
   // ── 题库列表 ──
   const [questions, setQuestions] = useState<QuestionInfo[]>([])
@@ -551,7 +672,7 @@ const QuestionBankPage: React.FC = () => {
 
   // ── 提取试题（文本/Word/PDF 与图片共用同一个入口）──
   const handleExtract = async () => {
-    if (!extractText.trim() && !extractFile && !extractImageFile) {
+    if (!extractText.trim() && !extractFile && !extractImageFiles.length) {
       message.warning(t('uploadDocument'))
       return
     }
@@ -564,9 +685,14 @@ const QuestionBankPage: React.FC = () => {
     }, 1000)
     try {
       let res: any
-      if (extractImageFile) {
+      if (extractImageFiles.length) {
+        const count = extractImageFiles.length
         const formData = new FormData()
-        formData.append('file', extractImageFile)
+        // 一次请求带多张：后端逐张提取、合并后统一入库，只产生一个后台任务
+        for (const [i, f] of extractImageFiles.entries()) {
+          const prepared = await shrinkImageIfNeeded(nameForPasted(f), 10 * 1024 * 1024, 3000)
+          formData.append('files', prepared, prepared.name || `image-${i + 1}.png`)
+        }
         formData.append('subject', extractSubject || subjectDefault || subjectOptions[0] || '')
         formData.append('difficulty', extractDifficulty)
         // 图片提取统一转后台：长图会被切片并逐轮续提，同步请求容易撞网关超时
@@ -578,10 +704,23 @@ const QuestionBankPage: React.FC = () => {
         res = data
         if (res.mode === 'task' && res.task_id) {
           message.info(t('imageExtractQueued'))
-          const polled = await pollAiTask(res.task_id, 900000)
-          if (!polled) throw new Error(t('extractFail'))
-          if (polled.error) throw new Error(String(polled.error))
-          res = polled
+          // 多图是串行识别的（每张 20–60 秒），10 张就要十几分钟，超时值按张数放宽
+          const maxWait = Math.max(900000, count * 240000)
+          try {
+            const state = await pollAiTaskWithProgress(
+              res.task_id,
+              (p) => setExtractProgress(describeProgress(p, t)),
+              maxWait,
+            )
+            res = state.result
+          } catch (e: any) {
+            // 超时 ≠ 失败：后台还在跑，说"失败"会让人重复提交、重复烧配额
+            if (e?.aiTaskTimeout) throw new Error(t('extractStillRunning'), { cause: e })
+            throw new Error(e?.message || t('extractFail'), { cause: e })
+          } finally {
+            setExtractProgress('')
+          }
+          if (!res) throw new Error(t('extractFail'))
         }
       } else {
         const formData = new FormData()
@@ -602,15 +741,22 @@ const QuestionBankPage: React.FC = () => {
           res = polled as typeof res
         }
       }
+      const savedCount = Number(res.total ?? (res.questions?.length || 0))
       setExtractedQuestions(res.questions || [])
-      message.success(res.message || t('extractedCount', { count: res.total || 0 }))
-      if (res.note) message.info(res.note)
+      if (savedCount > 0) {
+        message.success(res.message || t('extractedCount', { count: savedCount }))
+      } else {
+        // 识别出来了但一道都没入库：这里必须是 warning，"成功"两个字会让人以为完事了
+        message.warning(res.message || t('extractNothingSaved'))
+      }
+      if (res.note) message.info(res.note, 8)
       loadQuestions()
     } catch (err: any) {
       const errMsg = err?.response?.data?.detail || err?.message || t('extractFail')
       setExtractError(errMsg)
     } finally {
       if (extractTimerRef.current) clearInterval(extractTimerRef.current)
+      setExtractProgress('')
       setExtracting(false)
     }
   }
@@ -1544,7 +1690,7 @@ const QuestionBankPage: React.FC = () => {
                                   return Upload.LIST_IGNORE
                                 }
                                 setExtractFile(file)
-                                setExtractImageFile(null)
+                                setExtractImageFiles([])
                                 setExtractError(null)
                                 return false
                               }}
@@ -1562,36 +1708,65 @@ const QuestionBankPage: React.FC = () => {
                         <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 2 }}>
                           {t('imageExtractHint')}
                         </Typography.Text>
-                        <div style={{ marginTop: 4 }}>
-                          <Upload
-                            accept=".jpg,.jpeg,.png,.gif,.webp,.bmp"
-                            maxCount={1}
-                            showUploadList={false}
-                            beforeUpload={(file) => {
-                              setExtractImageFile(file)
-                              setExtractFile(null)
-                              setExtractError(null)
-                              return Upload.LIST_IGNORE
-                            }}
-                          >
-                            <Button icon={<UploadOutlined />} disabled={extracting}>
-                              {extractImageFile ? t('fileReplace') : t('selectImage')}
+                        <Dropdown trigger={['contextMenu']} menu={extractContextMenu}>
+                        <div style={{ marginTop: 4 }} onDragOver={(e) => e.preventDefault()} onDrop={handleExtractDrop}>
+                          <Space size={8} wrap>
+                            <Upload
+                              accept=".jpg,.jpeg,.png,.gif,.webp,.bmp"
+                              multiple
+                              showUploadList={false}
+                              beforeUpload={(file) => {
+                                // antd 对多选是逐张回调，这里逐张追加即可
+                                addExtractImages([file])
+                                return Upload.LIST_IGNORE
+                              }}
+                            >
+                              <Button icon={<UploadOutlined />} disabled={extracting}>
+                                {extractImageFiles.length ? t('addMoreImages') : t('selectImage')}
+                              </Button>
+                            </Upload>
+                            <Button
+                              icon={<SnippetsOutlined />}
+                              disabled={extracting}
+                              onClick={() => void handleExtractPaste()}
+                            >
+                              {t('pasteImage')}
                             </Button>
-                          </Upload>
-                          {extractImageFile && (
+                            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                              {extractImageFiles.length
+                                ? t('imagesSelected', { count: extractImageFiles.length, max: extractMaxImages })
+                                : t('multiImageDropHint', { max: extractMaxImages })}
+                            </Typography.Text>
+                            {extractImageFiles.length > 0 && (
+                              <Button
+                                type="text"
+                                size="small"
+                                disabled={extracting}
+                                onClick={() => setExtractImageFiles([])}
+                              >
+                                {t('clearImages')}
+                              </Button>
+                            )}
+                          </Space>
+                          {extractImageFiles.length > 0 && (
                             <div style={{ marginTop: 8 }}>
                               <ImageRotateList
-                                files={[extractImageFile]}
-                                onChange={(files) => setExtractImageFile(files[0] || null)}
-                                onRemove={() => setExtractImageFile(null)}
+                                files={extractImageFiles}
+                                onChange={setExtractImageFiles}
+                                onRemove={(i) => setExtractImageFiles(extractImagesRef.current.filter((_, idx) => idx !== i))}
                                 previewHeight={110}
+                                showIndex
+                                sortable
                               />
                               <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 4 }}>
                                 {tr('rotateThenExtract', '悬停图片可左转/右转，确认方向后点下方「开始提取」。', 'Hover an image to rotate it, then click "Start Extract" below.')}
+                                {' '}
+                                {tr('imageOrderHint', '序号即出题顺序，多页试卷请按页序排好。', 'Numbers are the output order — keep multi-page scans in page order.')}
                               </Typography.Text>
                             </div>
                           )}
                         </div>
+                        </Dropdown>
                       </div>
                       <div style={{ marginTop: 16 }}>
                         <Typography.Text strong style={{ fontSize: 13 }}>{t('orPasteText')}</Typography.Text>
@@ -1601,7 +1776,7 @@ const QuestionBankPage: React.FC = () => {
                           onChange={(e) => setExtractText(e.target.value)}
                           placeholder={t('pasteExamplePlaceholder')}
                           style={{ marginTop: 4 }}
-                          disabled={!!extractFile || !!extractImageFile}
+                          disabled={!!extractFile || extractImageFiles.length > 0}
                         />
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 16 }}>
@@ -1610,9 +1785,11 @@ const QuestionBankPage: React.FC = () => {
                           onClick={handleExtract}
                           loading={extracting}
                           icon={extracting ? <LoadingOutlined /> : <FileTextOutlined />}
-                          disabled={extracting || (!extractText.trim() && !extractFile && !extractImageFile)}
+                          disabled={extracting || (!extractText.trim() && !extractFile && !extractImageFiles.length)}
                         >
-                          {extracting ? t('extractingWithTime', { time: extractElapsed }) : t('startExtract')}
+                          {extracting
+                            ? `${t('extractingWithTime', { time: extractElapsed })}${extractProgress ? ` · ${extractProgress}` : ''}`
+                            : t('startExtract')}
                         </Button>
                         {extractError && (
                           <Typography.Text type="danger" style={{ fontSize: 13 }}>
@@ -1627,30 +1804,50 @@ const QuestionBankPage: React.FC = () => {
                           <Divider style={{ fontSize: 14 }}>
                             {t('extractedCount', { count: extractedQuestions.length })}
                           </Divider>
-                          {extractedQuestions.map((q, idx) => (
-                            <Card
-                              key={`${q.id}-${idx}`}
-                              size="small"
-                              className="question-rich-body"
-                              style={{ marginBottom: 8, background: TINT.success.bg, border: `1px solid ${TINT.success.border}` }}
-                              title={<span style={{ fontSize: 14 }}>#{idx + 1} {TYPE_LABELS[q.type] || q.type}</span>}
-                            >
-                              <FormulaRenderer content={q.question_text} />
-                              {q.options && Object.entries(q.options).map(([k, v]) => (
-                                <div key={k} style={{ margin: '4px 0 0 16px', fontSize: 13 }}>
-                                  <Tag>{k}</Tag> <FormulaRenderer content={v as string} inline />
-                                </div>
-                              ))}
-                              <div style={{ marginTop: 8, fontSize: 13 }}>
-                                <AnswerLine color="green" label={t('answerColon')} value={q.correct_answer} />
-                                {q.explanation && (
-                                  <div style={{ marginTop: 4 }}>
-                                    <FormulaRenderer content={q.explanation} />
-                                  </div>
+                          {(() => {
+                            // 多图时按来源图分组：老师要能对回原图核对，而不是面对一长串题号
+                            const groups = groupExtractedByImage(extractedQuestions)
+                            const grouped = groups.length > 1
+                            return groups.map((group, gi) => (
+                              <div key={group.key || `group-${gi}`}>
+                                {grouped && (
+                                  <Typography.Text strong style={{ fontSize: 13, display: 'block', margin: '4px 0 8px' }}>
+                                    <PictureOutlined />{' '}
+                                    {/* 带插值必须直接走 t(key, values)：tr() 只返回默认文案，不会替换 {{n}} */}
+                                    {t('extractGroupTitle', { n: group.label, defaultValue: `Image ${group.label}` })}
+                                    <span style={{ fontWeight: 400, color: 'var(--text-tertiary)' }}>
+                                      {' · '}
+                                      {t('extractGroupCount', { count: group.items.length, defaultValue: `${group.items.length} question(s)` })}
+                                    </span>
+                                  </Typography.Text>
                                 )}
+                                {group.items.map(({ q, idx }) => (
+                                  <Card
+                                    key={`${q.id}-${idx}`}
+                                    size="small"
+                                    className="question-rich-body"
+                                    style={{ marginBottom: 8, background: TINT.success.bg, border: `1px solid ${TINT.success.border}` }}
+                                    title={<span style={{ fontSize: 14 }}>#{idx + 1} {TYPE_LABELS[q.type] || q.type}</span>}
+                                  >
+                                    <FormulaRenderer content={q.question_text} />
+                                    {q.options && Object.entries(q.options).map(([k, v]) => (
+                                      <div key={k} style={{ margin: '4px 0 0 16px', fontSize: 13 }}>
+                                        <Tag>{k}</Tag> <FormulaRenderer content={v as string} inline />
+                                      </div>
+                                    ))}
+                                    <div style={{ marginTop: 8, fontSize: 13 }}>
+                                      <AnswerLine color="green" label={t('answerColon')} value={q.correct_answer} />
+                                      {q.explanation && (
+                                        <div style={{ marginTop: 4 }}>
+                                          <FormulaRenderer content={q.explanation} />
+                                        </div>
+                                      )}
+                                    </div>
+                                  </Card>
+                                ))}
                               </div>
-                            </Card>
-                          ))}
+                            ))
+                          })()}
                         </>
                       )}
                     </>

@@ -7,6 +7,8 @@
   "pdfZoomIn": "Zoom in",
   "pdfZoomOut": "Zoom out",
   "pdfOpenNewTab": "Open in new tab",
+  "moveEarlier": "Move earlier",
+  "moveLater": "Move later",
   "rotateLeft": "Rotate left 90°",
   "rotateRight": "Rotate right 90°",
   "rotateImage": "Rotate image",

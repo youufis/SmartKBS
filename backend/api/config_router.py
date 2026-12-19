@@ -141,6 +141,17 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # 文件大小限制
     "MAX_DOC_SIZE_MB": 10,
     "MAX_IMAGE_SIZE_MB": 5,
+    # 配图面板一次粘贴/拖拽最多传几张（多图并发传会一起占满后端 worker）
+    "MAX_MEDIA_UPLOAD_BATCH": 10,
+    # 配图上传前的长边上限：超过就等比缩小并重编码（2400 对题干文字足够，
+    # 太大只是徒增上传时间；调小会牺牲小字号清晰度）
+    "MEDIA_UPLOAD_MAX_EDGE": 2400,
+    # ── 试题智能提取（backend/api/question_router.py 的 extract-from-image）──
+    # 一次最多几张图：10 张 ≈ 3~15 分钟，再多请分批；上限 30
+    "MAX_EXTRACT_IMAGES": 10,
+    # 并发识别路数：1 = 串行（最稳、配额曲线最平滑）；2 能把总耗时压掉约 40%，
+    # 代价是配额峰值翻倍。上调前先确认账号 QPS 余量。
+    "EXTRACT_IMAGE_CONCURRENCY": 2,
     # ── 批量导入用户（2026-11-19 提速改造）──
     # 开：同一批 CSV 里相同的初始密码只哈希一次并复用（5000 行统一初始密码 → 秒级完成）；
     # 关：逐行独立加盐哈希（最保守口径），仍走线程池并行（约 5 倍）。
@@ -762,6 +773,11 @@ _NUM_RANGES: dict[str, tuple[float, float]] = {
     "LOGIN_FAIL_LIMIT": (1, 100000),
     "MAX_DOC_SIZE_MB": (1, 200),
     "MAX_IMAGE_SIZE_MB": (1, 200),
+    "MAX_MEDIA_UPLOAD_BATCH": (1, 30),
+    "MEDIA_UPLOAD_MAX_EDGE": (600, 6000),
+    # 试题智能提取：张数上限与并发识别路数
+    "MAX_EXTRACT_IMAGES": (1, 30),
+    "EXTRACT_IMAGE_CONCURRENCY": (1, 4),
     # ── 文件提交类作业 ──
     "HOMEWORK_MAX_FILE_MB": (1, 100),
     "HOMEWORK_MAX_FILES": (1, 20),
