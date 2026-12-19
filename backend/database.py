@@ -1792,6 +1792,30 @@ def init_db():
                 UNIQUE(group_id, file_path)
             )""")
 
+            # 回收站：删除只把字节挪进 <账号目录>/_resource_trash，原路径与元信息留在这里。
+            # 内容类型标注与分组引用故意不在这里清 —— 还原后按原路径自动复用。
+            # scope = 来源目录：html（网页管理）/ downloads（文件中心），两者共用一个回收站
+            c.execute("""CREATE TABLE IF NOT EXISTS resource_trash (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL,
+                scope TEXT NOT NULL DEFAULT 'html',
+                rel_path TEXT NOT NULL,
+                trash_rel TEXT NOT NULL,
+                is_dir INTEGER DEFAULT 0,
+                size INTEGER DEFAULT 0,
+                deleted_at TEXT NOT NULL,
+                deleted_by TEXT NOT NULL
+            )""")
+            # 老库补列（表已存在但没有 scope）
+            _trash_cols = {r[1] for r in c.execute("PRAGMA table_info(resource_trash)").fetchall()}
+            if "scope" not in _trash_cols:
+                c.execute("ALTER TABLE resource_trash ADD COLUMN scope TEXT NOT NULL DEFAULT 'html'")
+                logger.info("[db-migrate] resource_trash 增加 scope 列")
+            c.execute(
+                "CREATE INDEX IF NOT EXISTS idx_resource_trash_user "
+                "ON resource_trash(username, deleted_at)"
+            )
+
             try:
                 c.execute("CREATE INDEX IF NOT EXISTS idx_rg_username ON resource_groups(username)")
                 c.execute("CREATE INDEX IF NOT EXISTS idx_rgi_group ON resource_group_items(group_id)")

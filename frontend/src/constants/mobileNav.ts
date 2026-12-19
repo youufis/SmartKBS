@@ -36,7 +36,7 @@ const STUDENT_ALLOWED = [
   '/showcase',             // 风采展示
   // ── E 档：资源浏览与说明页 ──
   '/html-files',           // 我的 HTML 资源
-  '/shared-center',        // 资源中心（HTML资源/文件中心/资源管理 三合一）
+  '/shared-center',        // 资源管理（网页资源 / 网页管理 / 文件中心 三合一）
   '/about',                // 关于平台
   // ── 第五批：漏开的学生作业入口 + 分组讨论（列表与讨论室一并放开，避免死胡同） ──
   '/tasks',                // 对话作业：学生查看任务并提交（与 /exam /quest 同级的菜单入口）

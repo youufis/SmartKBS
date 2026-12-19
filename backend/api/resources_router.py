@@ -9,12 +9,14 @@ import re
 import shutil
 import sqlite3
 import urllib.parse
+import uuid
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, File, Form, Query
 from fastapi.responses import HTMLResponse
 from starlette.datastructures import UploadFile
 
+from backend.api import trash_service
 from backend.api.auth_guard import unauthorized
 from backend.api.dependencies import get_current_user
 from backend.auth import can_manage_html_files, is_admin, is_teacher
@@ -39,7 +41,32 @@ ALLOWED_UPLOAD_EXTENSIONS = {
     '.jpg', '.jpeg', '.png', '.gif', '.bmp',
     '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx',
 }
-MAX_UPLOAD_SIZE_MB = 5
+# 单文件上限（MB）：系统配置 RESOURCE_MAX_UPLOAD_MB 可调。
+# 旧实现硬编码 5MB —— 教案 PPT、课堂录屏根本传不进来，而「文件中心」那边是配额制，
+# 同一个平台两套规矩，用户传不上去只会以为功能坏了。
+DEFAULT_MAX_UPLOAD_MB = 200
+
+# 回收站实现在 backend/api/trash_service.py（网页与文件中心共用）
+
+
+def _max_upload_mb() -> int:
+    try:
+        from backend.api.config_router import get_config_value
+        v = int(get_config_value("RESOURCE_MAX_UPLOAD_MB", DEFAULT_MAX_UPLOAD_MB) or DEFAULT_MAX_UPLOAD_MB)
+        return max(1, v)
+    except Exception:
+        return DEFAULT_MAX_UPLOAD_MB
+
+
+def _fmt_size(n: int) -> str:
+    n = int(n or 0)
+    if n < 1024:
+        return f"{n} B"
+    if n < 1048576:
+        return f"{n / 1024:.1f} KB"
+    if n < 1073741824:
+        return f"{n / 1048576:.1f} MB"
+    return f"{n / 1073741824:.2f} GB"
 
 
 # ── 文件列表 ──
@@ -213,13 +240,11 @@ async def upload_resource(request: Request):
             errors.append(f"文件 '{filename}' 类型不支持")
             continue
 
-        # 检查大小（M6: 先看声明大小, 超限直接拒, 不全量读入内存）
-        if item.size is not None and item.size > MAX_UPLOAD_SIZE_MB * 1024 * 1024:
-            errors.append(f"文件 '{filename}' 超过 {MAX_UPLOAD_SIZE_MB}MB 限制")
-            continue
-        content = await item.read()
-        if len(content) > MAX_UPLOAD_SIZE_MB * 1024 * 1024:
-            errors.append(f"文件 '{filename}' 超过 {MAX_UPLOAD_SIZE_MB}MB 限制")
+        # 检查大小：先看声明大小直接拒，避免白传一趟
+        max_mb = _max_upload_mb()
+        max_bytes = max_mb * 1024 * 1024
+        if item.size is not None and item.size > max_bytes:
+            errors.append(f"文件 '{filename}' 超过 {max_mb}MB 限制")
             continue
 
         # 目标路径（含子目录）—— 必须仍在本次账户 html 目录内
@@ -238,10 +263,33 @@ async def upload_resource(request: Request):
             rel_path = os.path.join(os.path.dirname(rel_path), new_name)
 
         try:
+            # 分块落盘：上限放宽后不能再把整个文件读进内存
+            written = 0
+            oversized = False
             with open(target_path, "wb") as f:
-                f.write(content)
+                while True:
+                    chunk = await item.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    written += len(chunk)
+                    if written > max_bytes:
+                        oversized = True
+                        break
+                    f.write(chunk)
+            if oversized:
+                try:
+                    os.remove(target_path)
+                except OSError:
+                    pass
+                errors.append(f"文件 '{filename}' 超过 {max_mb}MB 限制")
+                continue
             uploaded.append(rel_path)
         except Exception as e:
+            # 分块写入中途失败会留下半截文件，先删掉再报错，避免资源树里出现打不开的残缺页
+            try:
+                os.remove(target_path)
+            except OSError:
+                pass
             errors.append(f"文件 '{filename}' 上传失败: {str(e)}")
 
     # 刷新教师资源同步
@@ -253,6 +301,74 @@ async def upload_resource(request: Request):
 
     logger.info(f"资源上传: {username}, uploaded={len(uploaded)}, errors={len(errors)}")
     return {"message": msg, "uploaded": uploaded, "errors": errors[:10]}
+
+
+@router.get("/usage", summary="资源占用与单文件上限")
+async def get_resource_usage(request: Request):
+    """资源占用（html 目录实占）+ 单文件上限。前端用它做上传前预检和提示——
+    以前 5MB 上限只写在报错文案里，用户传完才知道规则。"""
+    user = get_current_user(request)
+    username = user["username"]
+    html_dir = os.path.abspath(get_account_html_dir(username))
+    used = 0
+    files = 0
+    if os.path.isdir(html_dir):
+        for root, _dirs, fnames in os.walk(html_dir):
+            for fn in fnames:
+                try:
+                    used += os.path.getsize(os.path.join(root, fn))
+                    files += 1
+                except OSError:
+                    continue
+    quota_gb = 0
+    try:
+        from backend.api.config_router import get_config_value
+        quota_gb = int(get_config_value("TEACHER_RESOURCE_QUOTA_GB", 0) or 0)
+    except Exception:
+        quota_gb = 0
+    quota = quota_gb * 1024 * 1024 * 1024
+    return {
+        "used": used, "used_str": _fmt_size(used), "file_count": files,
+        "quota": quota, "quota_str": _fmt_size(quota) if quota else "",
+        "max_upload_mb": _max_upload_mb(),
+    }
+
+
+@router.post("/mkdir", summary="新建资源目录")
+async def create_resource_dir(request: Request):
+    """新建空目录。以前只能靠「上传文件夹」反推目录，想先建个空分类做不到。"""
+    user = get_current_user(request)
+    username = user["username"]
+    if not can_manage_html_files(username):
+        raise HTTPException(status_code=403, detail="权限不足：仅管理员和教师可以创建目录")
+
+    body = await request.json()
+    parent = str(body.get("path") or "").strip().strip("/")
+    name = str(body.get("name") or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="请输入目录名称")
+    if name in (".", "..") or "/" in name or "\\" in name or name.startswith("."):
+        raise HTTPException(status_code=400, detail="目录名称不能包含 / \\ 或以 . 开头")
+    if len(name) > 60:
+        raise HTTPException(status_code=400, detail="目录名称过长（最多 60 字）")
+
+    html_dir = os.path.abspath(get_account_html_dir(username))
+    rel = normalize_rel_path(f"{parent}/{name}" if parent else name)
+    if not rel:
+        raise HTTPException(status_code=400, detail="目录路径不合法")
+    target = safe_join(html_dir, rel)
+    if not target:
+        raise HTTPException(status_code=400, detail="目标路径越界，已拒绝")
+    if os.path.exists(target):
+        raise HTTPException(status_code=409, detail="同名目录或文件已存在")
+
+    try:
+        os.makedirs(target, exist_ok=False)
+    except FileExistsError:
+        raise HTTPException(status_code=409, detail="同名目录或文件已存在")
+    rel_posix = os.path.relpath(target, html_dir).replace("\\", "/")
+    logger.info(f"资源目录已创建: {username}/{rel_posix}")
+    return {"message": f"目录「{name}」已创建", "path": rel_posix}
 
 
 # ── 删除文件 ──
@@ -408,9 +524,181 @@ def _delete_resource_core(username: str, path: str,
         raise HTTPException(status_code=500, detail=f"删除失败: {str(e)}")
 
 
+# ── 回收站（软删除，与「文件中心」共用一套） ──
+#
+# 旧实现点一下删除就是 os.remove / shutil.rmtree，勾错一个目录整棵子树永久消失。
+# 现在默认走回收站（backend/api/trash_service.py）：字节挪进 <账号目录>/_resource_trash/<id>/，
+# 原路径记在 resource_trash 表里，30 天内可还原；只有「彻底删除」才走硬删链路。
+# 回收站按 scope 区分来源：html（这里）/ downloads（文件中心），同一个抽屉里一起看。
+
+def _html_trash_cleanup(username: str, row: dict, trash_path: str) -> None:
+    """彻底删除网页前：清分组引用、内容类型标注，回收只被它引用的播客音频。"""
+    html_dir = os.path.abspath(get_account_html_dir(username))
+    orig_abs = os.path.join(html_dir, *str(row["rel_path"]).split("/"))
+    try:
+        _purge_group_items_for_path(username, orig_abs)
+        resource_kind.purge_mark(orig_abs)
+    except Exception as e:
+        logger.warning(f"清理网页分组/标注失败: {e}")
+
+    refs: set[str] = set()
+    if not row["is_dir"] and str(trash_path).endswith("_播客.html"):
+        try:
+            from backend import podcast_service
+            refs = podcast_service.page_audio_refs(trash_path)
+        except Exception as e:
+            logger.warning(f"读取回收站播客音频引用失败（跳过回收）: {e}")
+    if refs:
+        _reap_podcast_audio(refs)
+
+
+def _detach_shares(username: str, rel_path: str, was_dir: bool) -> int:
+    """把网页从「对外可见」的地方摘掉：共享记录 + 课程绑定 + 查看日志。
+
+    回收站只保管内容本身，还原后需要重新分享（提示语里会说明）。
+    内容类型标注与分组引用故意不动：标注按路径存，还原后自动复用；分组列表本身会自愈。
+    """
+    from backend.database import execute_insert_update, execute_query_dict
+    try:
+        canon = resource_kind.canon_path(username, rel_path, "html")
+        rows = execute_query_dict(
+            "SELECT id, file_path FROM shared_resources WHERE owner_username=? AND resource_type='html'",
+            (username,),
+        )
+        hit = []
+        for r in rows:
+            c = resource_kind.canon_path(username, str(r["file_path"] or ""), "html")
+            if c == canon or (was_dir and c.startswith(canon.rstrip("/") + "/")):
+                hit.append(r)
+        for r in hit:
+            sid = r["id"]
+            execute_insert_update(
+                "DELETE FROM curriculum_bindings WHERE resource_type='html' AND resource_id=?", (sid,))
+            try:
+                execute_insert_update("DELETE FROM resource_view_logs WHERE resource_id=?", (sid,))
+            except Exception as vl_err:
+                logger.warning(f"清理资源浏览记录失败 (share id={sid}): {vl_err}")
+            execute_insert_update("DELETE FROM shared_resources WHERE id=?", (sid,))
+        return len(hit)
+    except Exception as e:
+        logger.warning(f"清理网页共享记录失败: {e}")
+        return 0
+
+
+def _trash_resource(username: str, path: str) -> dict:
+    """软删除：断开对外发布 → 字节移进回收站 → 记一行 resource_trash。"""
+    html_dir = os.path.abspath(get_account_html_dir(username))
+    if not os.path.isabs(path):
+        target_path = os.path.abspath(os.path.join(html_dir, path))
+    else:
+        target_path = os.path.abspath(path)
+    if not path_within(html_dir, target_path):
+        raise HTTPException(status_code=403, detail="只能删除自己 HTML 目录下的文件")
+    if not os.path.exists(target_path):
+        raise HTTPException(status_code=404, detail="文件不存在")
+    if os.path.normpath(target_path) == os.path.normpath(html_dir):
+        raise HTTPException(status_code=400, detail="不能删除资源根目录")
+
+    rel_posix = os.path.relpath(target_path, html_dir).replace("\\", "/")
+    was_dir = os.path.isdir(target_path)
+    detach_n = _detach_shares(username, rel_posix, was_dir)
+
+    try:
+        moved = trash_service.move_to_trash(
+            username, scope=trash_service.SCOPE_HTML, abs_path=target_path, rel_path=rel_posix,
+        )
+    except trash_service.TrashError as e:
+        raise HTTPException(status_code=e.status, detail=e.detail)
+
+    name = os.path.basename(target_path)
+    msg = f"{'目录' if moved['was_dir'] else '文件'} {name} 已移入回收站"
+    if detach_n:
+        msg += f"（同时取消 {detach_n} 处分享）"
+    return {"message": msg, "rel": rel_posix, "was_dir": moved["was_dir"], "size": moved["size"]}
+
+
+@router.get("/trash", summary="回收站列表（网页 + 文件中心）")
+async def list_trash(request: Request):
+    user = get_current_user(request)
+    username = user["username"]
+    if not can_manage_html_files(username):
+        raise HTTPException(status_code=403, detail="权限不足：仅管理员和教师可以查看回收站")
+    return trash_service.list_items(username, _html_trash_cleanup)
+
+
+@router.post("/trash/restore", summary="从回收站还原")
+async def restore_trash(request: Request):
+    user = get_current_user(request)
+    username = user["username"]
+    if not can_manage_html_files(username):
+        raise HTTPException(status_code=403, detail="权限不足：仅管理员和教师可以还原")
+
+    body = await request.json()
+    try:
+        item_id = int(body.get("id"))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="缺少回收站条目 id")
+
+    try:
+        r = trash_service.restore(username, item_id)
+    except trash_service.TrashError as e:
+        raise HTTPException(status_code=e.status, detail=e.detail)
+
+    if r["scope"] == trash_service.SCOPE_HTML:
+        try:
+            ensure_teacher_html_files(username)
+        except Exception:
+            pass
+        note = "已还原到 {}（原分享需要重新发起）"
+    else:
+        note = "已还原到 {}"
+    return {"message": note.format(r["path"]), "path": r["path"], "scope": r["scope"]}
+
+
+@router.delete("/trash/{item_id}", summary="彻底删除回收站条目")
+async def purge_trash(item_id: int, request: Request):
+    user = get_current_user(request)
+    username = user["username"]
+    if not can_manage_html_files(username):
+        raise HTTPException(status_code=403, detail="权限不足：仅管理员和教师可以删除")
+    try:
+        row = trash_service.fetch(username, item_id)
+        trash_service.purge(username, row, _html_trash_cleanup)
+    except trash_service.TrashError as e:
+        raise HTTPException(status_code=e.status, detail=e.detail)
+    return {"message": "已彻底删除"}
+
+
+@router.post("/trash/empty", summary="清空回收站")
+async def empty_trash(request: Request):
+    user = get_current_user(request)
+    username = user["username"]
+    if not can_manage_html_files(username):
+        raise HTTPException(status_code=403, detail="权限不足：仅管理员和教师可以清空回收站")
+
+    ids = [int(x["id"]) for x in trash_service.list_items(username)["items"]]
+    ok = fail = 0
+    for item_id in ids:
+        try:
+            trash_service.purge(username, trash_service.fetch(username, item_id), _html_trash_cleanup)
+            ok += 1
+        except Exception as e:
+            fail += 1
+            logger.warning(f"清空回收站条目失败 id={item_id}: {e}")
+    return {
+        "message": f"已清空 {ok} 项" + (f"，{fail} 项失败" if fail else ""),
+        "purged": ok, "failed": fail,
+    }
+
+
+
 @router.delete("/file")
-async def delete_resource(request: Request, path: str = Query(...)):
-    """删除资源文件或目录（仅管理员/教师）"""
+async def delete_resource(request: Request, path: str = Query(...), hard: bool = Query(False)):
+    """删除资源文件或目录（仅管理员/教师）。
+
+    默认软删除：字节移进该账号的回收站，30 天内可还原；hard=true 才是真删
+    （回收站里「彻底删除」走的还是原来那套完整清理链路）。
+    """
     # T5: 鉴权与边界检查无条件执行(旧写法包在 if request 判断内, 参数缺失即整体跳过)
     user = get_current_user(request)
     username = user["username"]
@@ -418,12 +706,16 @@ async def delete_resource(request: Request, path: str = Query(...)):
     if not can_manage_html_files(username):
         raise HTTPException(status_code=403, detail="权限不足：仅管理员和教师可以删除")
 
-    return {"message": _delete_resource_core(username, path)["message"]}
+    if hard:
+        return {"message": _delete_resource_core(username, path)["message"]}
+    return {"message": _trash_resource(username, path)["message"]}
 
 
 @router.post("/file/batch-delete", summary="批量删除资源文件或目录（仅管理员/教师）")
 async def batch_delete_resources(request: Request):
     """批量删除：逐项执行、逐项报告（文件系统操作没有事务，部分失败是正常语义）。
+
+    默认软删除（进回收站，可整批原样还原）；body 里 hard=true 时走硬删链路。
 
     守卫：单次 ≤200 项；去重；同时选中父目录与子项时先删父目录，子项标记"已随目录删除"；
     播客音频引用整批收集、批后统一回收一次。
@@ -436,6 +728,7 @@ async def batch_delete_resources(request: Request):
 
     body = await request.json()
     raw_paths = body.get("paths") or []
+    hard = bool(body.get("hard"))
     if not isinstance(raw_paths, list) or not raw_paths:
         raise HTTPException(status_code=400, detail="未选择要删除的文件")
     if len(raw_paths) > 200:
@@ -462,7 +755,8 @@ async def batch_delete_resources(request: Request):
             ok_n += 1
             continue
         try:
-            r = _delete_resource_core(username, s, deferred_podcast_refs=deferred_refs)
+            r = (_delete_resource_core(username, s, deferred_podcast_refs=deferred_refs)
+                 if hard else _trash_resource(username, s))
             if r.get("was_dir"):
                 deleted_dirs.append(s)
             results.append({"path": s, "ok": True, "message": r["message"]})

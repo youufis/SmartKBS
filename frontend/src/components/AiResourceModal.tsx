@@ -1,5 +1,5 @@
 /** AI 生成资源弹窗（课堂清单编排台）
- *  生成 → 保存到「资源中心 · 我的资源」→ 定位到新资源 → 交给调用方加入当前环节。 */
+ *  生成 → 保存到「资源管理 · 我的网页」→ 定位到新资源 → 交给调用方加入当前环节。 */
 import React, { useEffect, useState } from 'react'
 import { Button, Input, InputNumber, Modal, Select, Space } from 'antd'
 import { useTranslation } from 'react-i18next'
@@ -177,7 +177,7 @@ const AiResourceModal: React.FC<Props> = ({ open, onClose, defaultSubject, defau
           </div>
         )}
         <div style={{ fontSize: 12, opacity: 0.55 }}>
-          {t('生成会保存到「资源中心 · 我的资源」，并直接加入当前环节；通常需要 30 秒～几分钟。')}
+          {t('生成会保存到「资源管理 · 我的网页」，并直接加入当前环节；通常需要 30 秒～几分钟。')}
         </div>
       </Space>
     </Modal>

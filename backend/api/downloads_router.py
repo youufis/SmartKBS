@@ -15,6 +15,7 @@ from backend.utils import get_user_base_dir
 from backend.logger import logger
 from backend.database import execute_query
 from backend.api.config_router import get_config_value
+from backend.api import trash_service
 
 router = APIRouter()
 
@@ -270,7 +271,71 @@ async def api_delete(request: Request):
     filename = body.get("filename", "")
     if not filename:
         return {"success": False, "error": "未指定文件名"}
-    return _delete_download_one(username, filename, dldir)
+    # 默认进回收站（与「网页管理」共用同一个抽屉，30 天内可还原）；hard=true 才是真删
+    if body.get("hard"):
+        return _delete_download_one(username, filename, dldir)
+    return _trash_download(username, filename, dldir)
+
+
+def _detach_download_shares(username: str, rel: str, was_dir: bool) -> int:
+    """把该文件/目录从共享、课程绑定、浏览日志里摘掉，返回摘掉条数。
+
+    软删除（进回收站）与硬删除共用：删除后学生端不能还挂着一条打不开的共享。
+    """
+    from backend.database import execute_insert_update, execute_query_dict
+    from backend import resource_kind
+    try:
+        canon = resource_kind.canon_path(username, rel, "download")
+        rows = execute_query_dict(
+            "SELECT id, file_path FROM shared_resources WHERE owner_username=? AND resource_type='download'",
+            (username,))
+        hit = []
+        for r in rows:
+            c = resource_kind.canon_path(username, str(r["file_path"] or ""), "download")
+            if c == canon or (was_dir and c.startswith(canon.rstrip("/") + "/")):
+                hit.append(r)
+        for row in hit:
+            sid = row["id"]
+            execute_insert_update(
+                "DELETE FROM curriculum_bindings WHERE resource_type='download' AND resource_id=?", (sid,))
+            try:
+                execute_insert_update("DELETE FROM resource_view_logs WHERE resource_id=?", (sid,))
+            except Exception:
+                pass
+            execute_insert_update("DELETE FROM shared_resources WHERE id=?", (sid,))
+        if hit:
+            logger.info(f"已同步清理 {len(hit)} 条下载共享记录及关联绑定")
+        return len(hit)
+    except Exception as e:
+        logger.warning(f"清理下载共享记录失败: {e}")
+        return 0
+
+
+def _trash_download(username: str, filename: str, dldir: str) -> dict:
+    """软删除：进回收站（与网页共用一套），返回 {success, ...}。"""
+    rel = _safe_rel_path(filename)
+    if not rel:
+        return {"success": False, "error": "非法路径"}
+    if rel == "index.html":
+        return {"success": False, "error": "不允许删除此文件"}
+    filepath = os.path.join(dldir, rel)
+    if not os.path.exists(filepath):
+        return {"success": False, "error": "文件或目录不存在"}
+
+    was_dir = os.path.isdir(filepath)
+    detached = _detach_download_shares(username, rel, was_dir)
+    try:
+        moved = trash_service.move_to_trash(
+            username, scope=trash_service.SCOPE_FILES, abs_path=filepath, rel_path=rel,
+        )
+    except trash_service.TrashError as e:
+        return {"success": False, "error": e.detail}
+
+    name = os.path.basename(rel)
+    msg = f"{'目录' if moved['was_dir'] else '文件'} {name} 已移入回收站"
+    if detached:
+        msg += f"（同时取消 {detached} 处分享）"
+    return {"success": True, "filename": rel, "was_dir": moved["was_dir"], "message": msg}
 
 
 def _delete_download_one(username: str, filename: str, dldir: str,
@@ -367,6 +432,7 @@ async def api_batch_delete(request: Request):
     dldir = _get_user_downloads_dir(username)
 
     body = await request.json()
+    hard = bool(body.get("hard"))
     raw = body.get("filenames") or []
     if not isinstance(raw, list) or not raw:
         return {"success": False, "error": "未选择要删除的文件"}
@@ -392,11 +458,13 @@ async def api_batch_delete(request: Request):
             results.append({"path": s, "ok": True, "message": "已随所在目录删除"})
             ok_n += 1
             continue
-        r = _delete_download_one(username, s, dldir, clean_dir_shares=False)
+        r = (_delete_download_one(username, s, dldir, clean_dir_shares=False)
+             if hard else _trash_download(username, s, dldir))
         if r.get("success"):
             if r.get("was_dir"):
                 deleted_dirs.append(s)
-            results.append({"path": s, "ok": True, "message": "已删除"})
+            results.append({"path": s, "ok": True,
+                            "message": r.get("message") or ("已删除" if hard else "已移入回收站")})
             ok_n += 1
         else:
             results.append({"path": s, "ok": False, "error": r.get("error", "删除失败")})
@@ -408,7 +476,7 @@ async def api_batch_delete(request: Request):
     except Exception:
         pass
 
-    logger.info(f"[batch-delete] 文件中心批量删除 user={username} 成功={ok_n} 失败={fail_n}")
+    logger.info(f"[batch-delete] 文件中心批量删除 user={username} hard={hard} 成功={ok_n} 失败={fail_n}")
     return {"results": results, "deleted": ok_n, "failed": fail_n}
 
 

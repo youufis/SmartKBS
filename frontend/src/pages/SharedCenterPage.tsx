@@ -1,6 +1,6 @@
 import React from 'react'
 import { Tabs, Card } from 'antd'
-import { FileOutlined, DownloadOutlined, FolderOutlined } from '@ant-design/icons'
+import { GlobalOutlined, FolderOutlined, FolderOpenOutlined } from '@ant-design/icons'
 import { useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useAuthStore } from '../stores/authStore'
@@ -8,7 +8,25 @@ import HtmlFilesPage from './HtmlFilesPage'
 import DownloadsPage from './DownloadsPage'
 import ResourceMgmtPage from './ResourceMgmtPage'
 
-/** 教师/管理员：资源浏览 · 资源管理 · 文件中心；学生：共享资源 · 共享文件 */
+/**
+ * 教师/管理员：网页资源 · 网页管理 · 文件中心；学生：共享网页 · 共享文件
+ *
+ * 命名口径（以前三个 tab 里"资源""文件"各出现两次，用户分不清）：
+ *   · 网页资源 = 平台内可直接打开/互动/分享的 HTML 页面 —— 使用视角
+ *   · 网页管理 = 同一批页面 —— 维护视角（上传、AI 生成、归类、删除）
+ *   · 文件中心 = 文档、视频、图片等文件
+ * 每个 tab 下面挂一行小字说明范围，标签本身不再靠"浏览/管理"两字之差区分。
+ */
+const TabLabel: React.FC<{ icon: React.ReactNode; title: string; hint: string }> = ({ icon, title, hint }) => (
+  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '2px 0' }}>
+    {icon}
+    <span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-start', lineHeight: 1.25 }}>
+      <span style={{ fontSize: 14 }}>{title}</span>
+      <span style={{ fontSize: 11, fontWeight: 400, color: 'var(--text-secondary)' }}>{hint}</span>
+    </span>
+  </span>
+)
+
 const TEACHER_TABS = ['browse', 'manage', 'downloads']
 const STUDENT_TABS = ['html', 'downloads']
 
@@ -43,18 +61,18 @@ const SharedCenterPage: React.FC = () => {
           items={[
             {
               key: 'browse',
-              label: <span><FileOutlined /> {t('resourceBrowse')}</span>,
-              children: <HtmlFilesPage />,
+              label: <TabLabel icon={<GlobalOutlined />} title={t('resourceBrowse')} hint={t('resourceBrowseHint')} />,
+              children: <HtmlFilesPage embedded />,
             },
             {
               key: 'manage',
-              label: <span><FolderOutlined /> {t('resourceManage')}</span>,
-              children: <ResourceMgmtPage />,
+              label: <TabLabel icon={<FolderOutlined />} title={t('resourceManage')} hint={t('resourceManageHint')} />,
+              children: <ResourceMgmtPage embedded />,
             },
             {
               key: 'downloads',
-              label: <span><DownloadOutlined /> {t('fileCenter')}</span>,
-              children: <DownloadsPage />,
+              label: <TabLabel icon={<FolderOpenOutlined />} title={t('fileCenter')} hint={t('fileCenterHint')} />,
+              children: <DownloadsPage embedded />,
             },
           ]}
         />
@@ -70,13 +88,13 @@ const SharedCenterPage: React.FC = () => {
         items={[
           {
             key: 'html',
-            label: <span><FileOutlined /> {t('sharedResources')}</span>,
-            children: <HtmlFilesPage />,
+            label: <TabLabel icon={<GlobalOutlined />} title={t('sharedResources')} hint={t('resourceBrowseHint')} />,
+            children: <HtmlFilesPage embedded />,
           },
           {
             key: 'downloads',
-            label: <span><DownloadOutlined /> {t('sharedFiles')}</span>,
-            children: <DownloadsPage />,
+            label: <TabLabel icon={<FolderOpenOutlined />} title={t('sharedFiles')} hint={t('fileCenterHint')} />,
+            children: <DownloadsPage embedded />,
           },
         ]}
       />

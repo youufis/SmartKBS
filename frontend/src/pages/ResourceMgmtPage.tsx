@@ -1,16 +1,18 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react'
-import { Layout, Card, Space, Button, Table, Modal, Typography, Dropdown, Tooltip, Input, Tabs, Tag, Empty, Segmented, Select, Radio, Switch, Pagination, InputNumber, Checkbox, DatePicker } from 'antd'
+import { Layout, Card, Space, Button, Table, Modal, Typography, Dropdown, Tooltip, Input, Tabs, Tag, Empty, Segmented, Select, Radio, Switch, Pagination, InputNumber, Checkbox, DatePicker, Drawer, Badge, Spin } from 'antd'
 import { message, modalApi } from '../utils/feedback'
-import { UploadOutlined, DeleteOutlined, ReloadOutlined, FolderOutlined, FolderOpenOutlined, EditOutlined, SearchOutlined, AppstoreOutlined, UnorderedListOutlined, BulbOutlined, LoadingOutlined, EyeOutlined } from '@ant-design/icons'
+import { UploadOutlined, DeleteOutlined, ReloadOutlined, FolderOutlined, FolderOpenOutlined, EditOutlined, SearchOutlined, AppstoreOutlined, UnorderedListOutlined, BulbOutlined, LoadingOutlined, EyeOutlined, FolderAddOutlined, DownOutlined, FileTextOutlined, HistoryOutlined } from '@ant-design/icons'
 import * as resourcesApi from '../api/resources'
 import apiClient, { authedFileUrl } from '../api/client'
 import FilePreviewModal, { type PreviewFile } from '../components/FilePreviewModal'
+import ResourceTrashDrawer from '../components/ResourceTrashDrawer'
 import type { TreeNode } from '../types'
 import KindTag from '../components/KindTag'
 import RenderTag from '../components/RenderTag'
 import { getFileIcon } from '../utils/fileIcon'
 import { useAuthStore } from '../stores/authStore'
 import { useTranslation } from 'react-i18next'
+import { useNavigate } from 'react-router-dom'
 import PageHeader from '../components/PageHeader'
 import AiRuntimeChips from '../components/AiRuntimeChips'
 import { reportLoadError } from '../utils/loadError'
@@ -43,13 +45,33 @@ function countLeaves(nodes: TreeNode[]): number {
   return nodes.reduce((n, x) => n + (x.isLeaf ? 1 : countLeaves(x.children || [])), 0)
 }
 
-const ResourceMgmtPage: React.FC = () => {
+/**
+ * 目录结构默认顺序：文件按更新时间倒序排在前面，目录收在最后（按名称）。
+ * 刚上传、刚 AI 生成的文件直接顶到第一行 —— 以前按文件名排序，
+ * 新资源常常沉到几十行之后，找自己刚做的东西只能靠搜索。
+ * 目录放到末尾：一层目录会把最新文件往下压，看起来反而更乱。
+ */
+function sortTreeNewestFirst(nodes: TreeNode[]): TreeNode[] {
+  const dirs = nodes.filter((n) => !n.isLeaf)
+  const leaves = nodes.filter((n) => n.isLeaf)
+  dirs.sort((a, b) => a.title.localeCompare(b.title, 'zh-CN'))
+  leaves.sort((a, b) => (b.mtime || '').localeCompare(a.mtime || ''))
+  return [
+    ...leaves,
+    ...dirs.map((d) => ({ ...d, children: d.children ? sortTreeNewestFirst(d.children) : d.children })),
+  ]
+}
+
+/** embedded = 嵌在「资源管理」的页签里：外层卡片已经有 24px 内边距，自己再加一层就空了 */
+const ResourceMgmtPage: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
   const { t } = useTranslation('common')
+  const navigate = useNavigate()
   const user = useAuthStore((s: { user: { role: string; username: string } | null }) => s.user)
   const isAdminOrTeacher = user?.role === 'admin' || user?.role === 'teacher'
   const username = user?.username || ''
   const [treeData, setTreeData] = useState<TreeNode[]>([])
   const [loading, setLoading] = useState(false)
+  const [usage, setUsage] = useState<resourcesApi.ResourceUsage | null>(null)
   const [checkedKeys, setCheckedKeys] = useState<string[]>([])
   const fileInputRef = useRef<HTMLInputElement>(null)
   const dirInputRef = useRef<HTMLInputElement>(null)
@@ -94,6 +116,8 @@ const ResourceMgmtPage: React.FC = () => {
         } finally {
           setCheckedKeys([])
           loadTree()
+          loadUsage()
+          refreshTrashCount()
         }
       },
     })
@@ -125,31 +149,75 @@ const ResourceMgmtPage: React.FC = () => {
         setLoading(false)
       }
     })()
+    // 占用与回收站计数：一次拉齐，别让上传按钮在「未知上限」的状态下工作
+    loadUsage()
+    refreshTrashCount()
   }, [])
 
-  // 上传单文件/多文件
+  // ── 上传：目标目录 + 上限预检 + 进度 ──
+  // uploadTarget 记录这次点「上传」是往哪个目录传（根目录 = ''，目录行 = 该目录 key）
+  const uploadTargetRef = useRef('')
+
+  const loadUsage = async () => {
+    try {
+      setUsage(await resourcesApi.getResourceUsage())
+    } catch {
+      /* 占用统计拿不到不影响主流程 */
+    }
+  }
+
+  const openUpload = (kind: 'file' | 'dir', target = '') => {
+    uploadTargetRef.current = target
+    if (kind === 'dir') dirInputRef.current?.click()
+    else fileInputRef.current?.click()
+  }
+
   const uploadFiles = async (fileList: FileList | File[], basePath = '') => {
-    const total = fileList.length
+    const files = Array.from(fileList as ArrayLike<File>)
+    if (!files.length) return
+    // 前端先拦一遍超限文件：以前是整批传完再红字报「超过 5MB 限制」
+    const maxMb = usage?.max_upload_mb ?? 200
+    const maxBytes = maxMb * 1024 * 1024
+    const tooBig = files.filter((f) => f.size > maxBytes)
+    const okFiles = files.filter((f) => f.size <= maxBytes)
+    if (tooBig.length) {
+      message.warning(t('resource.uploadTooBig', {
+        max: maxMb,
+        names: tooBig.slice(0, 3).map((f) => f.name).join('、') + (tooBig.length > 3 ? ' 等' : ''),
+      }))
+    }
+    if (!okFiles.length) return
+
     const formData = new FormData()
-    for (let i = 0; i < total; i++) {
-      const file = fileList[i]
+    okFiles.forEach((file, i) => {
       formData.append(`file${i}`, file, file.name)
-      // 子目录路径
+      // 子目录路径：选文件夹时保留其相对结构，否则落到本次的目标目录
       const relPath = (file as any).webkitRelativePath || ''
       const dirPath = relPath ? relPath.substring(0, relPath.lastIndexOf('/')) : basePath
       formData.append(`path${i}`, dirPath)
-    }
+    })
+
+    const key = 'res_upload'
+    message.loading({ key, content: t('resource.uploading', { percent: 0 }), duration: 0 })
     try {
       const { data } = await apiClient.post('/api/resources/upload', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
+        onUploadProgress: (evt) => {
+          if (!evt.total) return
+          const percent = Math.min(99, Math.round((evt.loaded / evt.total) * 100))
+          message.loading({ key, content: t('resource.uploading', { percent }), duration: 0 })
+        },
       })
+      message.destroy(key)
       if (data.errors?.length > 0) {
         message.warning(t('resource.uploadErrors', { msg: data.message, count: data.errors.length }))
       } else {
-        message.success(data.message || t('resource.uploadSuccess', { count: total }))
+        message.success(data.message || t('resource.uploadSuccess', { count: okFiles.length }))
       }
       loadTree()
+      loadUsage()
     } catch (err: any) {
+      message.destroy(key)
       message.error(err?.response?.data?.detail || t('uploadFailed'))
     }
   }
@@ -157,32 +225,75 @@ const ResourceMgmtPage: React.FC = () => {
   // 选择文件上传
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files?.length) return
-    uploadFiles(e.target.files)
+    uploadFiles(e.target.files, uploadTargetRef.current)
     e.target.value = ''
   }
 
   // 选择目录上传
   const handleDirSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files?.length) return
-    uploadFiles(e.target.files)
+    uploadFiles(e.target.files, uploadTargetRef.current)
     e.target.value = ''
+  }
+
+  // 新建空目录
+  const [folderModalOpen, setFolderModalOpen] = useState(false)
+  const [folderName, setFolderName] = useState('')
+  const folderParentRef = useRef('')
+
+  const openNewFolder = (parent = '') => {
+    folderParentRef.current = parent
+    setFolderName('')
+    setFolderModalOpen(true)
+  }
+
+  const handleCreateFolder = async () => {
+    const name = folderName.trim()
+    if (!name) { message.warning(t('resource.folderNameRequired')); return }
+    try {
+      const r = await resourcesApi.createResourceDir(name, folderParentRef.current)
+      message.success(r.message)
+      setFolderModalOpen(false)
+      setFolderName('')
+      loadTree()
+    } catch (err: any) {
+      message.error(err?.response?.data?.detail || t('operationFailed'))
+    }
   }
 
   const handleDelete = (path: string) => {
     modalApi.confirm({
       title: t('resource.confirmDeleteTitle'),
-      content: t('resource.confirmDeleteContent'),
+      content: t('resource.confirmTrashContent'),
+      okButtonProps: { danger: true },
       onOk: async () => {
         try {
           const msg = await resourcesApi.deleteResource(path)
           message.success(msg)
           loadTree()
+          loadUsage()
+          refreshTrashCount()
         } catch (err: any) {
           message.error(err?.response?.data?.detail || t('deleteFailed'))
         }
       },
     })
   }
+
+  // ── 回收站（与「文件中心」共用一套，见 components/ResourceTrashDrawer） ──
+  const [trashOpen, setTrashOpen] = useState(false)
+  const [trashCount, setTrashCount] = useState(0)
+
+  const refreshTrashCount = async () => {
+    try {
+      setTrashCount(await resourcesApi.listTrash().then((r) => r.count))
+    } catch {
+      /* 回收站计数拿不到不算错 */
+    }
+  }
+
+  const openTrash = () => setTrashOpen(true)
+
 
   // ── 重命名 ──
   const [renameModal, setRenameModal] = useState(false)
@@ -495,13 +606,16 @@ const ResourceMgmtPage: React.FC = () => {
   const [range, setRange] = useState<[Dayjs | null, Dayjs | null] | null>(null)
   const [gridSort, setGridSort] = useState<'time' | 'name' | 'size'>('time')
   const [gridPage, setGridPage] = useState(1)
+  const [treePage, setTreePage] = useState(1)
+  const [treePageSize, setTreePageSize] = useState(100)
   const [treeExpanded, setTreeExpanded] = useState<React.Key[]>([])
   const [treeTruncated, setTreeTruncated] = useState(false)
   const GRID_PAGE_SIZE = 30
 
-  // 搜索时重置分页
+  // 搜索/筛选变化时重置分页（树视图与网格视图各一套）
   useEffect(() => {
     setGridPage(1)
+    setTreePage(1)
   }, [searchText, kindFilter, timeFilter, range])
 
   // 学期起点：3~8 月归春季学期（3/1 起），9~12 月归秋季学期（9/1 起），1~2 月归属上一个秋季学期
@@ -590,6 +704,9 @@ const ResourceMgmtPage: React.FC = () => {
     return treeData.map(filterNode).filter(Boolean) as TreeNode[]
   }, [treeData, searchText, kindFilter, timeFilter, range])
 
+  // 默认展示顺序 = 最新在上（目录仍在前），见 sortTreeNewestFirst
+  const displayTree = useMemo(() => sortTreeNewestFirst(filteredTree), [filteredTree])
+
   // 搜索/筛选变化那一刻，自动展开所有命中目录（复刻旧 Tree defaultExpandAll 的意图）；
   // 此后展开态完全归用户手动控制。注意不能把"全部展开"做成常驻受控覆盖值——
   // 那样搜索期间用户每次点折叠都会被顶回去（上一版的回归点，注释留此防再犯）
@@ -603,6 +720,28 @@ const ResourceMgmtPage: React.FC = () => {
     // 依赖刻意不含 filteredTree：只在搜索/筛选变化时重置展开态；数据刷新本身不强制展开
   }, [searchText, kindFilter, timeFilter])
 
+  // 空态：这里没有内容时，告诉用户"下一步能做什么、该去哪个页签"，而不是只写一句「暂无文件」
+  const renderEmptyState = () => (
+    <Empty description={filterActive ? t('resource.filteredEmpty') : t('resource.noFiles')}>
+      {filterActive ? (
+        <Button onClick={clearFilters}>{t('resource.clearFilters')}</Button>
+      ) : (
+        <Space wrap>
+          <Button type="primary" icon={<BulbOutlined />}
+            onClick={() => { setAiModalOpen(true); setAiDone(null) }}>
+            {t('resource.aiGenerate')}
+          </Button>
+          <Button icon={<UploadOutlined />} onClick={() => openUpload('file')}>
+            {t('resource.upload')}
+          </Button>
+          <Button type="link" onClick={() => navigate('/shared-center?tab=downloads')}>
+            {t('goFileCenter')}
+          </Button>
+        </Space>
+      )}
+    </Empty>
+  )
+
   if (!isAdminOrTeacher) {
     return (
       <Layout style={{ height: 'calc(100vh - 112px)', background: 'var(--bg-container)', borderRadius: 8, padding: 24 }}>
@@ -612,15 +751,52 @@ const ResourceMgmtPage: React.FC = () => {
   }
 
   return (
-    <Layout className="resource-shell" style={{ height: 'calc(100vh - 112px)', background: 'var(--bg-container)', borderRadius: 8, overflow: 'auto', padding: 24 }}>
+    <Layout className="resource-shell" style={{ height: 'calc(100vh - 112px)', background: 'var(--bg-container)', borderRadius: 8, overflow: 'auto', padding: embedded ? 0 : 24 }}>
       <PageHeader
         icon={<FolderOutlined />}
         title={t('resource.title')}
         subtitle={t('resource.subtitle')}
         extra={(
           <>
-            {/* 资源中心：AI 生成 HTML 资源与主题推荐 */}
-            <AiRuntimeChips />
+            {/* 主操作全部上首行：AI 生成 + 上传。用户滚到列表底部也一眼看得见 */}
+            <Button type="primary" icon={<BulbOutlined />}
+              onClick={() => { setAiModalOpen(true); setAiDone(null); }}>
+              {t('resource.aiGenerate')}
+            </Button>
+            <Dropdown
+              trigger={['click']}
+              menu={{
+                items: [
+                  { key: 'file', icon: <UploadOutlined />, label: t('resource.uploadFiles') },
+                  { key: 'dir', icon: <FolderOpenOutlined />, label: t('resource.uploadDir') },
+                  { type: 'divider' as const },
+                  { key: 'mkdir', icon: <FolderAddOutlined />, label: t('resource.newFolder') },
+                  { type: 'divider' as const },
+                  { key: 'hint', disabled: true, label: t('resource.uploadOtherHint') },
+                  {
+                    key: 'limit', disabled: true,
+                    label: t('resource.uploadLimitHint', {
+                      max: usage?.max_upload_mb ?? 200, used: usage?.used_str || '-',
+                    }),
+                  },
+                ],
+                onClick: ({ key }) => {
+                  if (key === 'file') openUpload('file')
+                  else if (key === 'dir') openUpload('dir')
+                  else if (key === 'mkdir') openNewFolder('')
+                },
+              }}
+            >
+              <Button icon={<UploadOutlined />}>
+                {t('resource.upload')} <DownOutlined style={{ fontSize: 10, marginInlineStart: 2 }} />
+              </Button>
+            </Dropdown>
+            <AiRuntimeChips density="compact" />
+            <Tooltip title={trashCount > 0 ? t('resource.trashWithCount', { count: trashCount }) : t('resource.trash')}>
+              <Badge count={trashCount} size="small" offset={[-2, 2]}>
+                <Button onClick={openTrash}>{t('resource.trash')}</Button>
+              </Badge>
+            </Tooltip>
             <Button icon={<ReloadOutlined />} onClick={loadTree} loading={loading}>{t('refresh')}</Button>
           </>
         )}
@@ -655,18 +831,26 @@ const ResourceMgmtPage: React.FC = () => {
                   )}
                   <Segmented
                     value={timeFilter}
-                    onChange={(v) => { setTimeFilter(v as 'all' | '7d' | '30d' | 'semester'); setRange(null) }}
+                    onChange={(v) => {
+                      const next = v as 'all' | '7d' | '30d' | 'semester' | 'custom'
+                      setTimeFilter(next)
+                      if (next !== 'custom') setRange(null)
+                    }}
                     options={[
                       { value: 'all', label: t('resource.timeAll') },
                       { value: '7d', label: t('resource.time7d') },
                       { value: '30d', label: t('resource.time30d') },
                       { value: 'semester', label: t('resource.timeSemester') },
+                      { value: 'custom', label: t('resource.timeCustom') },
                     ]}
                   />
-                  <DatePicker.RangePicker
-                    value={range as any}
-                    onChange={(v) => { setRange(v as any); setTimeFilter(v && v[0] && v[1] ? 'custom' : 'all') }}
-                  />
+                  {/* 日期区间只在选了「自定义」时才占地方：常态下工具栏保持一行 */}
+                  {timeFilter === 'custom' && (
+                    <DatePicker.RangePicker
+                      value={range as any}
+                      onChange={(v) => { setRange(v as any); setTimeFilter(v && v[0] && v[1] ? 'custom' : 'all') }}
+                    />
+                  )}
                   {viewMode === 'grid' && (
                     <Select
                       value={gridSort}
@@ -690,8 +874,13 @@ const ResourceMgmtPage: React.FC = () => {
                     value={searchText}
                     onChange={(e) => setSearchText(e.target.value)}
                     allowClear
-                    style={{ width: 220 }}
+                    style={{ width: 200 }}
                   />
+                  {checkedKeys.length > 0 && (
+                    <Button danger icon={<DeleteOutlined />} onClick={handleBatchDelete}>
+                      {t('resource.batchDelete', { count: checkedKeys.length })}
+                    </Button>
+                  )}
                   <Segmented
                     value={viewMode}
                     onChange={(v) => setViewMode(v as 'tree' | 'grid')}
@@ -703,32 +892,12 @@ const ResourceMgmtPage: React.FC = () => {
                 </Space>
               </div>
 
-              {/* 上传区域 */}
-              <Card size="small">
-                <Space wrap>
-                  <input ref={fileInputRef} type="file" multiple
-                    onChange={handleFileSelect} style={{ display: 'none' }} />
-                  <input ref={dirInputRef} type="file" multiple
-                    {...({ webkitdirectory: '', directory: '' } as any)}
-                    onChange={handleDirSelect} style={{ display: 'none' }} />
-                  <Dropdown.Button type="primary" icon={<UploadOutlined />}
-                    menu={{
-                      items: [{ key: 'dir', icon: <FolderOpenOutlined />, label: t('resource.uploadDir') }],
-                      onClick: ({ key }) => { if (key === 'dir') dirInputRef.current?.click() },
-                    }}
-                    onClick={() => fileInputRef.current?.click()}
-                  >{t('resource.uploadFiles')}</Dropdown.Button>
-                  <Button type="primary" ghost icon={<BulbOutlined />}
-                    onClick={() => { setAiModalOpen(true); setAiDone(null); }}>
-                    {t('resource.aiGenerate')}
-                  </Button>
-                  {checkedKeys.length > 0 && (
-                    <Button danger icon={<DeleteOutlined />} onClick={handleBatchDelete}>
-                      {t('resource.batchDelete', { count: checkedKeys.length })}
-                    </Button>
-                  )}
-                </Space>
-              </Card>
+              {/* 隐藏的文件选择器：上传入口统一在页头下拉里，这里只是它们的落点 */}
+              <input ref={fileInputRef} type="file" multiple
+                onChange={handleFileSelect} style={{ display: 'none' }} />
+              <input ref={dirInputRef} type="file" multiple
+                {...({ webkitdirectory: '', directory: '' } as any)}
+                onChange={handleDirSelect} style={{ display: 'none' }} />
 
               {/* 筛选结果提示 + 截断警示（树/网格两视图通用） */}
               {(filterActive || treeTruncated) && (
@@ -751,15 +920,23 @@ const ResourceMgmtPage: React.FC = () => {
                 filteredTree.length > 0 ? (
                   <Card size="small" title={t('resource.dirStructure')}>
                     <Table
-                      dataSource={filteredTree}
+                      dataSource={displayTree}
                       rowKey="key"
                       size="small"
                       pagination={{
-                        pageSize: 50,
+                        // 目录排在文件之后，默认一页 100 条，尽量让目录留在第一页尾部。
+                        // 注意必须受控 + onChange：只写 pageSize 的话，用户改每页条数会被
+                        // 这个写死的 prop 立刻覆盖回去，表现就是"改了没反应"。
+                        current: treePage,
+                        pageSize: treePageSize,
                         showSizeChanger: true,
                         pageSizeOptions: ['20', '50', '100', '200'],
                         showTotal: (n: number) => t('resource.pageTotal', { count: n }),
                         size: 'small' as const,
+                        onChange: (page: number, size: number) => {
+                          if (size !== treePageSize) { setTreePageSize(size); setTreePage(1) }
+                          else setTreePage(page)
+                        },
                       }}
                       scroll={{ x: 680 }}
                       expandable={{
@@ -811,9 +988,21 @@ const ResourceMgmtPage: React.FC = () => {
                             : '-',
                         },
                         {
-                          title: t('resource.colActions'), key: 'actions', width: 90,
+                          title: t('resource.colActions'), key: 'actions', width: 150,
                           render: (_: unknown, node: any) => (
                             <Space>
+                              {!node.isLeaf && (
+                                <>
+                                  <Tooltip title={t('resource.uploadHere')}>
+                                    <Button type="link" size="small" icon={<UploadOutlined />}
+                                      onClick={(e) => { e.stopPropagation(); openUpload('file', String(node.key)) }} />
+                                  </Tooltip>
+                                  <Tooltip title={t('resource.newSubFolder')}>
+                                    <Button type="link" size="small" icon={<FolderAddOutlined />}
+                                      onClick={(e) => { e.stopPropagation(); openNewFolder(String(node.key)) }} />
+                                  </Tooltip>
+                                </>
+                              )}
                               <Tooltip title={t('resource.rename')}>
                                 <Button type="link" size="small" icon={<EditOutlined />}
                                   onClick={(e) => { e.stopPropagation(); openRename(node.key, node.title) }} />
@@ -828,11 +1017,7 @@ const ResourceMgmtPage: React.FC = () => {
                       ]}
                     />
                   </Card>
-                ) : (
-                  <Empty description={filterActive ? t('resource.filteredEmpty') : t('resource.noFiles')}>
-                    {filterActive && <Button onClick={clearFilters}>{t('resource.clearFilters')}</Button>}
-                  </Empty>
-                )
+                ) : renderEmptyState()
               )}
 
               {/* 网格视图 */}
@@ -849,6 +1034,12 @@ const ResourceMgmtPage: React.FC = () => {
                           style={{ position: 'relative' }}
                           styles={{ body: { padding: 16, textAlign: 'center' as const } }}
                           actions={[
+                            <Tooltip title={t('resource.preview')} key="preview">
+                              <EyeOutlined onClick={(e) => {
+                                e.stopPropagation()
+                                setPreviewFile({ url: authedFileUrl(`/api/files/${username}/html/${file.path}`), name: file.name })
+                              }} />
+                            </Tooltip>,
                             <Tooltip title={t('resource.rename')} key="rename">
                               <EditOutlined onClick={(e) => { e.stopPropagation(); openRename(file.path, file.name); }} />
                             </Tooltip>,
@@ -903,11 +1094,7 @@ const ResourceMgmtPage: React.FC = () => {
                       />
                     </div>
                   </>
-                ) : (
-                  <Empty description={filterActive ? t('resource.filteredEmpty') : t('resource.noFiles')}>
-                    {filterActive && <Button onClick={clearFilters}>{t('resource.clearFilters')}</Button>}
-                  </Empty>
-                )
+                ) : renderEmptyState()
               )}
             </Space>
           ),
@@ -1161,18 +1348,21 @@ const ResourceMgmtPage: React.FC = () => {
               </Space>
             </div>
           ) : (
-            <Button type="primary" block size="large"
-              icon={aiWorking ? <LoadingOutlined /> : <BulbOutlined />}
-              loading={aiWorking}
-              disabled={aiWorking || (aiGenType === 'custom'
-                ? !aiCustomPrompt.trim()
-                : aiGenType === 'interactive'
-                  ? !(aiTopic.trim() || aiCustomPrompt.trim())
-                  : !aiTopic.trim())}
-              onClick={handleAiGenerate}
-            >
-              {aiWorking ? t('resource.generating') : t('resource.generateAndSave')}
-            </Button>
+            // 吸底：弹窗内容再长，「生成并保存」也不用滚动去找
+            <div className="res-gen-footer">
+              <Button type="primary" block size="large"
+                icon={aiWorking ? <LoadingOutlined /> : <BulbOutlined />}
+                loading={aiWorking}
+                disabled={aiWorking || (aiGenType === 'custom'
+                  ? !aiCustomPrompt.trim()
+                  : aiGenType === 'interactive'
+                    ? !(aiTopic.trim() || aiCustomPrompt.trim())
+                    : !aiTopic.trim())}
+                onClick={handleAiGenerate}
+              >
+                {aiWorking ? t('resource.generating') : t('resource.generateAndSave')}
+              </Button>
+            </div>
           )}
         </Space>
       </Modal>
@@ -1187,6 +1377,29 @@ const ResourceMgmtPage: React.FC = () => {
             onPressEnter={handleRename} placeholder={t('resource.renamePlaceholder')} />
         </Space>
       </Modal>
+
+      {/* 新建目录弹窗 */}
+      <Modal mask={{ closable: false }} title={t('resource.newFolder')} open={folderModalOpen}
+        onOk={handleCreateFolder} onCancel={() => setFolderModalOpen(false)}
+        okText={t('resource.create')} cancelText={t('resource.renameCancel')}>
+        <Space orientation="vertical" style={{ width: '100%' }}>
+          {folderParentRef.current && (
+            <Typography.Text type="secondary">
+              {t('resource.newFolderIn', { path: folderParentRef.current })}
+            </Typography.Text>
+          )}
+          <Input value={folderName} onChange={(e) => setFolderName(e.target.value)}
+            onPressEnter={handleCreateFolder} placeholder={t('resource.folderNamePlaceholder')}
+            autoFocus maxLength={60} />
+        </Space>
+      </Modal>
+
+      {/* 回收站：与「文件中心」共用，抽屉里按来源打标签 */}
+      <ResourceTrashDrawer
+        open={trashOpen}
+        onClose={() => setTrashOpen(false)}
+        onChanged={() => { refreshTrashCount(); loadTree(); loadUsage() }}
+      />
 
       <style>{`
         .guide-markdown-content h1 { font-size: 1.6em; margin-top: 1.2em; margin-bottom: 0.5em; padding-bottom: 0.3em; border-bottom: 1px solid #eee; }
@@ -1205,6 +1418,14 @@ const ResourceMgmtPage: React.FC = () => {
         .guide-markdown-content img { max-width: 100%; }
         .resource-tree-node:hover .resource-tree-actions {
           opacity: 1 !important;
+        }
+        .res-gen-footer {
+          position: sticky;
+          bottom: -24px;
+          margin: 0 -24px -24px;
+          padding: 12px 24px 16px;
+          background: var(--bg-container);
+          border-top: 1px solid var(--border-color);
         }
         .ai-gen-type-group .ant-radio-button-wrapper {
           flex: 1;
