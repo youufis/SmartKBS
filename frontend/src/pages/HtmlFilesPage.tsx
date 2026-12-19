@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { Alert, Layout, Card, Space, Button, Typography, Tabs, Tag, Tooltip, Pagination, Modal, Input, Popconfirm, Radio, Select, Spin, theme } from 'antd'
 import { message } from '../utils/feedback'
-import { ReloadOutlined, FileOutlined, FileTextOutlined, ShareAltOutlined, FolderOutlined, PlusOutlined, DeleteOutlined, EditOutlined, InboxOutlined, MinusCircleOutlined, MenuFoldOutlined, MenuUnfoldOutlined, SearchOutlined, ThunderboltOutlined, DownloadOutlined } from '@ant-design/icons'
+import { AppstoreOutlined, ReloadOutlined, FileOutlined, ShareAltOutlined, FolderOutlined, PlusOutlined, DeleteOutlined, EditOutlined, InboxOutlined, MinusCircleOutlined, MenuFoldOutlined, MenuUnfoldOutlined, SearchOutlined, ThunderboltOutlined, DownloadOutlined, GlobalOutlined } from '@ant-design/icons'
 import { authedFileUrl } from '../api/client'
 import { getFileIcon } from '../utils/fileIcon'
 import * as resourcesApi from '../api/resources'
@@ -17,7 +17,8 @@ import PageHeader from '../components/PageHeader'
 import ResizableModal from '../components/ResizableModal'
 import FilePreview from '../components/FilePreview'
 
-const HtmlFilesPage: React.FC = () => {
+/** embedded = 嵌在「资源管理」的页签里：外层卡片已经有 24px 内边距，自己再加一层就空了 */
+const HtmlFilesPage: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
   const { t } = useTranslation(['menu', 'curriculum', 'common'])
   const { token } = theme.useToken()
   const user = useAuthStore((s) => s.user)
@@ -44,14 +45,15 @@ const HtmlFilesPage: React.FC = () => {
   // 每页条数受分页器控制，切片与分页必须用同一个值，否则「共 N 条」与实际卡片数对不上
   const [pageSize, setPageSize] = useState(PAGE_SIZE)
 
-  const getGroupPage = (groupId: number | null) => {
-    const key = groupId === null ? '__ungrouped__' : `g${groupId}`
-    return groupPages[key] || 1
-  }
+  /** 'all' = 全部网页；null = 未分组；数字 = 某个分组 */
+  type GroupScope = number | null | 'all'
+  const scopeKey = (scope: GroupScope) =>
+    scope === 'all' ? '__all__' : scope === null ? '__ungrouped__' : `g${scope}`
 
-  const setGroupPage = (groupId: number | null, page: number) => {
-    const key = groupId === null ? '__ungrouped__' : `g${groupId}`
-    setGroupPages(prev => ({ ...prev, [key]: page }))
+  const getGroupPage = (scope: GroupScope) => groupPages[scopeKey(scope)] || 1
+
+  const setGroupPage = (scope: GroupScope, page: number) => {
+    setGroupPages(prev => ({ ...prev, [scopeKey(scope)]: page }))
   }
 
   // ── 搜索 ──
@@ -66,9 +68,13 @@ const HtmlFilesPage: React.FC = () => {
 
   // ── 分组状态 ──
   const [groups, setGroups] = useState<resourcesApi.ResourceGroup[]>([])
-  const [activeGroup, setActiveGroup] = useState<number | null>(() => {
+  // 默认「全部网页」：以前默认停在「未分组」，一旦所有网页都归了组，进来就是空列表，
+  // 再叠加内容类型筛选就成了「筛出来 0 份」，看起来像筛选坏了。
+  const [activeGroup, setActiveGroup] = useState<GroupScope>(() => {
     const saved = localStorage.getItem('resource_active_group')
-    return saved ? parseInt(saved, 10) : null
+    if (!saved || saved === 'all') return 'all'
+    const n = parseInt(saved, 10)
+    return Number.isFinite(n) ? n : 'all'
   })
   const [groupModalOpen, setGroupModalOpen] = useState(false)
   const [groupModalTitle, setGroupModalTitle] = useState('')
@@ -177,24 +183,40 @@ const HtmlFilesPage: React.FC = () => {
   const filesInSet = (pathSet: Set<string>) => files.filter(f => pathSet.has(fileKeyOf(f)) && matchesSearch(f) && matchesKind(f))
   const groupedPaths = getAllGroupedPaths()
   const ungroupedFiles = files.filter(f => !groupedPaths.has(fileKeyOf(f)) && matchesSearch(f) && matchesKind(f))
-  const filteredFiles = activeGroup === null
-    ? ungroupedFiles                                            // 全部 = 未分组的
-    : filesInSet(getGroupFilePaths(activeGroup))
+  // 当前作用域下的全部网页（不含内容类型过滤）：分组 / 未分组 / 全部
+  const scopedFiles = activeGroup === 'all'
+    ? files
+    : activeGroup === null
+      ? files.filter(f => !groupedPaths.has(fileKeyOf(f)))
+      : filesInSet(getGroupFilePaths(activeGroup))
+  const filteredFiles = scopedFiles.filter(f => matchesSearch(f) && matchesKind(f))
   // 分组个数只统计「仍然存在且当前可见」的资源（后端已剔除失效引用，避免虚高）
   const visibleGroupCount = (g: resourcesApi.ResourceGroup) => filesInSet(new Set(g.files)).length
 
   // 内容类型下拉：计数按「已搜索、未过类型」的集合算，点进去看到的条数才和数字一致
+  // 计数口径 = 当前作用域（分组/未分组/全部）+ 搜索词，不含内容类型本身；
+  // 这样下拉里的数字与点进去看到的条数永远一致（以前按全量算，分组内选出来是 0 份）。
   const kindOptions = useMemo(() => {
     const k = searchText.trim().toLowerCase()
+    const base = activeGroup === 'all'
+      ? files
+      : activeGroup === null
+        ? files.filter(f => !getAllGroupedPaths().has(fileKeyOf(f)))
+        : files.filter(f => getGroupFilePaths(activeGroup).has(fileKeyOf(f)))
     const m = new Map<string, number>()
-    for (const f of files) {
+    for (const f of base) {
       if (k && !(f.display_name || f.name).toLowerCase().includes(k)) continue
       const key = f.sub_kind || 'other'
       m.set(key, (m.get(key) || 0) + 1)
     }
     return [...m.entries()].sort((a, b) => b[1] - a[1])
       .map(([key, n]) => ({ value: key, label: `${subKindLabel(t, key)} ${n}` }))
-  }, [files, searchText, t])
+  }, [files, activeGroup, groups, searchText, t])
+
+  // 切了分组/搜索后，如果当前选中的类型在这个作用域里没有，自动取消筛选，避免"死过滤"
+  useEffect(() => {
+    if (kindFilter && files.length && !kindOptions.some(o => o.value === kindFilter)) setKindFilter('')
+  }, [kindFilter, kindOptions, files.length])
 
   // ── 分组管理 ──
   const openCreateGroup = () => {
@@ -231,7 +253,7 @@ const HtmlFilesPage: React.FC = () => {
   const handleDeleteGroup = async (g: resourcesApi.ResourceGroup) => {
     try {
       await resourcesApi.deleteGroup(g.id)
-      if (activeGroup === g.id) setActiveGroup(null)
+      if (activeGroup === g.id) setActiveGroup('all')
       await loadData()
     } catch (e: unknown) {
       const err = e as { response?: { data?: { detail?: string } }; message?: string }
@@ -312,7 +334,7 @@ const HtmlFilesPage: React.FC = () => {
   }
 
   const handleRemoveFromGroup = async (filePath: string) => {
-    if (activeGroup === null) return
+    if (typeof activeGroup !== 'number') return
     try {
       await resourcesApi.removeFromGroup(activeGroup, filePath)
       await loadData()
@@ -403,7 +425,7 @@ const HtmlFilesPage: React.FC = () => {
                 />
               </Tooltip>
             )}
-            {showGroupActions && activeGroup !== null && (
+            {showGroupActions && typeof activeGroup === 'number' && (
               <Tooltip title={t('removeFromGroup')}>
                 <MinusCircleOutlined
                   style={{ color: 'var(--text-tertiary)', cursor: 'pointer', fontSize: 13, flexShrink: 0, opacity: 0, transition: 'opacity 0.2s' }}
@@ -484,12 +506,12 @@ const HtmlFilesPage: React.FC = () => {
   }))
 
   return (
-    <Layout style={{ height: 'calc(100vh - 112px)', background: token.colorBgContainer, borderRadius: 8, overflow: 'auto', fontSize: 14, padding: 24 }}>
+    <Layout style={{ height: 'calc(100vh - 112px)', background: token.colorBgContainer, borderRadius: 8, overflow: 'auto', fontSize: 14, padding: embedded ? 0 : 24 }}>
       <Space orientation="vertical" style={{ width: '100%' }} size={14}>
         <PageHeader
-          icon={<FileTextOutlined />}
-          title={isAdminOrTeacher ? t('resourceCenter') : t('sharedResources')}
-          subtitle={t('htmlFilesSubtitle')}
+          icon={<GlobalOutlined />}
+          title={isAdminOrTeacher ? t('common:resourceBrowse') : t('common:sharedResources')}
+          subtitle={isAdminOrTeacher ? t('htmlFilesSubtitle') : t('common:sharedHtmlSubtitle')}
           extra={(
             <>
               <Input
@@ -507,7 +529,7 @@ const HtmlFilesPage: React.FC = () => {
         />
 
         {isAdminOrTeacher ? (
-          <Tabs defaultActiveKey="mine" onChange={() => { setGroupPages({}); setActiveGroup(null); }} items={[
+          <Tabs defaultActiveKey="mine" onChange={() => { setGroupPages({}); setActiveGroup('all'); }} items={[
             {
               key: 'mine',
               label: <span><FileOutlined /> {t('myResources')}</span>,
@@ -534,6 +556,18 @@ const HtmlFilesPage: React.FC = () => {
                     {!groupCollapsed && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                       <div
+                        onClick={() => setActiveGroup('all')}
+                        style={{
+                          padding: '6px 10px', borderRadius: 6, cursor: 'pointer', fontSize: 13,
+                          background: activeGroup === 'all' ? token.colorPrimaryBg : 'transparent',
+                          color: activeGroup === 'all' ? token.colorPrimary : token.colorText,
+                          border: '2px solid transparent',
+                          transition: 'all 0.2s',
+                        }}
+                      >
+                        <AppstoreOutlined style={{ marginRight: 6 }} />{t('allResources')} ({files.filter(f => matchesSearch(f) && matchesKind(f)).length})
+                      </div>
+                      <div
                         onClick={() => setActiveGroup(null)}
                         onDragOver={(e) => { e.preventDefault(); setDragOverGroup(-1); }}
                         onDragLeave={handleDragLeave}
@@ -543,7 +577,7 @@ const HtmlFilesPage: React.FC = () => {
                           if (dragGroupIndexRef.current !== null) { dragGroupIndexRef.current = null; return }
                           const fp = e.dataTransfer.getData('text/plain') || draggedFile
                           setDraggedFile(null)
-                          if (!fp || activeGroup === null) return
+                          if (!fp || typeof activeGroup !== 'number') return
                           // 资源卡片拖到「未分组」= 从当前分组移出，否则分组个数与列表会对不上
                           try {
                             await resourcesApi.removeFromGroup(activeGroup, fp)
@@ -656,7 +690,9 @@ const HtmlFilesPage: React.FC = () => {
                       })()}
                       {filteredFiles.length === 0 && (
                         <Typography.Text type="secondary">
-                          {activeGroup !== null ? t('noResourcesInGroup') : t('noResourceFiles')}
+                          {kindFilter
+                            ? t('noFilesOfKind')
+                            : (typeof activeGroup === 'number' ? t('noResourcesInGroup') : t('noResourceFiles'))}
                         </Typography.Text>
                       )}
                     </div>

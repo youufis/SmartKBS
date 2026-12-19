@@ -24,16 +24,60 @@ export async function uploadResource(files: FileList): Promise<{ message: string
   return data;
 }
 
-export async function deleteResource(path: string): Promise<string> {
-  const { data } = await apiClient.delete('/api/resources/file', { params: { path } });
+/** 删除资源：默认进回收站（可还原），hard=true 才是彻底删除 */
+export async function deleteResource(path: string, hard = false): Promise<string> {
+  const { data } = await apiClient.delete('/api/resources/file', { params: { path, hard } });
   return data.message;
+}
+
+export async function createResourceDir(name: string, path = ''): Promise<{ message: string; path: string }> {
+  const { data } = await apiClient.post('/api/resources/mkdir', { name, path });
+  return data;
+}
+
+export interface ResourceUsage {
+  used: number; used_str: string; file_count: number;
+  quota: number; quota_str: string; max_upload_mb: number;
+}
+
+/** 资源占用 + 单文件上限：上传前预检用（不再等报错才知道 5MB/200MB 限制） */
+export async function getResourceUsage(): Promise<ResourceUsage> {
+  const { data } = await apiClient.get('/api/resources/usage');
+  return data;
+}
+
+export interface TrashItem {
+  id: number; rel_path: string; name: string;
+  is_dir: 0 | 1; size: number; size_str: string; deleted_at: string;
+  /** 来源目录：html=网页管理，downloads=文件中心（两者共用一个回收站） */
+  scope: 'html' | 'downloads';
+}
+
+export async function listTrash(): Promise<{ items: TrashItem[]; count: number; total_str: string; retention_days: number }> {
+  const { data } = await apiClient.get('/api/resources/trash');
+  return data;
+}
+
+export async function restoreTrashItem(id: number): Promise<{ message: string; path: string }> {
+  const { data } = await apiClient.post('/api/resources/trash/restore', { id });
+  return data;
+}
+
+export async function purgeTrashItem(id: number): Promise<string> {
+  const { data } = await apiClient.delete(`/api/resources/trash/${id}`);
+  return data.message;
+}
+
+export async function emptyTrash(): Promise<{ message: string }> {
+  const { data } = await apiClient.post('/api/resources/trash/empty');
+  return data;
 }
 
 export interface BatchDeleteItem { path: string; ok: boolean; message?: string; error?: string }
 export interface BatchDeleteResult { results: BatchDeleteItem[]; deleted: number; failed: number; reaped?: string }
 
-export async function batchDeleteResources(paths: string[]): Promise<BatchDeleteResult> {
-  const { data } = await apiClient.post('/api/resources/file/batch-delete', { paths });
+export async function batchDeleteResources(paths: string[], hard = false): Promise<BatchDeleteResult> {
+  const { data } = await apiClient.post('/api/resources/file/batch-delete', { paths, hard });
   return data;
 }
 

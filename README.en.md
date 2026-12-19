@@ -7,7 +7,7 @@
 > It covers the five tracks **teach · learn · practise · assess · manage**, with one chapter per track across the 54 feature areas and 60+ capabilities:
 >
 > - 🏠 **Entry · Home and To-Dos** — dual-layout role-aware dashboard (auto-rotation / manual pin), student task list (multi-facet filters · views · focus mode), always-visible lesson checklist, global platform guide (Kai · colloquial search · permission notes · one-click jump)
-> - 🧑‍🏫 **Teach · Teaching and Resources** — course syllabus (five-level tree · three view modes · role-aware knowledge-point resources), AI lesson cast, AI podcast, AI interactive classroom (OpenMAIC cloud engine · multi-agent lessons · lesson materials · cloud import), AI teaching assistant (teaching snapshot), smart question bank (generate / extract / manual entry / id link · reference links · cross-subject formula and chemical-equation rendering · unified long-stem and option layout · list thumbnails · adaptive previews · filter / hand-picked Word export), deterministic figure rendering (function graphs / charts / geometry · manual rotation) with tag maintenance, online exams (AI exam creation · pre-publish checklist · zero-attempt unpublish · per-student question & option shuffling · drag-to-reorder list), paper composing with Word export (native formulas, no dropped questions), AI resource recommendations, AI-generated HTML resources (2D canvas / 3D interactive scenes), resource centre and management (tree table · filters · bulk delete), file centre (bulk delete · executable documents download-only), local library (standalone knowledge base · AI summary & tags)
+> - 🧑‍🏫 **Teach · Teaching and Resources** — course syllabus (five-level tree · three view modes · role-aware knowledge-point resources), AI lesson cast, AI podcast, AI interactive classroom (OpenMAIC cloud engine · multi-agent lessons · lesson materials · cloud import), AI teaching assistant (teaching snapshot), smart question bank (generate / extract / manual entry / id link · reference links · cross-subject formula and chemical-equation rendering · unified long-stem and option layout · list thumbnails · adaptive previews · filter / hand-picked Word export), deterministic figure rendering (function graphs / charts / geometry · manual rotation) with tag maintenance, online exams (AI exam creation · pre-publish checklist · zero-attempt unpublish · per-student question & option shuffling · drag-to-reorder list), paper composing with Word export (native formulas, no dropped questions), AI resource recommendations, AI-generated HTML resources (2D canvas / 3D interactive scenes), web resources / web management / files (three tabs · upload straight from the header · 30-day recycle bin · newest first), local library (standalone knowledge base · AI summary & tags)
 > - 🎓 **Learn · Learning and Practice** — AI knowledge Q&A (prompt-based auto web search · attachment append · auto image orientation & compression), AI learning companion (profile · memory · care · attachment append), explore canvas (AI-powered infinite canvas), course exercises, targeted practice (question mix · bank picking · AI-graded subjective answers · roster reminders · drag-to-reorder list), wrong-answer review, daily picks and trending news, code practice
 > - 🎪 **Practise · Classroom Activities** — class quiz (AI-graded subjective answers · manual re-grading · pick from question bank · drag-to-reorder list), classroom voting, question management, class drill (presentation view), class ladder, buzzer rounds, group discussions, collaborative whiteboard, smart roll call and attendance, knowledge quests, assignments (chat / files · auto image orientation & compression · auto-grade on submission · top-up / forced regrade · expected roster & reminders), lesson checklist (four states · modal editor · evidence-based completion · AI checkpoints · scores · progress matrix)
 > - 📊 **Assess · Analytics and Motivation** — AI learning analytics, AI class summary (all activities), AI class reports (participation / supervision / resources), teaching briefing, progress and activity monitoring, data export, growth portfolio and the AI portrait, hall of glory (AI citations), plus 12-level titles, achievement badges and the automatic points engine
@@ -34,6 +34,10 @@
 
 > 📌 **Highlights of V9.4.0** (outline · grouped by feature)
 >
+> - 📁 **Resource centre**: three tabs regrouped as Web Resources / Web Management / Files (nav renamed to Resources), upload from the page header with new-folder and target-folder support, AI generation framed as pages
+> - 🗂 **Recycle bin**: shared by pages and files, deletions land there first and stay recoverable for 30 days (restore / delete forever / empty), shares and bindings detached automatically
+> - ⬇️ **Files**: upload and sorting moved to the header, newest-first list, per-file progress, delete now recoverable
+> - 🔍 **Lists and filters**: "All pages" scope, content-type filter and group counts now share one rule, adjustable page size; terminology unified with soft hints
 > - 🏠 **Home and entry**: dual-layout dashboard (auto-rotation / manual pin), learning data moved up with metrics de-duplicated, three fixed announcement rows, wide-screen and mobile tuning; Kai platform guide (colloquial search / permission notes / one-click jump)
 > - 🧩 **Lesson checklist**: four-state lifecycle, modal editor, evidence-based completion, AI prep and checkpoints, progress matrix with reminders, visible while teaching
 > - 🎪 **Classroom activities**: drill presentation view (larger type · adjustable · true fullscreen), quiz / practice / exam picking from the question bank, AI grading and manual re-grading of subjective answers
@@ -48,7 +52,7 @@
 > - 🛡 **Security and dependencies**: site-wide nosniff, authenticated report downloads, expired sessions go to login; axios upgraded to 1.22.0 (follow-redirects 1.16.3), two high-severity advisories cleared
 > - 🏷 **Engineering and performance**: SmartKBS naming unified, hot paths decoupled and indexed, test suite no longer shipped in the repo
 >
-> 🔄 **Upgrade notes**: desktop installs over the previous version with data preserved; the lesson checklist now uses four states with a 30-day make-up window; HTML / files no longer complete on open; retakes keep the best score; chat attachments default to 10 per message with a configurable limit; AI chat now decides web search from the prompt, with the master switch on by default and switchable off.
+> 🔄 **Upgrade notes**: desktop installs over the previous version with data preserved; the lesson checklist now uses four states with a 30-day make-up window; HTML / files no longer complete on open; retakes keep the best score; chat attachments default to 10 per message with a configurable limit; AI chat now decides web search from the prompt, with the master switch on by default and switchable off; the Resource Center is now called Resources, and deleting files moves them to the recycle bin (recoverable within 30 days).
 
 ---
 
@@ -153,7 +157,7 @@ The six chapters map one-to-one onto the tracks listed in the preface (🏠 Entr
 | Track | Chapter | Covers | Areas |
 | --- | --- | --- | :---: |
 | 🏠 Entry | [Home and To-Dos](#ch-home) | Dual-layout role-aware dashboard (auto-rotation / manual pin), aggregated student to-dos | 2 |
-| 🧑‍🏫 Teach | [Teaching and Resources](#ch-teach) | Course syllabus (drag-to-order subjects and courses · role-aware knowledge-point resources), AI lesson cast, AI interactive classroom (OpenMAIC cloud engine · materials · cloud import · archive export), AI podcast, AI teaching assistant (teaching snapshot · structured output), question bank management (generate / image extraction / Word·PDF import / manual entry / id link · reference links · cross-subject formulas · unified long-stem and option layout · list thumbnails · figure management · manual rotation) and tag maintenance (with recycle bin), exam publishing (AI exam creation · per-student shuffling · pre-publish checklist), smart paper generation and Word export (with figures), AI teaching resource recommendations, AI-generated HTML resources (2D / 3D scenes), resource centre, resource management (tree table · filters · bulk delete · in-app preview), file centre (bulk delete · in-app preview · executable documents download-only), local library (AI summary & tags) | 14 |
+| 🧑‍🏫 Teach | [Teaching and Resources](#ch-teach) | Course syllabus (drag-to-order subjects and courses · role-aware knowledge-point resources), AI lesson cast, AI interactive classroom (OpenMAIC cloud engine · materials · cloud import · archive export), AI podcast, AI teaching assistant (teaching snapshot · structured output), question bank management (generate / image extraction / Word·PDF import / manual entry / id link · reference links · cross-subject formulas · unified long-stem and option layout · list thumbnails · figure management · manual rotation) and tag maintenance (with recycle bin), exam publishing (AI exam creation · per-student shuffling · pre-publish checklist), smart paper generation and Word export (with figures), AI teaching resource recommendations, AI-generated HTML resources (2D / 3D scenes), web resources (browse · groups · sharing), web management (upload · AI generation · organize · recycle bin), files (upload · sorting · in-app preview · executable documents download-only), local library (AI summary & tags) | 14 |
 | 🎓 Learn | [Learning and Practice](#ch-learn) | AI chat (prompt-based auto web search · attachment append · auto image orientation & compression), AI companion (profile · long-term memory · care · attachment append), explore canvas, course exercises, targeted practice (question mix / bank picking), wrong-answer review, daily picks and news, code practice | 8 |
 | 🎪 Practise | [Classroom Activities](#ch-practice) | Class quiz, voting, questions, class drill (presentation view), class ladder, buzzer rounds, discussions, whiteboard, attendance and roll call, assignments (chat / files · auto image orientation & compression · auto-grade on submission · top-up / forced regrade), knowledge quests, lesson checklist (four states · modal editor · evidence-based completion · AI checkpoints · scores · progress) | 10 |
 | 📊 Assess | [Analytics and Motivation](#ch-assess) | Learning analytics, class summary (all activities), AI class reports (participation / supervision / resources), teaching briefing, progress, activity monitoring, view tracking, exports, points, classroom points, hall of glory (AI citations), growth portfolio, My portrait | 12 |
@@ -171,8 +175,8 @@ The platform runs directly in a phone browser - **no app to install**. On a phon
 
 | Role | Count | Pages |
 | --- | --- | --- |
-| Student | 28 | dashboard, AI companion, wrong questions, daily picks, hot news, notifications, announcements, classroom questions, quick quiz, to-dos, homework, points and titles, exams and results, weekly AI profile, companion settings, knowledge quests, synced practice, classroom interaction, classroom polls, group discussions and rooms, file centre, growth portfolio, showcase, my resources, resource centre, explore canvas, about |
-| Teacher / admin | 24 | dashboard, teaching briefing (read-only), AI assistant, notifications, announcements, question management, AI class summary, learning analytics, assignment grading confirmation, classroom points, weekly AI profile, group discussions and monitor, quest records, summary export, file centre, growth portfolio, showcase, my resources, resource centre, resource management, explore canvas, about |
+| Student | 28 | dashboard, AI companion, wrong questions, daily picks, hot news, notifications, announcements, classroom questions, quick quiz, to-dos, homework, points and titles, exams and results, weekly AI profile, companion settings, knowledge quests, synced practice, classroom interaction, classroom polls, group discussions and rooms, files, growth portfolio, showcase, my pages, web resources, explore canvas, about |
+| Teacher / admin | 24 | dashboard, teaching briefing (read-only), AI assistant, notifications, announcements, question management, AI class summary, learning analytics, assignment grading confirmation, classroom points, weekly AI profile, group discussions and monitor, quest records, summary export, files, growth portfolio, showcase, my pages, web resources, web management, explore canvas, about |
 
 #### How it behaves on a phone
 
@@ -450,44 +454,44 @@ Covers **9 Subject Categories**:
 
 ---
 
-### Resource Center (Sharing Center)
+### Web Resources (Browse and Share)
 
-Displays HTML teaching resource files in a card grid:
+Pages (HTML) that open, run and share inside the platform — the same files as Web Management, seen from the usage side.
 
-- **👁️ Card Browsing**: Thumbnail + file name
-- **🔗 Sharing Operations**:
-  - **Admin Sharing**: Can select "Everyone", "Specific Teacher", "Specific Grade/Class"
-  - **Teacher Sharing**: Select "Admin and Teachers" + "Own Classes"
-- **🔍 Search & Filter**: Search by file name
-- **🗂️ Unified Browser**: students' Shared Resources, teachers' Shared With Me and students' Shared Files share one browsing UI (unseen / time / type / course / sharer / audience facets + grid & list views + remembered preferences)
-- **🔗 Direct positioning**: opening a task-list or share notification lands straight on the right tab instead of the default one
-- **🤖 AI Generation**: 5 resource types (Animation Explanation, Interactive Quiz, Chapter Exercise, Lab Interaction, Custom HTML)
-- **👁️ Resource View Tracking**: Automatically records student viewing behavior
-- **🖥️ Preview window**: edge-to-edge / drag / resize / fullscreen with remembered size & position; content-origin isolation, offline instant load (interactive courseware class/rollcall usable); PDFs read in-app, images / audio / video / text render natively
+- **👁️ Card browsing**: thumbnail + name, grouped, with an "All pages" default
+- **🔍 Search and filter**: by name; the content-type dropdown and group counts follow one rule
+- **🔗 Sharing**:
+  - **Admin sharing**: "Everyone", "Specific Teacher", "Specific Grade/Class"
+  - **Teacher sharing**: "Admin and Teachers" + "Own Classes"
+- **🗂️ Unified browser**: students' Shared Pages, teachers' Shared With Me and students' Shared Files share one browsing UI (unseen / time / type / course / sharer / audience facets + grid & list views + remembered preferences)
+- **🔗 Direct positioning**: opening a task-list or share notification lands straight on the right tab
+- **👁️ View tracking**: automatically records student viewing behavior
+- **🖥️ Preview window**: edge-to-edge / drag / resize / fullscreen with remembered size & position; content-origin isolation, offline instant load; PDFs read in-app, images / audio / video / text render natively
 
-> **Available to all logged-in users; Students can only view shared resources**
+> **Available to all logged-in users; students can only view shared pages**
 
 ---
 
-### Resource Management
+### Web Management (Upload and Organize)
 
-Upload/delete/rename teaching resource files:
+The maintenance side of the same pages: upload, AI generation, organizing and cleanup.
 
-- 📤 Upload files, directories (HTML/CSS/JS/images/documents, etc.)
-- 🗑️ Delete and rename
-- 📁 Each teacher has an independent resource directory
-- 🔗 File sharing operations (same as Resource Center sharing)
-- 📊 Quota management
+- 🤖 **AI page generation**: animation, interactive quiz, chapter practice, lab interaction, custom page (2D / 3D)
+- 📤 **Upload**: straight from the header — web files, web folders, new folder, or into a chosen directory, with progress and per-file limit hints
+- 🗂 **Directory tree**: newest first with folders at the end; content-type marks, bulk delete, in-app preview
+- 🗑 **Delete and restore**: deletions go to the shared recycle bin first, recoverable for 30 days; permanent delete happens in the bin
+- 📁 Each teacher has an independent directory; documents, videos, audio and images belong in Files
 
 > **Available to Admin and Teacher**
 
 ---
 
-### File Center
+### Files
 
-Download directory file management:
+Upload, download and share documents, videos, audio and images (web pages live under Web Management):
 
-- 📤 Upload / 📥 Download / 🗑️ Delete
+- 📤 Upload (from the header, target subdirectory, per-file progress) / 📥 Download / 🗑️ Delete (goes to the recycle bin, recoverable within 30 days)
+- 🔃 List sorted by modified time, newest first
 - 📊 Storage quota (per-user cap, admins unlimited; adjust it in System Configuration → File center storage)
 - 📁 Subdirectory support
 - 🔗 Directory sharing (the whole directory inherits permissions; recipients see it as a folder entry showing how many files it holds and its total size)
@@ -505,7 +509,7 @@ Download directory file management:
 
 ### Local Library (Standalone Knowledge Base)
 
-A knowledge-base module fully independent from the File Center / Resource Center, used by AI retrieval and citations.
+A knowledge-base module fully independent from Files / Web Management, used by AI retrieval and citations.
 
 - Upload and organise: md / txt / docx / pdf; one-level folders (Exams / Textbooks / Lesson plans…); batch move / re-index / remove; 30-day trash
 - Retrieval: SQLite FTS keywords + Chroma vectors (cloud or local models) with source citations; search test with adjustable recall and click-through to the source document
@@ -1330,6 +1334,10 @@ Current version **9.4.0**. Merged into an outline by feature; per-commit detail 
 
 ### v9.4.0
 
+- 📁 **Resource centre**: three tabs regrouped as Web Resources / Web Management / Files (nav renamed to Resources), upload from the page header with new-folder and target-folder support, AI generation framed as pages
+- 🗂 **Recycle bin**: shared by pages and files, deletions land there first and stay recoverable for 30 days (restore / delete forever / empty), shares and bindings detached automatically
+- ⬇️ **Files**: upload and sorting moved to the header, newest-first list, per-file progress, delete now recoverable
+- 🔍 **Lists and filters**: "All pages" scope, content-type filter and group counts now share one rule, adjustable page size; terminology unified with soft hints
 - 🏠 **Home and entry**: dual-layout dashboard (auto-rotation / manual pin), learning data moved up with metrics de-duplicated, three fixed announcement rows, wide-screen and mobile tuning; Kai platform guide (colloquial search / permission notes / one-click jump)
 - 🧩 **Lesson checklist**: four-state lifecycle, modal editor, evidence-based completion, AI prep and checkpoints, progress matrix with reminders, visible while teaching
 - 🎪 **Classroom activities**: drill presentation view (larger type · adjustable · true fullscreen), quiz / practice / exam picking from the question bank, AI grading and manual re-grading of subjective answers
@@ -1349,7 +1357,7 @@ Current version **9.4.0**. Merged into an outline by feature; per-commit detail 
 > This section merges updates from v7.x through v9.3.0 (grouped outline).
 
 - 🧱 **Platform foundation**: config-driven stages/subjects, roles and teaching scopes, three deployment modes, incremental upgrades
-- 📚 **Courses & resources**: five-level syllabus, resource centre / file centre / resource management (tree table · filters · bulk delete), AI resource generation and recommendations, Word / PDF export
+- 📚 **Courses & resources**: five-level syllabus, web resources / web management / files (tree table · filters · bulk delete), AI resource generation and recommendations, Word / PDF export
 - 🧾 **Question bank & exams**: generation / extraction / manual entry, smart paper composition, online exams (per-student shuffling · pre-publish checklist), assignments
 - 🎓 **Learning & practice**: AI chat / companion, course and targeted practice, wrong-answer review, code practice, daily picks and news
 - 🎪 **Classroom activities**: class quiz, voting, buzzer rounds, drill / ladder, discussions, whiteboard, roll call

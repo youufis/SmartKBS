@@ -165,7 +165,7 @@
   "已生成并加入当前环节：{{name}}": "Generated and added to the current stage: {{name}}",
   "生成失败，请重试": "Generation failed, please retry",
   "补充要求：希望学生看到什么、怎么交互（自定义页面必填）": "Extra requirements: what students should see and how they interact (required for custom pages)",
-  "生成会保存到「资源中心 · 我的资源」，并直接加入当前环节；通常需要 30 秒～几分钟。": "The resource is saved to Resource Center · My resources and added to the current stage. Usually takes 30 seconds to a few minutes.",
+  "生成会保存到「资源管理 · 我的网页」，并直接加入当前环节；通常需要 30 秒～几分钟。": "The page is saved to Resources · My Pages and added to the current stage. Usually takes 30 seconds to a few minutes.",
   "知识点（可输入或下拉选择）": "Knowledge point (type or select)",
   "先选知识点或填写主题": "Select a knowledge point or enter a topic first",
   "AI 生成失败": "AI generation failed",

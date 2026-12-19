@@ -4,18 +4,21 @@
  * 目录型共享（一个共享指向整个文件夹）在这里点开是浏览文件夹，单个文件点开是下载。
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Button, Card, Dropdown, Drawer, Empty, Input, Layout, Space, Tooltip, Typography, theme } from 'antd'
+import { Badge, Button, Card, Dropdown, Drawer, Empty, Input, Layout, Space, Tooltip, Typography, theme } from 'antd'
 import { message, modalApi as Modal } from '../utils/feedback'
 import {
-  DeleteOutlined, DownloadOutlined, CloudDownloadOutlined, FolderOpenOutlined, FolderOutlined, ReloadOutlined,
-  SearchOutlined, ShareAltOutlined, UploadOutlined, EyeOutlined,
+  DeleteOutlined, DownloadOutlined, FolderOpenOutlined, FolderOutlined, ReloadOutlined,
+  SearchOutlined, ShareAltOutlined, UploadOutlined, EyeOutlined, DownOutlined, HistoryOutlined,
 } from '@ant-design/icons'
 import { useTranslation } from 'react-i18next'
+import { useNavigate } from 'react-router-dom'
 import PageHeader from '../components/PageHeader'
 import * as sharingApi from '../api/sharing'
+import * as resourcesApi from '../api/resources'
 import apiClient, { authedFileUrl } from '../api/client'
 import FilePreviewModal, { type PreviewFile } from '../components/FilePreviewModal'
 import ShareDialog from '../components/ShareDialog'
+import ResourceTrashDrawer from '../components/ResourceTrashDrawer'
 import ResourceBrowser, { type BrowserItem } from '../components/ResourceBrowser'
 import { getFileIcon } from '../utils/fileIcon'
 import { formatBytes, getFileKind, KIND_COLOR } from '../utils/fileKind'
@@ -40,8 +43,10 @@ const looksLikeDir = (p: string) => {
   return !/\.[a-zA-Z0-9]+$/.test(last)
 }
 
-const DownloadsPage: React.FC = () => {
+/** embedded = 嵌在「资源管理」的页签里：外层卡片已经有 24px 内边距，自己再加一层就空了 */
+const DownloadsPage: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
   const { t } = useTranslation('system')
+  const navigate = useNavigate()
   const { token } = theme.useToken()
   const user = useAuthStore((s) => s.user)
   const username = user?.username || ''
@@ -67,6 +72,17 @@ const DownloadsPage: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [ownPage, setOwnPage] = useState(1)
   const [ownPageSize, setOwnPageSize] = useState(50)
+  // 回收站：和「网页管理」共用一套（后端按 scope 区分来源），这里只需要开关与计数
+  const [trashOpen, setTrashOpen] = useState(false)
+  const [trashCount, setTrashCount] = useState(0)
+
+  const refreshTrashCount = async () => {
+    try {
+      setTrashCount(await resourcesApi.listTrash().then((r) => r.count))
+    } catch {
+      /* 回收站计数拿不到不算错 */
+    }
+  }
 
   // ── 共享 ──
   const [shareDialogOpen, setShareDialogOpen] = useState(false)
@@ -182,6 +198,7 @@ const DownloadsPage: React.FC = () => {
   useEffect(() => { loadFilesRef.current = loadData })
   useEffect(() => {
     const timer = setTimeout(() => loadFilesRef.current(), 0)
+    refreshTrashCount()
     return () => clearTimeout(timer)
   }, [])
 
@@ -221,6 +238,8 @@ const DownloadsPage: React.FC = () => {
     message.loading({ content: t('uploadingFiles', { count: total }), key: 'fileUpload' })
     const errors: string[] = []
     for (let i = 0; i < total; i++) {
+      // 逐文件推进度：多文件时「上传中」不再是个黑盒
+      message.loading({ content: t('uploadingProgress', { done: i + 1, total }), key: 'fileUpload', duration: 0 })
       const err = await uploadSingleFile(fileList[i], basePath)
       if (err) {
         fail++
@@ -253,6 +272,7 @@ const DownloadsPage: React.FC = () => {
     message.loading({ content: t('uploadingFiles', { count: total }), key: 'dirUpload' })
 
     for (let i = 0; i < total; i++) {
+      message.loading({ content: t('uploadingProgress', { done: i + 1, total }), key: 'dirUpload', duration: 0 })
       const file = fileList[i]
       // 获取相对于选定目录的路径
       // webkitRelativePath 格式: "subdir/filename"
@@ -329,13 +349,17 @@ const DownloadsPage: React.FC = () => {
 
   const handleDelete = (filename: string) => {
     Modal.confirm({
-      title: t('confirmDelete'),
-      content: t('confirmDeleteContent', { filename }),
+      // 旧代码用的是 system.confirmDelete（"确认删除此用户？"，那是用户管理页的文案），
+      // 顺手换成文件自己的文案，并说明先进回收站
+      title: t('deleteFileTitle'),
+      content: t('confirmDeleteFileContent', { filename }),
       onOk: async () => {
         try {
           const { data } = await apiClient.post('/api/downloads/delete', { filename })
           if (data.success) {
+            if (data.message) message.success(data.message)
             loadData()
+            refreshTrashCount()
           } else {
             message.error(data.error || t('deleteFailed'))
           }
@@ -472,64 +496,105 @@ const DownloadsPage: React.FC = () => {
     },
   ]
 
-  const ownShown = files.filter((f) => {
-    if (f.name === 'index.html') return false
-    if (!searchText.trim()) return true
-    const kw = searchText.trim().toLowerCase()
-    return f.name.toLowerCase().includes(kw) || f.path.toLowerCase().includes(kw)
-  })
+  // 我的文件：文件按更新时间倒序排前面，目录收在最后（按名称）。
+  // 后端是按文件名扫描的顺序，新传的文件常常落在列表末尾，用户得靠搜索才找得到；
+  // 目录压在最上面又会把刚传的文件推到下面，所以放到末尾。
+  const ownShown = files
+    .filter((f) => {
+      if (f.name === 'index.html') return false
+      if (!searchText.trim()) return true
+      const kw = searchText.trim().toLowerCase()
+      return f.name.toLowerCase().includes(kw) || f.path.toLowerCase().includes(kw)
+    })
+    .sort((a, b) => {
+      const aDir = !!a.is_dir
+      const bDir = !!b.is_dir
+      if (aDir !== bDir) return aDir ? 1 : -1
+      if (aDir) return a.name.localeCompare(b.name, 'zh-CN')
+      return (b.mtime || '').localeCompare(a.mtime || '')
+    })
 
   return (
-    <Layout style={{ height: 'calc(100vh - 112px)', background: token.colorBgContainer, borderRadius: 8, overflow: 'auto', padding: 24 }}>
+    <Layout style={{ height: 'calc(100vh - 112px)', background: token.colorBgContainer, borderRadius: 8, overflow: 'auto', padding: embedded ? 0 : 24 }}>
+      {/* 隐藏的文件选择器：上传入口统一在页头，这里只是它们的落点。
+          放在 Space 外面 —— 放进 Space 会变成两个零高度的 item，白白多出 2 个 16px 间距，
+          页头卡片被往下顶一截（之前比「网页管理」多空出 ~30px）。 */}
+      {!isStudent && (
+        <>
+          <input ref={fileInputRef} type="file" multiple onChange={handleUploadFiles} style={{ display: 'none' }} />
+          <input ref={dirInputRef} type="file" multiple
+            {...({ webkitdirectory: '', directory: '' } as React.InputHTMLAttributes<HTMLInputElement>)}
+            onChange={handleUploadDir} style={{ display: 'none' }} />
+        </>
+      )}
+
       <Space orientation="vertical" style={{ width: '100%' }} size={16}>
         <PageHeader
-          icon={<CloudDownloadOutlined />}
+          icon={<FolderOpenOutlined />}
           title={isStudent ? t('sharedFiles') : t('fileCenter')}
           subtitle={t('downloadsSubtitle')}
           extra={(
-            <Button icon={<ReloadOutlined />} onClick={loadData} loading={loading}
-              aria-label={t('refresh')} />
+            <>
+              {!isStudent && (
+                <>
+                  {/* 目标子目录跟上传按钮绑在一起：以前这两件事分在两张卡里，改目录还得先滚回去 */}
+                  <Space size={6} align="center" wrap>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('uploadToSubdir')}</Typography.Text>
+                    <Typography.Text
+                      editable={{ onChange: (val) => setUploadDir(val), tooltip: t('uploadToSubdir') }}
+                      style={{
+                        fontFamily: 'monospace', background: token.colorFillTertiary,
+                        padding: '2px 8px', borderRadius: 4, fontSize: 12,
+                      }}
+                    >
+                      {uploadDir || t('rootDir')}
+                    </Typography.Text>
+                  </Space>
+                  {/* Dropdown.Button 在 antd 6 已废弃，用 Space.Compact 拼一个同款分裂按钮 */}
+                  <Space.Compact>
+                    <Button type="primary" icon={<UploadOutlined />} onClick={() => fileInputRef.current?.click()}>
+                      {t('uploadFileBtn')}
+                    </Button>
+                    <Dropdown
+                      trigger={['click']}
+                      menu={{
+                        items: [
+                          { key: 'dir', icon: <FolderOpenOutlined />, label: t('uploadDirBtn') },
+                          { type: 'divider' as const },
+                          { key: 'hint', disabled: true, label: t('uploadOtherHint') },
+                        ],
+                        onClick: ({ key }) => {
+                          if (key === 'dir') dirInputRef.current?.click();
+                        },
+                      }}
+                    >
+                      <Button type="primary" icon={<DownOutlined />} aria-label={t('uploadDirBtn')} />
+                    </Dropdown>
+                  </Space.Compact>
+                  {selectedPaths.length > 0 && (
+                    <Button danger icon={<DeleteOutlined />} onClick={handleBatchDelete}>
+                      {t('batchDelete', { count: selectedPaths.length })}
+                    </Button>
+                  )}
+                </>
+              )}
+              {!isStudent && (
+                <Tooltip title={trashCount > 0
+                  ? t('common:resource.trashWithCount', { count: trashCount })
+                  : t('common:resource.trash')}>
+                  <Badge count={trashCount} size="small" offset={[-2, 2]}>
+                    <Button onClick={() => setTrashOpen(true)}>{t('common:resource.trash')}</Button>
+                  </Badge>
+                </Tooltip>
+              )}
+              <Button icon={<ReloadOutlined />} onClick={loadData} loading={loading}
+                aria-label={t('refresh')} />
+            </>
           )}
         />
 
         {!isStudent && (
           <>
-            <Card size="small">
-              <Space wrap>
-                <Typography.Text>{t('uploadToSubdir')}</Typography.Text>
-                <Typography.Text
-                  editable={{ onChange: (val) => setUploadDir(val) }}
-                  style={{ fontFamily: 'monospace', background: token.colorFillTertiary, padding: '2px 8px', borderRadius: 4 }}
-                >
-                  {uploadDir || t('rootDir')}
-                </Typography.Text>
-                <input ref={fileInputRef} type="file" multiple onChange={handleUploadFiles} style={{ display: 'none' }} />
-                <input ref={dirInputRef} type="file" multiple
-                  {...({ webkitdirectory: '', directory: '' } as React.InputHTMLAttributes<HTMLInputElement>)}
-                  onChange={handleUploadDir} style={{ display: 'none' }} />
-                <Dropdown.Button
-                  type="primary"
-                  icon={<UploadOutlined />}
-                  menu={{
-                    items: [
-                      { key: 'dir', icon: <FolderOpenOutlined />, label: t('uploadDirBtn') },
-                    ],
-                    onClick: ({ key }) => {
-                      if (key === 'dir') dirInputRef.current?.click();
-                    },
-                  }}
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  {t('uploadFileBtn')}
-                </Dropdown.Button>
-                {selectedPaths.length > 0 && (
-                  <Button danger icon={<DeleteOutlined />} onClick={handleBatchDelete}>
-                    {t('batchDelete', { count: selectedPaths.length })}
-                  </Button>
-                )}
-              </Space>
-            </Card>
-
             <Card
               size="small"
               title={<Space size={6}><FolderOutlined style={{ color: KIND_COLOR.dir }} />{t('myFiles')}</Space>}
@@ -580,7 +645,18 @@ const DownloadsPage: React.FC = () => {
                     <Empty
                       image={Empty.PRESENTED_IMAGE_SIMPLE}
                       description={<Typography.Text type="secondary">{searchText.trim() ? t('noMatchFiles') : t('noOwnFiles')}</Typography.Text>}
-                    />
+                    >
+                      {!searchText.trim() && (
+                        <Space wrap>
+                          <Button type="primary" icon={<UploadOutlined />} onClick={() => fileInputRef.current?.click()}>
+                            {t('uploadFileBtn')}
+                          </Button>
+                          <Button type="link" onClick={() => navigate('/shared-center?tab=manage')}>
+                            {t('goWebManage')}
+                          </Button>
+                        </Space>
+                      )}
+                    </Empty>
                   ),
                 }}
                 footer={() => storageLine}
@@ -676,6 +752,13 @@ const DownloadsPage: React.FC = () => {
 
         {/* 统一文件预览弹窗（PDF 走 pdf.js，office 明确提示下载） */}
         <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} storageKey="smartkb_preview_download_v1" />
+
+        {/* 回收站（与「网页管理」共用） */}
+        <ResourceTrashDrawer
+          open={trashOpen}
+          onClose={() => setTrashOpen(false)}
+          onChanged={() => { refreshTrashCount(); loadData() }}
+        />
 
         {/* 共享弹窗 */}
         <ShareDialog

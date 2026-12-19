@@ -356,18 +356,18 @@ export default function OpenMaicPage() {
 
   const registerLesson = (row: OpenmaicClassroom) => {
     modalApi.confirm({
-      title: t('regTitle', '登记到我的资源？'),
+      title: t('regTitle', '登记到我的网页？'),
       content: (
         <div>
-          <div style={{ marginBottom: 6 }}>{t('regBody', '将生成课程入口页并登记进「我的资源」。')}</div>
-          <Text type="secondary" style={{ fontSize: 12 }}>{t('regBody2', '要让学生看到，请在资源中心点「共享」，或在课程知识点中绑定该资源。')}</Text>
+          <div style={{ marginBottom: 6 }}>{t('regBody', '将生成课程入口页并登记进「我的网页」。')}</div>
+          <Text type="secondary" style={{ fontSize: 12 }}>{t('regBody2', '要让学生看到，请在资源管理点「共享」，或在课程知识点中绑定该资源。')}</Text>
         </div>
       ),
       okText: t('regOk', '登记'), onOk: async () => {
         try {
           const r = await openmaicApi.publish(row.id)
           setRows(prev => prev.map(x => (x.id === r.classroom.id ? { ...x, ...r.classroom, share_state: 'registered' } : x)))
-          message.success(t('regDone', '已登记到我的资源，可在资源中心共享或绑定知识点'))
+          message.success(t('regDone', '已登记到我的网页，可在资源管理共享或绑定知识点'))
         } catch (e: any) { message.error(e?.response?.data?.detail || t('pubFail', '操作失败')) }
       },
     })
@@ -376,7 +376,7 @@ export default function OpenMaicPage() {
   const doUnpublish = async (row: OpenmaicClassroom) => {
     modalApi.confirm({
       title: t('unpubTitle', '移除登记？'),
-      content: t('unpubBody', '将从资源中心移除该课程入口；云端课程库保留，可随时重新登记。'),
+      content: t('unpubBody', '将从资源管理移除该课程入口；云端课程库保留，可随时重新登记。'),
       okText: t('unpubOk', '移除'), okButtonProps: { danger: true },
       onOk: async () => {
         try {
@@ -615,7 +615,7 @@ export default function OpenMaicPage() {
             <Card size="small" style={{ borderRadius: 10 }}>
               <Empty description={t('empty', '还没有课堂任务')} />
               <Paragraph type="secondary" style={{ textAlign: 'center', fontSize: 12, marginBottom: 0 }}>
-                {t('flowHint', '流程：写需求 → 云端生成 → 登记到我的资源 → 在资源中心共享给学生或绑定课程知识点')}
+                {t('flowHint', '流程：写需求 → 云端生成 → 登记到我的网页 → 在资源管理共享给学生或绑定课程知识点')}
               </Paragraph>
             </Card>
           )}
@@ -689,13 +689,13 @@ export default function OpenMaicPage() {
                           }}>{t('copy', '复制')}</Button>
                         </Tooltip>
                         {r.share_state === 'shared' ? (
-                          <Tooltip title={t('sharedTip', '学生已可通过资源中心/课程绑定访问')}>
+                          <Tooltip title={t('sharedTip', '学生已可通过资源管理/课程绑定访问')}>
                             <Tag color="green" style={{ lineHeight: '30px', marginInlineEnd: 0 }}>
                               {t('sharedTag', '已共享')} · {r.share_desc}
                             </Tag>
                           </Tooltip>
                         ) : r.share_state === 'registered' ? (
-                          <Tooltip title={t('regOnlyTip', '仅你自己可见。到资源中心共享或绑定知识点后学生才可见')}>
+                          <Tooltip title={t('regOnlyTip', '仅你自己可见。到资源管理共享或绑定知识点后学生才可见')}>
                             <Tag style={{ lineHeight: '30px', marginInlineEnd: 0 }}>{t('registeredTag', '已登记 · 未共享')}</Tag>
                           </Tooltip>
                         ) : null}
@@ -707,7 +707,7 @@ export default function OpenMaicPage() {
                             <Button size="small" onClick={() => doUnpublish(r)}>{t('unpubBtn', '移除登记')}</Button>
                           </>
                         ) : (
-                          <Button size="small" type="primary" ghost onClick={() => registerLesson(r)}>{t('publishBtn', '登记到我的资源')}</Button>
+                          <Button size="small" type="primary" ghost onClick={() => registerLesson(r)}>{t('publishBtn', '登记到我的网页')}</Button>
                         )}
                         <Button size="small" onClick={() => showArchive(r)}>
                           {r.archive_state === 'doc_archived' ? t('viewArchive', '查看内容存档') : t('fetchArchive', '存档课堂内容')}
