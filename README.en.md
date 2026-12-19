@@ -417,7 +417,7 @@ Turns one knowledge point into a micro-lesson you can **watch and hear**: slides
 
 ### AI-Generated HTML Resources
 
-Use AI directly in the Resource Center to generate HTML teaching resources:
+Generate web-based teaching resources with AI right inside Web Management:
 
 - **📄 5 Resource Types**:
   - 🎬 **Animation Explanation**: 3D parallax, particle animations, etc. to vividly explain knowledge
@@ -1638,8 +1638,8 @@ SmartKBS/
 | Trending News | ✅ | ✅ | ✅ |
 | Assignments (chat / files) | ✅ Submit | ✅ Manage | ✅ Manage |
 | To-Do Items | ✅ | ❌ | ❌ |
-| Resource Center (Browse Shared) | ✅ | ✅ | ✅ |
-| Resource Management | ❌ | ✅ | ✅ |
+| Web Resources (browse & share) | ✅ | ✅ | ✅ |
+| Web Management | ❌ | ✅ | ✅ |
 | Resource Category Navigation | ✅ | ✅ | ✅ |
 | File Center | ✅ Shared Files | ✅ | ✅ |
 | Classroom Points | ✅ View | ✅ Own Class | ✅ All |
