@@ -12,7 +12,7 @@ datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
 a = Analysis(
     ['_backend_entry.py'],
-    pathex=['D:\\SmartKBS\\.'],
+    pathex=['D:\\SmartKBS'],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
