@@ -1,0 +1,117 @@
+{
+  "title": "教学简报",
+  "subtitle": "按周期汇总教学数据，给出结论与下一步建议",
+  "period": {
+    "day": "日",
+    "week": "周",
+    "month": "月",
+    "year": "年"
+  },
+  "filter": {
+    "current": "当前周期",
+    "subject": "学科",
+    "grade": "年级",
+    "class": "班级",
+    "teacher": "教师",
+    "title": "筛选",
+    "reset": "重置",
+    "done": "完成",
+    "prev": "上一周期",
+    "next": "下一周期",
+    "cancel": "取消"
+  },
+  "action": {
+    "history": "历史",
+    "export": "导出 Word",
+    "generate": "生成本期简报",
+    "regenerate": "重新生成",
+    "copy": "复制摘要",
+    "refresh": "刷新"
+  },
+  "status": {
+    "done": "已生成",
+    "degraded": "规则版（AI 不可用）",
+    "empty": "本期无数据",
+    "generating": "生成中",
+    "notGenerated": "未生成",
+    "loading": "正在加载…"
+  },
+  "job": {
+    "start": "准备采集数据",
+    "hint": "正在采集数据并生成解读，约 10–30 秒",
+    "stillRunning": "任务仍在后台运行，可稍后在历史简报中查看"
+  },
+  "kpi": {
+    "avgRate": "平均得分率",
+    "participation": "参与率",
+    "activities": "课堂活动",
+    "pending": "待批改",
+    "alerts": "预警学生",
+    "samples": "得分样本",
+    "praise": "表扬人数",
+    "sampleShort": "样本不足"
+  },
+  "unit": {
+    "items": "项",
+    "times": "人次",
+    "people": "人",
+    "copies": "份"
+  },
+  "preview": {
+    "title": "本期还没有简报",
+    "desc": "本期已采集到 {{activities}} 项活动、{{samples}} 人次得分样本，点击右上角“生成本期简报”生成。",
+    "noDataTitle": "本期没有可统计的数据",
+    "noDataDesc": "没有采集到教学活动或得分样本，建议切换周期或调整筛选条件。",
+    "mobileHint": "请在电脑端生成教学简报。"
+  },
+  "praise": {
+    "coverage": "覆盖率 {{n}}%",
+    "vacant": "本期空缺称号"
+  },
+  "history": {
+    "title": "历史简报",
+    "empty": "暂无历史简报",
+    "loading": "正在加载历史简报…",
+    "all": "全部",
+    "viewing": "正在查看历史简报：{{period}} · {{scope}}",
+    "back": "返回本期",
+    "delete": "删除",
+    "deleteConfirm": "删除后该期简报的所有版本都会清除，确定？",
+    "deleted": "已删除",
+    "deleteFailed": "删除失败"
+  },
+  "error": {
+    "load": "加载简报失败",
+    "generate": "生成失败，请稍后重试",
+    "export": "导出失败",
+    "save": "保存设置失败",
+    "retry": "重试",
+    "clearFilters": "清空筛选",
+    "emptyReport": "本期没有可统计的数据，未生成简报内容。"
+  },
+  "compare": {
+    "title": "与上期对比",
+    "prev": "上期"
+  },
+  "share": {
+    "next": "下一步：",
+    "copied": "摘要已复制，可直接粘贴到群里",
+    "failed": "复制失败，请手动选择文本"
+  },
+  "version": {
+    "label": "第 {{n}} 版",
+    "hint": "每次重新生成会新增一个版本，旧版保留可回看（最多 5 个）"
+  },
+  "alerts": {
+    "title": "需关注学生",
+    "red": "高优先级",
+    "yellow": "关注"
+  },
+  "report": {
+    "generatedAt": "生成于 {{time}}"
+  },
+  "emptyReport": {
+    "title": "本期无数据",
+    "desc": "本期没有可统计的教学活动或得分样本，未生成简报正文。可以切换周期，或调整筛选后重新生成。"
+  }
+}

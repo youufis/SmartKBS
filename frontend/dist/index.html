@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />
+    <title>SmartKBS - 智慧教学平台</title>
+    <!-- 旧浏览器兼容 polyfill（图标、CSS 变量等）。
+         以前从 cdnjs.cloudflare.com 动态拉取：内网/断网环境会一直挂到超时，控制台还留一条网络报错。
+         现在改为本地文件 /vendor/polyfill.min.js（polyfill-service v3.111.0，
+         features=default,es6,Array.prototype.includes,Object.assign,fetch,Promise,Symbol,Map,Set），
+         且只有缺少关键特性时才加载 —— 现代浏览器零额外请求。 -->
+    <script>
+      if (!(window.Promise && window.fetch && window.Symbol && window.Map &&
+            window.Set && Object.assign && Array.prototype.includes)) {
+        var polyfillScript = document.createElement('script');
+        polyfillScript.src = '/vendor/polyfill.min.js';
+        polyfillScript.async = false;
+        document.head.appendChild(polyfillScript);
+      }
+    </script>
+    <script type="module" crossorigin src="/assets/index-B8csI2R0.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-CTr7RwU4.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>
