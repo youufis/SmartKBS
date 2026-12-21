@@ -39,3 +39,13 @@
 ## 5. 披露流程
 
 1. 你私信报告 → 2. 我们确认并复现 → 3. 修复并发布 → 4. 与你商定公开说明的时间（通常修复发布后 7 天）。
+
+## 6. 安全致谢 · Security Acknowledgments
+
+感谢以下研究者负责任地私下披露、并在修复期间配合保密与协调公开时间。修复发布后在此署名。
+
+| 披露日期 | 问题 | 影响 | 报告者 | 修复 |
+| --- | --- | --- | --- | --- |
+| 2026-12-21 | **S-REDOS**：`_strip_unknown_commands()` 固定点循环的二次方复杂度（CWE-407），叠加 Word 导出端点在 `async def` 里同步生成文档，单请求可冻结事件循环数十秒 | 中危（需教师/管理员账号，非匿名可利用） | 北京邮电大学 Siwen Jin、Jiahao Zeng、Yanwei Sun、Zifeng Kang | `backend/paper_generator.py` 改为单趟 O(n) 帧栈扫描；`backend/api/paper_router.py` 三个导出端点移入线程池；回归用例 `tests/test_paper_strip_redos.py` |
+
+署名口径（姓名 / 单位 / 个人主页）以报告者本人确认为准。若你曾向我们报告问题但未出现在上表，请邮件提醒补录。

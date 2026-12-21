@@ -381,21 +381,87 @@ _OMML_NSDECL = (
 )
 
 
+# ── 未知命令兜底剥离用的三个正则（都严格线性，无回溯风险）──
+# S-REDOS（2026-12-21 安全报告）：这里曾经靠 `while prev != text:` 反复跑一个
+# "只吃最内层花括号"的正则 —— 嵌套 d 层就要跑 d+1 轮、每轮把整串重扫一遍，
+# 总扫描字符数 Θ(n²)。题面 20,000 字符上限里能塞 4,999 层 \a{...}，单题 1.4 s，
+# 16 题一起导出能把 uvicorn 事件循环按死 24 s。现在三条正则都只做单次匹配，
+# 配合下面的单趟扫描，整体 O(n)。
+_ESC_PUNCT_RE = re.compile(r"\\([%$&#_{}~^])")
+_CMD_GROUP_OPEN_RE = re.compile(r"\\[a-zA-Z@]+\*?\s*\{")
+_BARE_CMD_RE = re.compile(r"\\[a-zA-Z@]+\*?")
+
+
 def _strip_unknown_commands(text: str) -> str:
     """把三级通道都认不出的命令降级成可读文字，**绝不留反斜杠**：
-    \\ce{H2O} → H2O（保留参数），裸 \\foo → 删除命令名。反复剥离以吃下嵌套花括号。
+    \\ce{H2O} → H2O（保留参数），裸 \\foo → 删除命令名。
 
     这是"支持所有学科"的关键：latex2mathml 遇到未知命令不报错，而是把 \\foo
     原样吐进 <m:t>，OMML 因此假装成功、跳过降级、把原始 LaTeX 印到卷面上。
-    mhchem \\ce、自定义宏、拼写错误、任何教材的新记号都从这里兜住。"""
+    mhchem \\ce、自定义宏、拼写错误、任何教材的新记号都从这里兜住。
+
+    实现（S-REDOS）：**单趟左→右扫描 + 帧栈，O(n)**。旧写法是固定点循环 ——
+    每轮只剥掉最内层一层 \\cmd{...}，嵌套多深就跑多少轮且每轮全串重扫，最坏
+    Θ(n²)；导出端点又在 async def 里同步调用，一次请求就能冻住整个事件循环。
+    语义不变：
+      · \\cmd{...}   → 去掉命令名与花括号，保留内容
+      · 裸 \\cmd     → 整段删除
+      · 普通分组 {…} → 原样保留（含 \\{ \\} 还原出来的字面花括号）
+    只有"已闭合、且组内不残留任何花括号"的命令组才会被剥 —— 与旧实现反复
+    剥离得到的结果一致；未闭合的花括号原样保留。
+    """
+    if not text:
+        return text
     # LaTeX 转义标点先还原成字面字符（\% \$ \& \# \_ \{ \} \~ \^），否则漏反斜杠
-    text = re.sub(r"\\([%$&#_{}~^])", r"\1", text)
-    prev = None
-    while prev != text:
-        prev = text
-        text = re.sub(r"\\[a-zA-Z@]+\*?\s*\{([^{}]*)\}", r"\1", text)
-    text = re.sub(r"\\[a-zA-Z@]+\*?", "", text)
-    return text
+    text = _ESC_PUNCT_RE.sub(r"\1", text)
+    if "\\" not in text:
+        return text
+
+    # out 元素：str = 正文片段；None = "去留未定"的命令前缀占位（干净就整个消失）
+    out: list[str | None] = []
+    # 帧：[占位下标, 是否命令组, 前缀(含末尾的 "{"), 组内是否残留花括号]
+    frames: list[list] = []
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "{":
+            out.append("{")
+            frames.append([len(out) - 1, False, "{", False])
+            i += 1
+            continue
+        if ch == "}" and frames:
+            idx, opened_by_cmd, prefix, child_brace = frames.pop()
+            if not opened_by_cmd:
+                child_brace = True          # 普通分组一定留下花括号，外层命令就剥不动了
+                out.append("}")             # 花括号原样保留
+            elif child_brace:
+                out[idx] = prefix           # 有残留就原样保留，prefix 自带末尾的 "{"
+                out.append("}")
+            else:
+                out[idx] = None             # 干净的命令组：命令名和花括号一起消失
+            if frames:
+                frames[-1][3] = frames[-1][3] or child_brace
+            i += 1
+            continue
+        if ch == "\\":
+            m = _CMD_GROUP_OPEN_RE.match(text, i)
+            if m:
+                out.append(None)
+                frames.append([len(out) - 1, True, m.group(0), False])
+                i = m.end()
+                continue
+        out.append(ch)
+        i += 1
+
+    # 走到尾部还没闭合的帧：花括号必须留着，并逐层把外层命令组标脏
+    while frames:
+        idx, opened_by_cmd, prefix, _child_brace = frames.pop()
+        if opened_by_cmd:
+            out[idx] = prefix
+        if frames:
+            frames[-1][3] = True
+
+    return _BARE_CMD_RE.sub("", "".join(part for part in out if part is not None))
 
 
 def _latex_to_omml_xml(latex_str: str) -> str | None:

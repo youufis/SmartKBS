@@ -2,6 +2,7 @@
 智能组卷 & Word 导出 API 路由
 支持：智能组卷配置、AI 选题、Word 试卷导出、答案卷导出
 """
+import asyncio
 import json
 import re
 from datetime import datetime
@@ -356,8 +357,11 @@ async def export_exam_paper(
     from backend.paper_generator import generate_exam_paper
 
     try:
-        buf = generate_exam_paper(exam_info=exam_info, questions=questions,
-                                  school_name=school, semester=term, show_answer_key=False)
+        # S-REDOS：docx 生成是纯同步 CPU/IO 活（python-docx + 逐题 LaTeX 降级），
+        # 直接在 async def 里跑会把整个 uvicorn 事件循环占住几十秒，必须挪进线程池
+        buf = await asyncio.to_thread(
+            generate_exam_paper, exam_info=exam_info, questions=questions,
+            school_name=school, semester=term, show_answer_key=False)
     except Exception as e:
         logger.error(f"生成 Word 试卷失败: {e}")
         raise HTTPException(status_code=500, detail=f"生成 Word 文档失败: {str(e)}")
@@ -378,8 +382,10 @@ async def export_exam_answer_key(
     from backend.paper_generator import generate_answer_key
 
     try:
-        buf = generate_answer_key(exam_info=exam_info, questions=questions,
-                                  school_name=school, semester=term)
+        # S-REDOS：同上，同步 docx 生成不得占用事件循环
+        buf = await asyncio.to_thread(
+            generate_answer_key, exam_info=exam_info, questions=questions,
+            school_name=school, semester=term)
     except Exception as e:
         logger.error(f"生成 Word 答案卷失败: {e}")
         raise HTTPException(status_code=500, detail=f"生成 Word 文档失败: {str(e)}")
@@ -403,8 +409,10 @@ async def export_exam_answer_sheet(
     from backend.paper_generator import generate_answer_sheet
 
     try:
-        buf = generate_answer_sheet(exam_info=exam_info, questions=questions,
-                                    school_name=school, semester=term)
+        # S-REDOS：同上，同步 docx 生成不得占用事件循环
+        buf = await asyncio.to_thread(
+            generate_answer_sheet, exam_info=exam_info, questions=questions,
+            school_name=school, semester=term)
     except Exception as e:
         logger.error(f"生成答题卡失败: {e}")
         raise HTTPException(status_code=500, detail=f"生成答题卡失败: {str(e)}")
