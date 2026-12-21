@@ -1774,6 +1774,6 @@ Copyright © 2026 youufis (UNET)
 - 📧 **Contact:** [youufis@sina.com](mailto:youufis@sina.com)
 - 📄 **License:** [AGPL-3.0](LICENSE)
 - 🙏 **Acknowledgements:** [THU-MAIC OpenMAIC](https://github.com/THU-MAIC/OpenMAIC) (Tsinghua University, MIT — the interactive-classroom cloud engine) and [tldraw](https://tldraw.dev) (whiteboard engine, integrated under its own licence)
-- 🛡 **Security acknowledgements:** thanks to Siwen Jin, Jiahao Zeng, Yanwei Sun and Zifeng Kang (Beijing University of Posts and Telecommunications) for the private report on the Word export complexity issue — see [SECURITY.md](SECURITY.md).
+- 🛡 **Security acknowledgements:** thanks to Siwen Jin, Jiahao Zeng, Yanwei Sun and Zifeng Kang (Beijing University of Posts and Telecommunications, BUPT) for the private report on the Word export complexity issue — see [SECURITY.md](SECURITY.md).
 
 The project is developed and maintained by one person, with its release rhythm shaped by real classroom use — that is where decisions such as "question bank before AI" and "no idle compute" come from. Open an issue or write an email for bugs and feature requests.

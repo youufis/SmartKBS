@@ -46,6 +46,8 @@
 
 | 披露日期 | 问题 | 影响 | 报告者 | 修复 |
 | --- | --- | --- | --- | --- |
-| 2026-12-21 | **S-REDOS**：`_strip_unknown_commands()` 固定点循环的二次方复杂度（CWE-407），叠加 Word 导出端点在 `async def` 里同步生成文档，单请求可冻结事件循环数十秒 | 中危（需教师/管理员账号，非匿名可利用） | 北京邮电大学 Siwen Jin、Jiahao Zeng、Yanwei Sun、Zifeng Kang | `backend/paper_generator.py` 改为单趟 O(n) 帧栈扫描；`backend/api/paper_router.py` 三个导出端点移入线程池；回归用例 `tests/test_paper_strip_redos.py` |
+| 2026-12-21 | **S-REDOS**：`_strip_unknown_commands()` 固定点循环的二次方复杂度（CWE-407），叠加 Word 导出端点在 `async def` 里同步生成文档，单请求可冻结事件循环数十秒 | 中危（需教师/管理员账号，非匿名可利用） | Siwen Jin、Jiahao Zeng、Yanwei Sun、Zifeng Kang（Beijing University of Posts and Telecommunications, BUPT） | `backend/paper_generator.py` 改为单趟 O(n) 帧栈扫描；`backend/api/paper_router.py` 三个导出端点移入线程池；回归用例 `tests/test_paper_strip_redos.py` |
+
+CVE：报告方拟通过 CNA 申请编号（引用修复 commit `fb7a8da1`），编号分配后在此补记。
 
 署名口径（姓名 / 单位 / 个人主页）以报告者本人确认为准。若你曾向我们报告问题但未出现在上表，请邮件提醒补录。
