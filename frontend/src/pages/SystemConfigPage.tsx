@@ -592,6 +592,12 @@ const GLOBAL_CONFIG_FIELDS: ConfigField[] = [
   // ── aiBucketExamReview：全班错因讲评（考试发布 → 错因讲评）──
   { key: 'EXAM_WA_MAX_QUESTIONS', labelKey: 'field_EXAM_WA_MAX_QUESTIONS', descKey: 'field_EXAM_WA_MAX_QUESTIONS_desc', bucket: 'aiBucketExamReview', type: 'number', group: 'aioutput', required: false, unitKey: 'unitItem' },
   { key: 'EXAM_WA_RATE_CEILING', labelKey: 'field_EXAM_WA_RATE_CEILING', descKey: 'field_EXAM_WA_RATE_CEILING_desc', bucket: 'aiBucketExamReview', type: 'number', group: 'aioutput', required: false },
+  // 试卷评讲（三端入口 + 大屏 + AI 小抄）
+  { key: 'PAPER_REVIEW_ENABLED', labelKey: 'field_PAPER_REVIEW_ENABLED', descKey: 'field_PAPER_REVIEW_ENABLED_desc', bucket: 'aiBucketExamReview', type: 'boolean', group: 'aioutput', level: 'basic' },
+  { key: 'PAPER_REVIEW_QUICK_COUNT', labelKey: 'field_PAPER_REVIEW_QUICK_COUNT', descKey: 'field_PAPER_REVIEW_QUICK_COUNT_desc', bucket: 'aiBucketExamReview', type: 'number', group: 'aioutput', required: false, unitKey: 'unitItem' },
+  { key: 'PAPER_REVIEW_FULL_COUNT', labelKey: 'field_PAPER_REVIEW_FULL_COUNT', descKey: 'field_PAPER_REVIEW_FULL_COUNT_desc', bucket: 'aiBucketExamReview', type: 'number', group: 'aioutput', required: false, unitKey: 'unitItem' },
+  { key: 'PAPER_REVIEW_KP_CAP', labelKey: 'field_PAPER_REVIEW_KP_CAP', descKey: 'field_PAPER_REVIEW_KP_CAP_desc', bucket: 'aiBucketExamReview', type: 'number', group: 'aioutput', required: false, unitKey: 'unitItem' },
+  { key: 'PAPER_REVIEW_AI_MAX', labelKey: 'field_PAPER_REVIEW_AI_MAX', descKey: 'field_PAPER_REVIEW_AI_MAX_desc', bucket: 'aiBucketExamReview', type: 'number', group: 'aioutput', required: false, unitKey: 'unitItem' },
   // 直连模式多轮记忆（backend/chat_memory.py；知识库接管的生成步骤同样生效）
   { key: 'CHAT_MEMORY_ENABLED', labelKey: 'field_CHAT_MEMORY_ENABLED', descKey: 'field_CHAT_MEMORY_ENABLED_desc', longDescKey: 'field_CHAT_MEMORY_ENABLED_tip', type: 'boolean', group: 'memory', level: 'basic' },
   { key: 'CHAT_MEMORY_MAX_TURNS', labelKey: 'field_CHAT_MEMORY_MAX_TURNS', descKey: 'field_CHAT_MEMORY_MAX_TURNS_desc', type: 'number', group: 'memory', required: false, unitKey: 'unitTurn' },

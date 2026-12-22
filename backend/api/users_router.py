@@ -333,6 +333,7 @@ def _delete_user_completely(username: str):
         ("DELETE FROM task_grades WHERE task_id IN (SELECT id FROM tasks WHERE creator_username=?)", (username,)),
         ("DELETE FROM tasks WHERE creator_username=?", (username,)),
         ("DELETE FROM announcements WHERE creator_username=?", (username,)),
+        ("DELETE FROM paper_reviews WHERE teacher_username=?", (username,)),
         ("DELETE FROM interaction_quizzes WHERE creator_username=?", (username,)),
         ("DELETE FROM interaction_polls WHERE creator_username=?", (username,)),
         ("DELETE FROM discussions WHERE creator_username=?", (username,)),

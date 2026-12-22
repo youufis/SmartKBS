@@ -372,6 +372,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "TL_LICENSE_KEY": "",
     "EXAM_WA_MAX_QUESTIONS": 8,            # 全班错因讲评一次最多讲几道题（控 token 与等待时间）
     "EXAM_WA_RATE_CEILING": 90,            # 正确率低于此百分比的题目才进讲评
+    # 试卷评讲（backend/api/review_router.py）
+    "PAPER_REVIEW_ENABLED": True,          # 总开关：关闭后入口隐藏、接口拒绝创建
+    "PAPER_REVIEW_QUICK_COUNT": 3,         # 快速评讲默认题数
+    "PAPER_REVIEW_FULL_COUNT": 8,          # 完整评讲默认题数（最多 12）
+    "PAPER_REVIEW_KP_CAP": 2,              # 同一知识点最多选几题
+    "PAPER_REVIEW_AI_MAX": 10,             # 一次自动生成 AI 建议的题目上限
     # AI 线程池并发上限 — 全站同步 AI 调用（图示/板书/出题/批改/讨论/闯关）共用的工作线程数。
     # 这些线程只挂在网络等待上，放开到 8 不会压住数据库；调太小会让高峰期请求排队。
     "AI_MAX_CONCURRENCY": 8,
@@ -817,6 +823,8 @@ _NUM_RANGES: dict[str, tuple[float, float]] = {
     "QUESTION_GEN_TOKENS_MIN": (500, 32000),
     "QUESTION_GEN_TOKENS_MAX": (2000, 32000),
     "EXAM_WA_MAX_QUESTIONS": (1, 30), "EXAM_WA_RATE_CEILING": (10, 100),
+    "PAPER_REVIEW_QUICK_COUNT": (1, 12), "PAPER_REVIEW_FULL_COUNT": (3, 12),
+    "PAPER_REVIEW_KP_CAP": (1, 5), "PAPER_REVIEW_AI_MAX": (1, 30),
     # 闯关玩法参数（M2/E8）
     "QUEST_TIME_LIMIT": (5, 120), "QUEST_MAX_QUESTIONS": (3, 30), "QUEST_LIVES": (1, 5),
     "AI_MAX_CONCURRENCY": (1, 32),
@@ -897,6 +905,7 @@ _BOOL_KEYS = {
     "AI_WEB_SEARCH_ENABLED",
     "AI_JSON_OBJECT_MODE", "AI_STRICT_PARSE",
     "EXAM_ANTI_COPY", "EXAM_WATERMARK",
+    "PAPER_REVIEW_ENABLED",
     "LOGIN_BLOCK_STUDENT", "LOGIN_BLOCK_TEACHER", "LOGIN_BLOCK_EXTERNAL",
     "HOMEWORK_ENABLE_VL",
     "HOMEWORK_AUTO_GRADE_ENABLED",
@@ -1844,6 +1853,7 @@ async def get_public_config():
     return {
         "AGENT_NAME": full_name,
         "ORG_NAME": cfg.get("ORG_NAME", ""),
+        "PAPER_REVIEW_ENABLED": bool(get_config_value("PAPER_REVIEW_ENABLED", True)),
     }
 
 

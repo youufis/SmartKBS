@@ -29,6 +29,7 @@ import type { Question } from '../components/QuizEditor'
 import ActivityScopeSelector from '../components/ActivityScopeSelector'
 import type { ActivityScopeValue } from '../components/ActivityScopeSelector'
 import ResetActivityButton from '../components/ResetActivityButton'
+import ReviewEntryButton from '../components/ReviewEntryButton'
 import { reportLoadError } from '../utils/loadError'
 import { relativeTime } from '../utils/relativeTime'
 import { confirmUnanswered, unansweredIndexes } from '../utils/submitGuard'
@@ -1193,6 +1194,9 @@ const InteractionPage: React.FC = () => {
                 </Button>
               )}
               {/* 只读预览：AI 分析为创建者专属 */}
+              {!quizResultsReadonly && !!quizResultsView?.question_stats?.length && (
+                <ReviewEntryButton sourceType="quiz" sourceId={quizResultsView?.quiz?.id || 0} size="small" />
+              )}
               {!quizResultsReadonly && (
               <Button icon={<RobotOutlined />} size="small"
                 loading={quizAiAnalysisLoading}

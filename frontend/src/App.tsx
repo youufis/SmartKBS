@@ -92,6 +92,8 @@ const PracticePage = lazy(() => import('./pages/PracticePage'))
 const CodePracticePage = lazy(() => import('./pages/CodePracticePage'))
 const StudentQuestionsPage = lazy(() => import('./pages/StudentQuestionsPage'))
 const ClassQuestionPage = lazy(() => import('./pages/ClassQuestionPage'))
+const PaperReviewPresent = lazy(() => import('./pages/PaperReviewPresent'))
+const PaperReviewPresenter = lazy(() => import('./pages/PaperReviewPresenter'))
 const ClassLadderPage = lazy(() => import('./pages/class-ladder'))
 const QuickPollPage = lazy(() => import('./pages/QuickPollPage'))
 const ClassSummaryPage = lazy(() => import('./pages/ClassSummaryPage'))
@@ -169,6 +171,8 @@ function App() {
           <Route path="/learn/:kpId" element={isLoggedIn ? <MobileGate><LessonCastPage /></MobileGate> : <Navigate to="/login" />} />
           {/* 演讲者视图：投屏时放在老师自己屏幕上，显示下一页与逐字稿 */}
           <Route path="/learn/:kpId/presenter" element={isLoggedIn ? <MobileGate><PresenterPage /></MobileGate> : <Navigate to="/login" />} />
+          <Route path="/review/:reviewId/present" element={isLoggedIn ? <MobileGate><PaperReviewPresent /></MobileGate> : <Navigate to="/login" />} />
+          <Route path="/review/:reviewId/presenter" element={isLoggedIn ? <MobileGate><PaperReviewPresenter /></MobileGate> : <Navigate to="/login" />} />
           <Route path="/" element={isLoggedIn ? <AppLayout /> : <Navigate to="/login" />}>
             <Route index element={<DashboardPage />} />
             <Route path="dashboard" element={<DashboardPage />} />

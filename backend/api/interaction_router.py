@@ -851,6 +851,8 @@ async def delete_quiz(quiz_id: int, request: Request):
     execute_insert_update("DELETE FROM activity_rewards WHERE activity_type='quiz' AND activity_id=?", (str(quiz_id),))
     execute_insert_update("DELETE FROM notifications WHERE source_type='quiz' AND source_id=?", (str(quiz_id),))
     execute_insert_update("DELETE FROM interaction_quizzes WHERE id = ?", (quiz_id,))
+    from backend.review_cleanup import delete_reviews_for_source
+    delete_reviews_for_source("quiz", quiz_id)
     recompute_students(_affected)          # 缺陷A：删流水必须就地重算总分
     return {"message": "测验已删除"}
 

@@ -37,6 +37,7 @@ import { reportLoadError } from '../utils/loadError'
 import { relativeTime } from '../utils/relativeTime'
 import AnswerNav from '../components/AnswerNav'
 import SessionRoster from '../components/SessionRoster'
+import ReviewEntryButton from '../components/ReviewEntryButton'
 import { confirmUnanswered, unansweredIndexes } from '../utils/submitGuard'
 import PageHeader from '../components/PageHeader'
 import AiRuntimeChips from '../components/AiRuntimeChips'
@@ -1487,6 +1488,9 @@ const TeacherView: React.FC = () => {
               </Button>
             )}
             {/* R1: AI 学情分析(结果缓存, 再点即重新分析) */}
+            {!detailReadonly && !detailLoading && !!detail?.question_stats?.length && (
+              <ReviewEntryButton sourceType="practice" sourceId={detailSid || detail?.session?.id || 0} />
+            )}
             {!detailReadonly && !detailLoading && !!detail?.question_stats?.length && (
               <Button icon={<RobotOutlined />} loading={detailAiLoading}
                 onClick={() => runDetailAiAnalysis(!!(detailAiAnalysis || detailAiCached))}>

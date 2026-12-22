@@ -34,6 +34,7 @@ import type { ActivityScopeValue } from '../components/ActivityScopeSelector'
 import KnowledgePointSelect from '../components/KnowledgePointSelect'
 import AiExamCreateModal from '../components/AiExamCreateModal'
 import ResetActivityButton from '../components/ResetActivityButton'
+import ReviewEntryButton from '../components/ReviewEntryButton'
 import { closeWithDirtyGuard } from '../utils/dirtyClose'
 import { reportLoadError } from '../utils/loadError'
 import { RowList } from '../components/RowList'
@@ -2185,6 +2186,7 @@ const ExamPage: React.FC = () => {
         onCancel={() => setResultModal(false)}
         width="min(1040px, 96vw)"
         footer={[
+          <ReviewEntryButton key="review" sourceType="exam" sourceId={resultExam?.id || 0} />,
           // 底部这一个入口是「全班维度」：挑错误率最高的题给讲评稿，可存 Word；
           // 成绩 Excel 导出在「名册」页签就地下载，两者不再同名
           <Tooltip key="wrongAna" title={t('wrongAnaTip')}>

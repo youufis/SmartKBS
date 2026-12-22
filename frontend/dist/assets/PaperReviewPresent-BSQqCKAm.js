@@ -1,0 +1,1 @@
+function e(e){let t=String(e||``).replace(/\\{2,}([A-Za-z]+)/g,`\\$1`).replace(/\\times\b/g,`×`).replace(/_\{([\u4e00-\u9fa5]+)\}/g,`_{\\text{$1}}`);return(t.match(/\$/g)||[]).length%2==1?`${t}$`:t}export{e as t};

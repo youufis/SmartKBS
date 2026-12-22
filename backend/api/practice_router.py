@@ -1292,6 +1292,8 @@ async def delete_session(session_id: int, request: Request):
     logger.info(f"删除练习 {session_id}(操作者 {username}): 连带清除 {left['c'] if left else 0} 条学生提交记录")
     execute_update("DELETE FROM practice_attempts WHERE session_id=?", (session_id,))
     execute_update("DELETE FROM practice_session_questions WHERE session_id=?", (session_id,))
+    from backend.review_cleanup import delete_reviews_for_source
+    delete_reviews_for_source("practice", session_id)
     # 清理关联的积分奖励(P14: 原来用只读 helper 执行 DELETE, 事务不提交被静默回滚, 奖励记录永久残留)
     from backend.reward_engine import activity_reward_students, recompute_students
     _affected = activity_reward_students([("practice", session_id)])

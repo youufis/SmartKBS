@@ -721,6 +721,7 @@ from backend.api.lesson_cast_router import router as lesson_cast_router
 from backend.api.wrong_book_router import router as wrong_book_router
 
 from backend.api.practice_router import router as practice_router
+from backend.api.review_router import router as review_router
 
 from backend.api.recommend_router import router as recommend_router
 
@@ -820,6 +821,7 @@ app.include_router(lesson_cast_router, prefix="/api/curriculum/lesson-cast", tag
 app.include_router(wrong_book_router, prefix="/api/wrong-book", tags=["错题本"])
 
 app.include_router(practice_router, prefix="/api/practice", tags=["自适应出题"])
+app.include_router(review_router, prefix="/api/reviews", tags=["试卷评讲"])
 
 app.include_router(recommend_router, prefix="/api/recommend", tags=["AI 资源推荐"])
 

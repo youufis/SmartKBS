@@ -823,6 +823,8 @@ async def delete_exam(exam_id: int, request: Request):
     db_update("DELETE FROM activity_rewards WHERE activity_type='exam' AND activity_id=?", (str(exam_id),))
     db_update("DELETE FROM notifications WHERE source_type='exam' AND source_id=?", (str(exam_id),))
     execute_update("DELETE FROM exams WHERE id = ?", (exam_id,))
+    from backend.review_cleanup import delete_reviews_for_source
+    delete_reviews_for_source("exam", exam_id)
     recompute_students(_affected)          # 缺陷A：删流水必须就地重算总分
 
     logger.info(f"用户 {username} 删除考试: {exam['title']} (id={exam_id})")

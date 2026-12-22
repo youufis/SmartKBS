@@ -1169,6 +1169,33 @@ def init_db():
             except sqlite3.OperationalError:
                 pass
 
+            # ── 试卷评讲：一场考试/练习/测验一份，items 用 JSON 存 ──
+            # 评讲是跨三类活动的教学流程对象，放主库；源数据仍从 questions.db 只读加载。
+            c.execute("""CREATE TABLE IF NOT EXISTS paper_reviews (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source_type TEXT NOT NULL,
+                source_id INTEGER NOT NULL,
+                class_scope TEXT DEFAULT '',
+                title TEXT NOT NULL,
+                subject TEXT DEFAULT '',
+                grade TEXT DEFAULT '',
+                teacher_username TEXT NOT NULL,
+                status TEXT DEFAULT 'draft',
+                mode TEXT DEFAULT 'quick',
+                items_json TEXT NOT NULL,
+                meta_json TEXT DEFAULT '{}',
+                summary_md TEXT DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                started_at TEXT DEFAULT '',
+                finished_at TEXT DEFAULT ''
+            )""")
+            try:
+                c.execute("CREATE INDEX IF NOT EXISTS idx_pr_source ON paper_reviews(source_type, source_id)")
+                c.execute("CREATE INDEX IF NOT EXISTS idx_pr_teacher ON paper_reviews(teacher_username, updated_at)")
+            except sqlite3.OperationalError:
+                pass
+
             # ── 课堂互动：随堂测验表 ──
             c.execute("""CREATE TABLE IF NOT EXISTS interaction_quizzes (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
