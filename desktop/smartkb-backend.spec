@@ -1,9 +1,9 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_all
 
-datas = [('../version.json', '.'), ('../README.md', '.'), ('../README.en.md', '.')]
+datas = [('../README.md', '.'), ('../README.en.md', '.'), ('../version.json', '.')]
 binaries = []
-hiddenimports = ['uvicorn.loggers', 'uvicorn.loops.auto', 'uvicorn.protocols.http.auto', 'uvicorn.protocols.websockets.auto', 'uvicorn.protocols.websockets.websockets_sansio_impl', 'httpx._transports.default', 'python_multipart', 'PyPDF2', 'pymupdf']
+hiddenimports = ['uvicorn.loggers', 'uvicorn.loops.auto', 'uvicorn.protocols.http.auto', 'uvicorn.protocols.websockets.auto', 'httpx._transports.default', 'python_multipart', 'PyPDF2']
 tmp_ret = collect_all('httpx')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 tmp_ret = collect_all('chromadb')
@@ -12,7 +12,7 @@ datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
 a = Analysis(
     ['_backend_entry.py'],
-    pathex=['D:\\SmartKBS\\.'],
+    pathex=['D:\\SmartKBS'],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
