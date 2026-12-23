@@ -14,7 +14,7 @@ Our own code is released under AGPL-3.0 (see LICENSE). The third-party component
 | **three.js** | AI 生成的 3D 互动场景 | MIT | 许可随包：`frontend/dist/THIRD-PARTY-NOTICES/three-LICENSE.md` |
 | 前端其余 npm 依赖（react、react-dom、react-router-dom、antd、@ant-design/icons、@ant-design/colors、monaco-editor、@monaco-editor/react、katex、rehype-katex、rehype-raw、remark-gfm、remark-math、react-markdown、recharts、zustand、axios、i18next、react-i18next、i18next-browser-languagedetector、i18next-http-backend） | UI / 渲染 / 状态 | MIT 或 BSD-3-Clause | 与 AGPL-3.0 兼容；版本清单见 `frontend/package.json` 与 `frontend/package-lock.json` |
 | 后端 Python 依赖（fastapi、starlette、uvicorn、websockets、httpx、requests、PyJWT、bcrypt、python-dotenv、python-multipart、PyPDF2、python-docx、openpyxl、latex2mathml、mathml2omml、matplotlib、pillow、feedparser、dashscope、chromadb 等） | 服务端能力 | MIT / BSD / Apache-2.0 / PSF 系宽松许可 | 版本约束见 `requirements.txt`，以各包 PyPI 声明为准 |
-| └ 特别注明：**cairosvg** | SVG 栅格化（导出降级链） | **LGPL-3.0-or-later** | 以 pip 安装的独立库动态导入，未拷贝其源码；用户可自行替换或移除（缺失时自动降级到 svglib），满足 LGPL 对组合程序的可替换性要求。其依赖 reportlab/svglib 为 BSD 类许可 |
+| └ 特别注明：**resvg_py** | SVG 栅格化（试卷/题库导出的配图 → PNG，2026-12-23 起） | 绑定层 **MIT**；内置 resvg/usvg 为 Apache-2.0 OR MIT，tiny-skia 为 BSD-3-Clause | 以 pip 轮子（resvg-py）安装，Rust 侧静态编入单个扩展模块，未拷贝其源码；缺失时自动降级到 svglib（BSD 类许可） |
 
 ## 2. 运行时服务依赖（不随包分发任何代码）/ Runtime services (no code redistributed)
 
@@ -25,6 +25,7 @@ Our own code is released under AGPL-3.0 (see LICENSE). The third-party component
 ## 3. 历史组件 / Historical
 
 - **twemoji**（代码 MIT；表情图案为 Twitter, Inc. 作品，**CC-BY 4.0**）— v9.4.0 起已从依赖中移除；此前版本经 CDN 渲染的表情图案版权归 Twitter, Inc.，依 CC-BY 4.0 署名。
+- **cairosvg**（**LGPL-3.0-or-later**，依赖 reportlab/svglib BSD 类许可）— 曾用于试卷导出 SVG 栅格化；2026-12-23 起已从依赖中移除并改用 resvg_py（它在 Windows 上还要系统 libcairo-2.dll，源码部署缺此 DLL 会让导出 500）。历史版本以 pip 独立库动态导入、未拷贝其源码。
 
 ## 4. 素材与数据 / Content and data
 

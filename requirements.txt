@@ -27,10 +27,13 @@ latex2mathml>=3.80
 # LaTeX → MathML → OMML 原生 Word 公式（题干/选项/答案含中文公式、方程组、分段函数）。
 # 单条转换失败会自动降级 matplotlib 图片/Unicode 文本，但要保真度请务必装上：
 mathml2omml>=0.0.2
+# 试卷/讲义导出 Word 时把 SVG 配图栅格化成 PNG：resvg 的 Python 绑定，二进制静态编进轮子
+# （win_amd64 / manylinux / macOS 均有 abi3 轮子），pip 装完即用，不需要系统另装 cairo 之类原生库。
+# 2026-12-23 起用它替代 cairosvg —— 后者是「pip 包 + 系统 libcairo-2.dll」两层，部署机只跑
+# pip install 时缺这个 DLL，import cairosvg 抛 OSError（不是 ImportError）把导出带崩成 500。
+resvg-py>=0.5.0
+# 旧备选渲染器，仅在 resvg 缺位时兜底（reportlab 5 下 renderPM 还需 rlPyCairo+pycairo，中文还原也差）
 svglib>=1.6.0
-# 试卷/讲义导出 Word·PDF 时把 SVG 配图栅格化。缺它也能跑（自动降级到 svglib），
-# 但 svglib 对中文标注与渐变的还原度差很多，配图的自部署请务必装上：
-cairosvg>=2.7.0
 # 试卷/讲义导出 Word/PDF 时把 LaTeX 公式渲染成公式图片（mathtext 引擎，无需装 LaTeX 系统）。
 # 缺它则公式退化为 Unicode 近似文本，嵌套分式/根号会输出错误（如求根公式）：
 matplotlib>=3.8

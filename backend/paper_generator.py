@@ -23,6 +23,24 @@ from docx.oxml import OxmlElement, parse_xml
 from backend.logger import logger
 from backend.svg_safety import repair_dangling_markers
 
+
+def _brief_import_error(exc: BaseException) -> str:
+    """可选依赖导入失败的日志摘要：只取首行。"""
+    text = str(exc).strip()
+    first = text.splitlines()[0] if text else ""
+    return f"{type(exc).__name__}: {first}" if first else type(exc).__name__
+
+
+# ── 可选依赖统一口径：缺了要降级，绝不能把模块导入带崩 ──────────────────────
+# 下面几组都是「装了更好、缺了降级」的库，一律 `except Exception` 而不是 `except ImportError`：
+# pip 包装上了、但它运行时 dlopen 的原生库（DLL/.so）不在时，抛出来的是 OSError 而不是
+# ImportError。只接 ImportError 会让异常越过兜底把整个 backend.paper_generator 的导入带崩
+# —— 试卷/答案卷/答题卡导出、题库导出、报告导出全都 500。
+# 2026-12-23 部署机事故：当时用 cairosvg 做 SVG 栅格化，pip 包装上了，但那台机器 PATH 里没有
+# libcairo-2.dll（cairocffi 在 import 期 dlopen 失败），抛
+# OSError: no library called "cairo-2" was found，导出直接 500。
+# 同日整改：SVG 栅格化整体换到 resvg（pip 轮子自带二进制，不依赖任何系统库），cairosvg 移除。
+
 # ── 公式渲染（matplotlib 数学文本引擎，无需 LaTeX 系统安装） ──
 _HAS_MPL = False
 try:
@@ -31,24 +49,33 @@ try:
     import matplotlib.pyplot as plt
     from matplotlib.mathtext import MathTextParser
     _HAS_MPL = True
-except ImportError:
-    logger.warning("matplotlib 未安装，LaTeX 公式将以纯文本方式显示")
+except Exception as _exc:                    # noqa: BLE001 — 可选依赖不筛异常类型，见上
+    logger.warning("matplotlib 不可用，LaTeX 公式将以纯文本方式显示（%s）",
+                   _brief_import_error(_exc))
 
-# ── SVG 转换 ──
-_HAS_CAIROSVG = False
+# ── SVG 栅格化：resvg（首选，2026-12-23 起替代 cairosvg） ──
+# resvg_py 把 Rust 的 resvg 静态编进单个扩展模块（约 1.2 MB；win_amd64 / manylinux / macOS 都有
+# abi3 轮子），`pip install -r requirements.txt` 即装即用，不需要系统里另装 libcairo 之类的
+# 原生库 —— 这正是 cairosvg 时代部署机翻车的地方（pip 包 ≠ 可用，还要 dlopen libcairo-2.dll）。
+# 字体：resvg 自己按系统字体做回退，实测库里带中文的配图不写 font-family 也能画出汉字，
+# 不再需要 cairosvg 时代那套"探针挑字体族、再注入 font-family"（见 _prepare_svg）。
+_HAS_RESVG = False
 try:
-    import cairosvg
-    _HAS_CAIROSVG = True
-except ImportError:
-    pass
+    import resvg_py
+    _HAS_RESVG = True
+except Exception as _exc:                    # noqa: BLE001 — ImportError(没装) / OSError(扩展加载失败)
+    logger.warning("resvg_py 不可用（未安装或扩展加载失败），SVG 配图改用 svglib 备选渲染（%s）",
+                   _brief_import_error(_exc))
 
+# svglib 仅作 resvg 缺位时的最后兜底；reportlab 5 下 renderPM 还要 rlPyCairo+pycairo，中文还原也差
 _HAS_SVGLIB = False
 try:
     from svglib.svglib import svg2rlg
     from reportlab.graphics import renderPM
     _HAS_SVGLIB = True
-except ImportError:
-    pass
+except Exception as _exc:                    # noqa: BLE001
+    logger.warning("svglib/reportlab 不可用，SVG 配图将无法嵌入 Word（%s）",
+                   _brief_import_error(_exc))
 
 # ── 原生公式（OMML）：LaTeX → MathML（latex2mathml）→ OMML（mathml2omml） ──
 # 保真度最高：Word 内建公式对象，支持公式内中文、方程组/分段函数（mathtext 不认的
@@ -58,8 +85,9 @@ try:
     from latex2mathml.converter import convert as _latex_to_mathml
     from mathml2omml import convert as _mathml_to_omml
     _HAS_OMML = True
-except ImportError:
-    logger.warning("latex2mathml/mathml2omml 未安装，公式将退回图片/Unicode 渲染")
+except Exception as _exc:                    # noqa: BLE001
+    logger.warning("latex2mathml/mathml2omml 不可用，公式将退回图片/Unicode 渲染（%s）",
+                   _brief_import_error(_exc))
 
 # ═══════════════════════════════════════════════════════════════
 # 样式常量
@@ -618,64 +646,6 @@ def _render_latex_inline_inner(paragraph, text: str, font_name: str, font_size,
 # SVG / 媒体图片嵌入
 # ═══════════════════════════════════════════════════════════════
 
-_CJK_RE = re.compile(r'[\u3000-\u303f\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]')
-
-# 候选按"本机最可能有 + 中文覆盖最全"排序；真正用哪个由下面的探针实测决定
-_SVG_CJK_CANDIDATES = (
-    "Microsoft YaHei", "微软雅黑", "SimSun", "宋体", "SimHei", "黑体",
-    "Noto Sans CJK SC", "Source Han Sans SC", "PingFang SC",
-    "WenQuanYi Micro Hei", "Arial Unicode MS",
-)
-_SVG_CJK_FONT: str | None = None
-_SVG_CJK_FONT_PROBED = False
-
-
-def _png_ink(png_bytes: bytes) -> int:
-    """PNG 里有墨的像素数。用来判断字体到底画没画出字形 —— 豆腐块/空白的墨点很少。"""
-    try:
-        from PIL import Image
-        im = Image.open(io.BytesIO(png_bytes)).convert("RGBA")
-        return sum(1 for p in im.getdata() if p[3] > 40)
-    except Exception:
-        return -1
-
-
-def _svg_cjk_font() -> str | None:
-    """挑一个 cairosvg 在本机真能渲染出中文的字体族；挑不出来返回 None（保持原行为）。
-
-    为什么不硬编码：题库里的配图 SVG 大多不写 font-family，或写 sans-serif / Arial，
-    cairo 于是回落到只含拉丁字形的默认面 —— 中文全变成豆腐块（实测墨点 476，
-    而 Microsoft YaHei 2619、SimSun 1467）。但像 "Noto Sans CJK SC" 这种名字本机
-    根本没装，写上去照样回落。所以只能拿探针实测，而不是照抄一份字体清单。
-    """
-    global _SVG_CJK_FONT, _SVG_CJK_FONT_PROBED
-    if _SVG_CJK_FONT_PROBED:
-        return _SVG_CJK_FONT
-    _SVG_CJK_FONT_PROBED = True
-    if not _HAS_CAIROSVG:
-        return None
-    probe = ('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="48">'
-             '<text x="4" y="34" font-size="26" fill="black">泡沫导电</text></svg>')
-    try:
-        baseline = _png_ink(cairosvg.svg2png(bytestring=probe.encode("utf-8"), output_width=160))
-    except Exception as e:
-        logger.warning(f"[导出] SVG 字体探针失败，配图中文可能显示为方框: {e}")
-        return None
-    if baseline <= 0:
-        return None
-    for fam in _SVG_CJK_CANDIDATES:
-        try:
-            svg = probe.replace("<text ", f'<text font-family="{fam}" ', 1)
-            got = _png_ink(cairosvg.svg2png(bytestring=svg.encode("utf-8"), output_width=160))
-        except Exception:
-            continue
-        if got >= baseline * 1.5:          # 明显比"回落字体"画得多 ⇒ 真拿到中文字形
-            _SVG_CJK_FONT = fam
-            logger.info(f"[导出] SVG 配图中文改用字体 {fam}（默认字体渲染不出中文）")
-            return fam
-    logger.warning("[导出] 本机没有可渲染中文的字体可用于 SVG 转图，配图里的中文会显示为方框")
-    return None
-
 
 def _svg_text_unlatex(seg: str) -> str:
     """把一段 SVG 文本里的 $...$ LaTeX 源码转成可读 Unicode。"""
@@ -688,16 +658,19 @@ def _svg_text_unlatex(seg: str) -> str:
 
 
 def _prepare_svg(svg_content: str) -> str:
-    """导出前修三处配图 SVG 的老毛病：
+    """导出前修两处配图 SVG 的老毛病：
 
       1) 文本节点里残留的 LaTeX 源码 —— AI 生成配图时常把 $I_B=40\\mu A$ 直接写进
          <text>，导出后老师看到的就是这串源码；
-      2) 含中文却没有可渲染中文的字体 —— 注入探针挑出来的字体族。用 <style> 里的
-         CSS 规则，优先级高于 font-family 呈现属性，作者写的 sans-serif/Arial 一并盖掉
-         （中文字体本身带拉丁字形，拉丁部分不会变差）；
-      3) 引用了未定义 id 的 marker —— AI 流程图常写 marker-end="url(#arrow)"
-         却忘了定义 #arrow，浏览器只是不画箭头，cairosvg 却整张图抛
-         "'NoneType' object has no attribute 'get'"，配图直接消失（q1387 事故）。
+      2) 引用了未定义 id 的 marker —— AI 流程图常写 marker-end="url(#arrow)"
+         却忘了定义 #arrow，浏览器只是不画箭头，cairosvg 时代会整张图抛
+         "'NoneType' object has no attribute 'get'"（q1387 事故）。换成 resvg 后这类
+         悬挂引用不再让整图失败（题库 q1531 实测 cairosvg 挂、resvg 正常），清洗照旧保留：
+         成本为零，而且洗完的 SVG 任何渲染器都认。
+
+    （2026-12-23 删掉原来的"注入中文字体族"一处：那是 cairosvg 专有的补丁——它的默认字面
+      不含中文，不注入就全是豆腐块；resvg 自带系统字体回退，原始 SVG 直接渲染中文即正常，
+      再注入只会覆盖作者声明的字体。）
     """
     if not svg_content:
         return svg_content
@@ -708,7 +681,6 @@ def _prepare_svg(svg_content: str) -> str:
         # $\frac{6}{x}$ → 分子/横线/分母三段。以前这里只有 _svg_text_unlatex，
         # 它把 LaTeX 转成"可读的 Unicode 字符串"，能防乱码但画不出真正的上下标与
         # 分数线（R₁ 在常见字体里还是豆腐块），所以是"不报错"而不是"排对了"。
-        # 两步顺序不能反：排版会新增 <text> 元素，必须赶在下面注入中文字体之前做完。
         try:
             from backend.math_text import mathify_svg
             out, _n = mathify_svg(out)
@@ -717,37 +689,26 @@ def _prepare_svg(svg_content: str) -> str:
         # 残留兜底：<tspan> 内部等 mathify 不覆盖的写法，仍按老逻辑转成可读字符
         if "$" in out:
             out = re.sub(r">([^<>]*)<", lambda m: ">" + _svg_text_unlatex(m.group(1)) + "<", out)
-    if _CJK_RE.search(out):
-        fam = _svg_cjk_font()
-        if fam:
-            # 先把作者声明的字体全部去掉（呈现属性 + 内联 style 两种写法），再用
-            # **呈现属性**注入探针挑出来的字体族。
-            # 实测这里不能用 <style> CSS 规则：cairosvg 对 text 元素只认呈现属性，
-            # 注入 CSS 后中文墨点不升反降（606 → 427），等于白改。
-            out = re.sub(r'\s+font-family\s*=\s*"[^"]*"', "", out)
-            out = re.sub(r"\s+font-family\s*=\s*'[^']*'", "", out)
-            out = re.sub(r"font-family\s*:[^;\"\']+;?", "", out)
-            out = out.replace("<text ", f'<text font-family="{fam}" ')
-            out = re.sub(r"<text>", '<text font-family="%s">' % fam, out)
-            out = out.replace("<tspan ", f'<tspan font-family="{fam}" ')
     return out
 
 
 def _svg_to_png(svg_content: str, width_cm: float = 6, question_id: Any = 0) -> io.BytesIO | None:
     """将 SVG 代码转换为 PNG 图片
 
-    优先使用 cairosvg（质量好），备选 svglib，都不行则返回 None
+    优先使用 resvg（resvg_py，pip 轮子自带二进制、无系统库依赖），备选 svglib，都不行则返回 None
     """
     if not svg_content or not svg_content.strip():
         return None
     svg_content = _prepare_svg(svg_content)
     try:
-        if _HAS_CAIROSVG:
-            png_data = cairosvg.svg2png(
-                bytestring=svg_content.encode('utf-8'),
-                output_width=int(width_cm * 96),
+        if _HAS_RESVG:
+            # width 口径沿用 cairosvg 时代的 output_width=int(width_cm*96)：厘米 × 96dpi
+            png_data = resvg_py.svg_to_bytes(
+                svg_string=svg_content,
+                width=max(1, int(width_cm * 96)),
             )
-            return io.BytesIO(png_data)
+            if png_data:
+                return io.BytesIO(bytes(png_data))
         elif _HAS_SVGLIB:
             buf = io.BytesIO()
             drawing = svg2rlg(io.BytesIO(svg_content.encode('utf-8')))

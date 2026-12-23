@@ -273,7 +273,7 @@ if ($ReuseBackend) {
         "--add-data","../README.md;.","--add-data","../README.en.md;.","--add-data","../version.json;.",
         "--hidden-import","uvicorn.loggers","--hidden-import","uvicorn.loops.auto",
         "--hidden-import","uvicorn.protocols.http.auto","--hidden-import","uvicorn.protocols.websockets.auto",
-        "--hidden-import","httpx._transports.default","--hidden-import","python_multipart","--hidden-import","PyPDF2",
+        "--hidden-import","httpx._transports.default","--hidden-import","python_multipart","--hidden-import","PyPDF2","--hidden-import","resvg_py",
         # anyio 的 asyncio 后端有两处函数级 from _pytest.outcomes import ...（仅跑 pytest 测试
         # 时执行），静态分析会顺带收进 PYZ 三个碎片。生产链路永不触发，源码部署机上也根本没有
         # pytest —— 排除后桌面包与自部署行为一致，还省几十 KB 死代码。

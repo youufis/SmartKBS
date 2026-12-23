@@ -155,6 +155,9 @@ def repair_dangling_markers(svg: str) -> str:
     线条、方向、位置全部保留（比删属性更接近作者本意）。id 不是合法 XML
     token、或找不到可注入的 ``<svg>`` 开标签时，退回删掉对应的 url() 引用
     （属性里其余合法引用保留）。幂等：补过一次再跑不会重复补。
+
+    2026-12-23 渲染器已换成 resvg：这类悬挂引用实测不再让整图失败（题库 q1531 在
+    cairosvg 下失败、resvg 正常出图），本清洗作为"让产物本身合法"的保险继续保留。
     """
     if not svg or "marker" not in svg.lower() or "url(" not in svg.lower():
         return svg

@@ -3,7 +3,7 @@ from PyInstaller.utils.hooks import collect_all
 
 datas = [('../README.md', '.'), ('../README.en.md', '.'), ('../version.json', '.')]
 binaries = []
-hiddenimports = ['uvicorn.loggers', 'uvicorn.loops.auto', 'uvicorn.protocols.http.auto', 'uvicorn.protocols.websockets.auto', 'httpx._transports.default', 'python_multipart', 'PyPDF2']
+hiddenimports = ['uvicorn.loggers', 'uvicorn.loops.auto', 'uvicorn.protocols.http.auto', 'uvicorn.protocols.websockets.auto', 'httpx._transports.default', 'python_multipart', 'PyPDF2', 'resvg_py']
 tmp_ret = collect_all('httpx')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 tmp_ret = collect_all('chromadb')

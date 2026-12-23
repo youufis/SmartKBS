@@ -354,9 +354,11 @@ async def export_exam_paper(
     exam, exam_info, questions, school, term = _load_paper_for_export(
         exam_id, get_current_user(request), school_name, semester)
 
-    from backend.paper_generator import generate_exam_paper
-
     try:
+        # 导入也放 try 里：可选依赖若在 import 期抛错（2026-12-23 部署机就是 cairosvg 缺
+        # libcairo-2.dll 抛 OSError），应回一条可读的
+        # 500 JSON（前端能提示），而不是裸异常冒到 ASGI 变成无 detail 的 Internal Server Error
+        from backend.paper_generator import generate_exam_paper
         # S-REDOS：docx 生成是纯同步 CPU/IO 活（python-docx + 逐题 LaTeX 降级），
         # 直接在 async def 里跑会把整个 uvicorn 事件循环占住几十秒，必须挪进线程池
         buf = await asyncio.to_thread(
@@ -379,9 +381,8 @@ async def export_exam_answer_key(
     exam, exam_info, questions, school, term = _load_paper_for_export(
         exam_id, get_current_user(request), school_name, semester)
 
-    from backend.paper_generator import generate_answer_key
-
     try:
+        from backend.paper_generator import generate_answer_key
         # S-REDOS：同上，同步 docx 生成不得占用事件循环
         buf = await asyncio.to_thread(
             generate_answer_key, exam_info=exam_info, questions=questions,
@@ -406,9 +407,8 @@ async def export_exam_answer_sheet(
     exam, exam_info, questions, school, term = _load_paper_for_export(
         exam_id, get_current_user(request), school_name, semester)
 
-    from backend.paper_generator import generate_answer_sheet
-
     try:
+        from backend.paper_generator import generate_answer_sheet
         # S-REDOS：同上，同步 docx 生成不得占用事件循环
         buf = await asyncio.to_thread(
             generate_answer_sheet, exam_info=exam_info, questions=questions,
