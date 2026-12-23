@@ -85,6 +85,13 @@ _JUDGE_SEM = asyncio.Semaphore(_JUDGE_LIMIT)
 # Node.js 是否可用
 NODE_AVAILABLE: bool = shutil.which("node") is not None
 
+# Python 运行是否可用：桌面版（PyInstaller 冻结）里 sys.executable 是后端 exe 自己，
+# 并没有独立解释器可以拿来跑学生脚本 —— 拿它当解释器只会再拉起一个后端实例
+# （2026-12-23 打包冒烟实测：stdout 里是后端启动日志，子进程还去抢同一个端口）。
+# 冻结环境下与"缺 Node"同口径走不可用降级，不假装能跑。
+IS_FROZEN_APP: bool = bool(getattr(sys, "frozen", False))
+PYTHON_AVAILABLE: bool = (not IS_FROZEN_APP) and bool(sys.executable)
+
 
 # ── AST 静态安全检查 ──
 
@@ -144,9 +151,9 @@ def _safety_check_python(source_code: str) -> tuple[bool, str, str]:
 
 
 def get_supported_languages() -> list[dict[str, Any]]:
-    """获取当前环境支持的语言列表"""
+    """获取当前环境支持的语言列表（桌面版没有独立 Python 解释器，Python 标为不可用）"""
     languages = [
-        {"value": "python", "label": "Python", "available": True},
+        {"value": "python", "label": "Python", "available": PYTHON_AVAILABLE},
     ]
     if NODE_AVAILABLE:
         languages.append({"value": "javascript", "label": "JavaScript", "available": True})
@@ -418,6 +425,13 @@ async def run_python(
     Returns:
         {"stdout", "stderr", "exit_code", "execution_time", "error", "error_kind", ...}
     """
+    if not PYTHON_AVAILABLE:
+        msg = "当前为桌面版，未内置独立的 Python 解释器，暂不支持运行 Python 代码；如需代码运行与自动判题，请使用源码部署版本"
+        return {
+            "stdout": "", "stderr": msg, "exit_code": 1, "execution_time": 0,
+            "error": msg, "error_kind": "runtime",
+            "stdout_truncated": False, "stderr_truncated": False,
+        }
     ok, msg, kind = _safety_check_python(source_code)
     if not ok:
         logger.warning(f"Python 安全检查未通过: {msg[:80]}")

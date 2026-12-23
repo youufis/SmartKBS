@@ -673,6 +673,8 @@ Online programming practice and auto-grading system:
   - Dangerous function interception
   - Temporary directory isolation
 
+> 🔎 **Desktop edition note**: the desktop build ships no standalone Python interpreter, so Run and Submit for grading are unavailable (with a clear message); JavaScript needs Node.js on the host. Both work in a source deployment.
+
 > **Available to all logged-in users**
 
 ---
