@@ -162,3 +162,118 @@
   .pr-options { grid-template-columns: 1fr; }
   .pr-main { padding: 8px 10px 18px; }
 }
+
+/* ── v9.5 审查优化：舞台 / 侧栏 / 可访问性与教师屏 ── */
+.pr-head-title { flex: 1 1 auto; min-width: 0; }
+.pr-title { max-width: min(42vw, 520px); }
+.pr-head .ant-btn { min-height: 32px; }
+.pr-head .pr-icon-btn { width: 34px; height: 34px; padding: 0; }
+.pr-head .ant-btn-dangerous { min-height: 32px; }
+.pr-foot .ant-btn { min-height: 40px; padding-inline: 13px; }
+.pr-progress { min-height: 42px; }
+.pr-undo-btn { padding-inline: 4px !important; height: 24px; font-size: 12px; }
+
+.pr-update-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  margin: 0 18px 8px; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--pr-orange) 45%, var(--pr-line));
+  border-radius: 10px; background: color-mix(in srgb, var(--pr-orange) 12%, var(--pr-bg-2));
+  color: var(--pr-text); font-size: 13px;
+}
+
+/* 题目舞台 + 右侧教师面板：答案/解析不再被推到首屏之外 */
+.pr-card { font-size: calc(1rem * var(--pr-scale, 1)); }
+.pr-stem { font-size: calc(1.35rem * var(--pr-scale, 1)); }
+.pr-option { font-size: calc(1.05rem * var(--pr-scale, 1)); }
+.pr-answer-text { font-size: calc(1.35rem * var(--pr-scale, 1)); }
+.pr-big { font-size: calc(2.4rem * var(--pr-scale, 1)); }
+.pr-stage { min-width: 0; }
+.pr-side { min-width: 0; }
+.pr-card-split {
+  display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(340px, .8fr);
+  column-gap: 24px; align-items: start;
+}
+.pr-card-split .pr-qmeta { grid-column: 1 / -1; }
+.pr-card-split .pr-side .pr-panel { margin-top: 0; margin-bottom: 14px; }
+.pr-card-split .pr-side > .pr-panel:last-child { margin-bottom: 0; }
+.pr-card-split .pr-options { grid-template-columns: 1fr; }
+.pr-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pr-option-text, .pr-stem { overflow-wrap: anywhere; }
+.pr-bar-hint { font-size: 12px; margin-top: 8px; }
+.pr-clusters .ant-tag, .pr-wrong .ant-tag { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.pr-variant-answer { line-height: 1.6; }
+.pr-variant-answer .ant-btn-link { padding-inline: 6px; height: auto; }
+
+/* 选题与排序 */
+.pr-pick-hint { color: var(--pr-muted); font-size: 12px; line-height: 1.6; margin-bottom: 12px; }
+.pr-pick-section-title { font-size: 12px; font-weight: 700; color: var(--pr-muted); margin-bottom: 8px; }
+.pr-pick-row {
+  display: flex; align-items: flex-start; gap: 10px; padding: 10px 0;
+  border-bottom: 1px solid var(--pr-line);
+}
+.pr-pick-row-off { opacity: .82; }
+.pr-pick-main { flex: 1; min-width: 0; }
+.pr-pick-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; }
+.pr-pick-text { margin-top: 4px; line-height: 1.55; font-size: 13px; overflow-wrap: anywhere; }
+.pr-overview-meta { margin-top: 10px; color: var(--pr-muted); font-size: 12px; line-height: 1.6; }
+.pr-overall-report {
+  margin-top: 8px; padding: 10px 12px; border: 1px solid var(--pr-line); border-radius: 10px;
+  max-height: 240px; overflow: auto; line-height: 1.65; font-size: 13px;
+}
+
+/* 抽屉 / 弹窗跟随投影主题，避免暗教室闪白 */
+.pr-portal {
+  --po-bg: #1c2029; --po-bg2: #141820; --po-text: #f2f4f8; --po-muted: #9aa4b5; --po-line: #2c3240; --po-accent: #4f8cff;
+}
+.pr-portal.pr-portal-light {
+  --po-bg: #ffffff; --po-bg2: #f5f7fb; --po-text: #1d2430; --po-muted: #6b7688; --po-line: #dfe5ef; --po-accent: #1f6feb;
+}
+.pr-portal .ant-drawer-content, .pr-portal .ant-drawer-section, .pr-portal .ant-modal-content, .pr-portal .ant-modal-container, .pr-portal .ant-modal-section { background: var(--po-bg) !important; color: var(--po-text) !important; }
+.pr-portal .ant-drawer-header, .pr-portal .ant-modal-header { background: var(--po-bg) !important; border-bottom-color: var(--po-line) !important; }
+.pr-portal .ant-modal-footer { background: var(--po-bg) !important; border-top-color: var(--po-line) !important; }
+.pr-portal .ant-drawer-title, .pr-portal .ant-modal-title, .pr-portal .ant-drawer-body, .pr-portal .ant-modal-body { color: var(--po-text) !important; }
+.pr-portal .ant-drawer-close, .pr-portal .ant-modal-close { color: var(--po-muted) !important; }
+.pr-portal .ant-btn-default { background: var(--po-bg2) !important; color: var(--po-text) !important; border-color: var(--po-line) !important; }
+.pr-portal .ant-btn-text { color: var(--po-text) !important; }
+.pr-portal .ant-input, .pr-portal textarea.ant-input { background: var(--po-bg2) !important; color: var(--po-text) !important; border-color: var(--po-line) !important; }
+.pr-portal .ant-input::placeholder { color: var(--po-muted) !important; }
+.pr-portal .ant-segmented { background: var(--po-bg2) !important; color: var(--po-text) !important; }
+.pr-portal .ant-segmented-item-selected { background: var(--po-line) !important; color: var(--po-text) !important; }
+.pr-portal .pr-field-label, .pr-portal .pr-muted { color: var(--po-muted) !important; }
+.pr-portal .ant-tag { background: var(--po-bg2) !important; color: var(--po-text) !important; border-color: var(--po-line) !important; }
+.pr-portal .ant-alert-warning { background: rgba(255, 159, 67, .12) !important; border-color: rgba(255, 159, 67, .45) !important; }
+.pr-portal .ant-alert-warning .ant-alert-message { color: #ffd591 !important; }
+.pr-portal.pr-portal-light .ant-alert-warning { background: #fffbe6 !important; border-color: #ffe58f !important; }
+.pr-portal.pr-portal-light .ant-alert-warning .ant-alert-message { color: rgba(0, 0, 0, .88) !important; }
+.pr-portal .ant-statistic-content, .pr-portal .ant-checkbox-wrapper { color: var(--po-text) !important; }
+
+/* 第二屏：断线遮罩与控制禁用 */
+.prp-offline {
+  margin: 0 18px 10px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--pr-orange) 50%, var(--pr-line));
+  border-radius: 10px; background: color-mix(in srgb, var(--pr-orange) 12%, var(--pr-bg-2));
+  font-size: 13px; line-height: 1.6;
+}
+.prp-body.is-stale { opacity: .58; }
+.prp-foot .ant-btn:disabled { opacity: .5; }
+
+@media (max-width: 1119px) {
+  .pr-card-split { display: block; }
+  .pr-card-split .pr-side .pr-panel { margin-top: 18px; }
+  .pr-card-split .pr-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  .pr-options, .pr-card-split .pr-options { grid-template-columns: 1fr; }
+  .pr-title { max-width: 42vw; }
+}
+
+
+.prp-teacher-sheet { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--pr-line); line-height: 1.65; }
+.prp-teacher-sheet > div { margin: 6px 0; }
+
+.pr-bar-row { grid-template-columns: 28px minmax(0, 1fr) 78px; }
+.pr-bar-num { white-space: nowrap; font-size: 13px; }
+
+.pr-portal .ant-btn-primary:disabled, .pr-portal .ant-btn-primary[disabled] {
+  background: var(--po-line) !important; border-color: var(--po-line) !important; color: var(--po-muted) !important; box-shadow: none !important;
+}
+.pr-portal .ant-btn-default:disabled, .pr-portal .ant-btn-default[disabled] { color: var(--po-muted) !important; background: var(--po-bg2) !important; }
+.pr-portal .ant-checkbox-inner { background: var(--po-bg2) !important; border-color: var(--po-line) !important; }

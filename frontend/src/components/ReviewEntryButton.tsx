@@ -53,6 +53,7 @@ export default function ReviewEntryButton({
         setGrade(picked?.grade || '')
         const defaultInScope = !!data.default_class && (picked?.classes || []).includes(data.default_class)
         setCls(defaultInScope ? data.default_class : picked?.classes?.[0] || data.classes?.[0] || '')
+        if (data.existing_id && data.existing_mode) setMode(data.existing_mode === 'full' ? 'full' : 'quick')
       })
       .catch((e: any) => {
         if (!alive) return
@@ -64,15 +65,19 @@ export default function ReviewEntryButton({
 
   const selectedGrade = opts?.grades?.find((g) => g.grade === grade)
   const classOptions = selectedGrade?.classes || opts?.classes || []
+  const hasExisting = !!opts?.existing_id
+  const canStart = opts?.has_graded !== false
+  const existingModeDiff = hasExisting && !!opts?.existing_mode && opts.existing_mode !== mode
+  const gradedCount = Number(opts?.graded_count || 0)
+  const expectedCount = Number(opts?.expected_count || 0)
 
   const refreshExisting = (nextClass: string) => {
     setLoading(true)
     getReviewOptions(sourceType, sourceId, nextClass || '')
-      .then((data) => setOpts((prev) => prev ? {
-        ...prev,
-        existing_id: data.existing_id,
-        existing_status: data.existing_status,
-      } : data))
+      .then((data) => {
+        setOpts(data)
+        if (data.existing_id && data.existing_mode) setMode(data.existing_mode === 'full' ? 'full' : 'quick')
+      })
       .catch(() => { /* 保留原选项，不打断选择 */ })
       .finally(() => setLoading(false))
   }
@@ -126,10 +131,21 @@ export default function ReviewEntryButton({
         width={560}
         footer={[
           <Button key="cancel" onClick={() => setOpen(false)} disabled={starting}>{t('entry.cancel')}</Button>,
-          <Button key="go" type="primary" loading={starting} disabled={loading || !!error}
-            onClick={() => void start(mode)}>
-            {mode === 'full' ? t('entry.startFull') : t('entry.startQuick')}
-          </Button>,
+          hasExisting && existingModeDiff ? (
+            <Button key="reselect" onClick={() => void start(mode)} loading={starting} disabled={loading || !!error}>
+              {t('entry.reselectMode')}
+            </Button>
+          ) : null,
+          hasExisting ? (
+            <Button key="go" type="primary" onClick={continueExisting} disabled={loading || !!error}>
+              {t('entry.continue')}
+            </Button>
+          ) : (
+            <Button key="go" type="primary" loading={starting} disabled={loading || !!error || !canStart}
+              onClick={() => void start(mode)}>
+              {mode === 'full' ? t('entry.startFull') : t('entry.startQuick')}
+            </Button>
+          ),
         ]}
       >
         <Spin spinning={loading}>
@@ -142,7 +158,6 @@ export default function ReviewEntryButton({
                   showIcon
                   message={t('entry.existing')}
                   description={t('entry.existingHint')}
-                  action={<Button size="small" type="primary" onClick={continueExisting}>{t('entry.continue')}</Button>}
                 />
               ) : null}
               <div>
@@ -191,6 +206,26 @@ export default function ReviewEntryButton({
                   </Radio.Button>
                 </Radio.Group>
               </div>
+              {!opts.existing_id && !canStart ? (
+                <Alert type="warning" showIcon message={t('entry.noGraded')} />
+              ) : null}
+              {opts.existing_id || canStart ? (
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  {expectedCount > 0
+                    ? t('entry.availability', { graded: gradedCount, expected: expectedCount })
+                    : t('entry.availabilityNoExpected', { graded: gradedCount })}
+                  {Number(opts.pending_count || 0) > 0 ? ` · ${t('entry.pending', { n: opts.pending_count })}` : ''}
+                </Typography.Text>
+              ) : null}
+              {opts.sample_low ? (
+                <Alert type="warning" showIcon
+                  message={t('entry.sampleLow', { graded: gradedCount, expected: expectedCount })} />
+              ) : null}
+              {existingModeDiff ? (
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  {t('entry.reselectHint')}
+                </Typography.Text>
+              ) : null}
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                 {t('entry.hint')}
               </Typography.Text>

@@ -25,6 +25,7 @@ from backend.exam_stats import (
     is_question_correct as exam_correct,
     question_stats as exam_question_stats,
 )
+from backend.answer_norm import normalize_answer
 from backend.quiz_stats import (
     answer_index_map,
     build_question_stats as quiz_question_stats,
@@ -33,7 +34,6 @@ from backend.quiz_stats import (
     quiz_graded,
     quiz_questions,
     quiz_total,
-    split_answers,
 )
 
 
@@ -206,6 +206,55 @@ def _base_stats(entries: list[dict[str, Any]], total_score: float, pass_score: f
     }
 
 
+_CHOICE_TYPES = ("single", "multiple", "true_false", "judge")
+
+
+def _option_meta(options: Any) -> tuple[list[str], dict[str, str]]:
+    """统一取出选项键与选项文字；列表选项按 A/B/C… 映射。"""
+    keys: list[str] = []
+    texts: dict[str, str] = {}
+    if isinstance(options, dict):
+        for key, text in options.items():
+            name = str(key).strip()
+            if name:
+                keys.append(name)
+                texts[name] = str(text if text is not None else "")
+    elif isinstance(options, (list, tuple)):
+        for i, text in enumerate(options[:len(LETTERS)]):
+            name = LETTERS[i]
+            keys.append(name)
+            texts[name] = str(text if text is not None else "")
+    return keys, texts
+
+
+def _choice_parts(raw: Any, qtype: str, options: Any, keys: list[str],
+                  texts: dict[str, str]) -> list[str]:
+    """把作答解析成选项键：兼容 'AC' / 'A,C' / 对错 / 选项文字。"""
+    text = str(raw or "").strip()
+    if not text or not keys:
+        return []
+    key_map = {k.upper(): k for k in keys}
+    if qtype == "multiple":
+        norm = normalize_answer(text, options, "multiple")
+        chars = list(norm or "")
+        if chars and all(ch.upper() in key_map for ch in chars):
+            return [key_map[ch.upper()] for ch in chars]
+        return []
+    norm = normalize_answer(text, options, qtype)
+    up = str(norm or "").strip().upper()
+    if up in key_map:
+        return [key_map[up]]
+    if text.upper() in key_map:
+        return [key_map[text.upper()]]
+    # 判断题列表选项：作答为「对/错」等文字，normalize 后一般已映射为 A/B；
+    # 这里再兜底一次，防止旧数据或自定义选项文字没命中。
+    for key in keys:
+        label = texts.get(key, "").strip()
+        if label and (text == label or label.startswith(text)):
+            return [key]
+    return []
+
+
 def _answer_distribution(item: dict[str, Any], parsed: list[tuple[Any, dict[str, str], dict[str, Any]]],
                          key: str, correct_fn: Callable[..., bool],
                          pending_fn: Callable[[Any], bool]) -> tuple[dict[str, int], list[dict[str, Any]], list[dict[str, Any]]]:
@@ -213,12 +262,8 @@ def _answer_distribution(item: dict[str, Any], parsed: list[tuple[Any, dict[str,
     options = item.get("options") or {}
     qtype = str(item.get("type") or "")
     answer = str(item.get("answer") or "")
-    if isinstance(options, dict):
-        option_keys = list(options.keys())
-    elif isinstance(options, list):
-        option_keys = [LETTERS[i] for i in range(min(len(options), len(LETTERS)))]
-    else:
-        option_keys = []
+    option_keys, option_texts = _option_meta(options)
+    is_choice = qtype in _CHOICE_TYPES and bool(option_keys)
     option_stats = {str(k): 0 for k in option_keys}
     wrong_options = {str(k): 0 for k in option_keys}
     clusters: Counter[str] = Counter()
@@ -228,26 +273,23 @@ def _answer_distribution(item: dict[str, Any], parsed: list[tuple[Any, dict[str,
         if pending_fn(entry):
             continue
         user_ans = str(ans_map.get(key, "") or "").strip()
-        if qtype in ("single", "multiple", "true_false") and option_keys:
-            parts = split_answers(user_ans) if qtype == "multiple" else [user_ans]
+        parts = _choice_parts(user_ans, qtype, options, option_keys, option_texts) if is_choice else []
+        if parts:
             for part in parts:
-                letter = str(part).strip().upper()
-                if letter in option_stats:
-                    option_stats[letter] += 1
+                if part in option_stats:
+                    option_stats[part] += 1
                 else:
                     clusters[str(part)[:80]] += 1
-        else:
-            clusters[(user_ans or "（未答）")[:80]] += 1
+        elif user_ans:
+            clusters[user_ans[:80]] += 1
         if correct_fn(entry, user_ans, answer, qtype, options):
             continue
         if not user_ans:
             wrong_clusters["（未答）"] += 1
-        elif qtype in ("single", "multiple", "true_false") and option_keys:
-            parts = split_answers(user_ans) if qtype == "multiple" else [user_ans]
+        elif is_choice and parts:
             for part in parts:
-                letter = str(part).strip().upper()
-                if letter in wrong_options:
-                    wrong_options[letter] += 1
+                if part in wrong_options:
+                    wrong_options[part] += 1
                 else:
                     wrong_clusters[str(part)[:80]] += 1
         else:
@@ -273,7 +315,11 @@ def _enrich(items: list[dict[str, Any]],
         graded_n = int(stats.get("total_count") or 0)
         correct_n = int(stats.get("correct_count") or 0)
         wrong_n = max(graded_n - correct_n, 0)
-        top = next((w for w in wrong if str(w.get("answer")) not in ("（未答）", "")), None)
+        # 未答也是有效的错误类型：全班都没答的题不能被「集中度=0」漏掉；
+        # 有明确错选项时仍优先按最高频错选项计算。
+        nonblank = next((w for w in wrong if str(w.get("answer")) not in ("（未答）", "")), None)
+        blank = next((w for w in wrong if str(w.get("answer")) in ("（未答）", "")), None)
+        top = nonblank or blank
         concentration = round(top["count"] / wrong_n, 3) if (top and wrong_n) else 0.0
         score = _num(item.get("score"))
         score_share = score / total if total > 0 else 0.0

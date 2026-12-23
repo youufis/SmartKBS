@@ -178,6 +178,7 @@ function buildTeacherMenu(t: (k: string) => string) {
     ]},
     { type: 'group', icon: <BarChartOutlined />, label: g('learningAnalytics'), key: 'analytics', children: [
       { key: '/analytics', icon: <BarChartOutlined />, label: g('analytics') },
+      { key: '/reviews', icon: <FileTextOutlined />, label: g('myReviews') },
       { key: '/class-summary', icon: <RobotOutlined />, label: g('classSummary') },
       { key: '/activity-monitor', icon: <BarChartOutlined />, label: g('activityMonitor') },
       { key: '/summary-export', icon: <DownloadOutlined />, label: g('summaryExport') },

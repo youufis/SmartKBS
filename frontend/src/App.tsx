@@ -89,6 +89,7 @@ const QuickQuizPlay = lazy(() => import('./pages/QuickQuizPlay'))
 const QuickQuizConsole = lazy(() => import('./pages/QuickQuizConsole'))
 const QuickQuizResult = lazy(() => import('./pages/QuickQuizResult'))
 const PracticePage = lazy(() => import('./pages/PracticePage'))
+const ReviewsPage = lazy(() => import('./pages/ReviewsPage'))
 const CodePracticePage = lazy(() => import('./pages/CodePracticePage'))
 const StudentQuestionsPage = lazy(() => import('./pages/StudentQuestionsPage'))
 const ClassQuestionPage = lazy(() => import('./pages/ClassQuestionPage'))
@@ -202,6 +203,7 @@ function App() {
             <Route path="portfolio" element={<PortfolioPage />} />
             <Route path="portfolio/:username" element={<PortfolioPage />} />
             <Route path="analytics" element={<RequireRole roles={TA}><AnalyticsPage /></RequireRole>} />
+            <Route path="reviews" element={<RequireRole roles={TA}><ReviewsPage /></RequireRole>} />
             <Route path="summary-export" element={<RequireRole roles={TA}><SummaryExportPage /></RequireRole>} />
             <Route path="interaction" element={<InteractionPage />} />
             <Route path="discussion" element={<DiscussionPage />} />

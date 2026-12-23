@@ -11,6 +11,14 @@ export interface ReviewOptions {
   full_count: number;
   existing_id: number | null;
   existing_status: string;
+  existing_mode?: string;
+  graded_count?: number;
+  submitted_count?: number;
+  pending_count?: number;
+  expected_count?: number;
+  participation_rate?: number | null;
+  has_graded?: boolean;
+  sample_low?: boolean;
 }
 
 export async function getReviewOptions(sourceType: ReviewSourceType, sourceId: number, classScope = ''): Promise<ReviewOptions> {
@@ -66,4 +74,32 @@ export async function getVariantCandidates(reviewId: number, questionKey: string
 export async function refreshReviewStats(reviewId: number): Promise<any> {
   const { data } = await apiClient.post(`/api/reviews/${reviewId}/refresh-stats`);
   return data;
+}
+
+export interface ReviewListItem {
+  id: number;
+  source_type: ReviewSourceType;
+  source_id: number;
+  source_label?: string;
+  class_scope?: string;
+  title: string;
+  subject?: string;
+  grade?: string;
+  teacher_username?: string;
+  status: string;
+  mode: string;
+  updated_at?: string;
+  included_count?: number;
+  taught_count?: number;
+}
+
+export async function listReviews(params?: { source_type?: ReviewSourceType | ''; source_id?: number; limit?: number }): Promise<ReviewListItem[]> {
+  const { data } = await apiClient.get('/api/reviews', {
+    params: {
+      source_type: params?.source_type || undefined,
+      source_id: params?.source_id || undefined,
+      limit: params?.limit || 100,
+    },
+  });
+  return data.reviews || [];
 }

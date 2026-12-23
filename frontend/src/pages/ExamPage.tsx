@@ -216,39 +216,6 @@ const ExamPage: React.FC = () => {
     }
   }
 
-  // ── 全班错因讲评（教师端）：按每题错误率挑高错题 → AI 出讲评稿 → 可导出 Word ──
-  // 旧端点 /explain-wrong 查的是「点击者本人」的答卷，教师没有答卷必然 404，已不再从这里调用
-  const [waOpen, setWaOpen] = useState(false)
-  const [waLoading, setWaLoading] = useState(false)
-  const [waText, setWaText] = useState('')
-  const [waCount, setWaCount] = useState(0)
-  const handleWrongAnalysis = async () => {
-    const examId = resultExam?.id
-    if (!examId) return
-    setWaOpen(true)
-    setWaLoading(true)
-    setWaText('')
-    try {
-      const { data } = await apiClient.get(`/api/exams/${examId}/wrong-analysis`, { timeout: 60000 })
-      // 没有高错题时后端直接回一段结论，不建 AI 任务
-      if (!data?.task_id) {
-        setWaText(data?.report || '')
-        setWaCount(0)
-        return
-      }
-      setWaCount(Number(data.question_count || 0))
-      const out: any = await pollAiTask(data.task_id, 300000)
-      const text = out?.result || out?.report || ''
-      if (text) setWaText(text)
-      else message.error(out?.error || t('wrongAnaTimeout'))
-    } catch (err: any) {
-      message.error(err?.response?.data?.detail || t('wrongAnaFailed'))
-      setWaOpen(false)
-    } finally {
-      setWaLoading(false)
-    }
-  }
-
   // ── 学生查看答题详情 ──
   const [detailModal, setDetailModal] = useState(false)
   const [detailData, setDetailData] = useState<any>(null)
@@ -919,7 +886,7 @@ const ExamPage: React.FC = () => {
       setResultData(res)
     } catch { /* 静默：不打断教师正在看的表格 */ }
     finally { setResultLoading(false) }
-  }, [resultExam?.id])
+  }, [resultExam])
 
   // E2: 还有卷子在批改时，弹窗打开期间每 8 秒自动刷新一次（最多 12 次），批完即停
   useEffect(() => {
@@ -2187,13 +2154,6 @@ const ExamPage: React.FC = () => {
         width="min(1040px, 96vw)"
         footer={[
           <ReviewEntryButton key="review" sourceType="exam" sourceId={resultExam?.id || 0} />,
-          // 底部这一个入口是「全班维度」：挑错误率最高的题给讲评稿，可存 Word；
-          // 成绩 Excel 导出在「名册」页签就地下载，两者不再同名
-          <Tooltip key="wrongAna" title={t('wrongAnaTip')}>
-            <Button icon={<BulbOutlined />} loading={waLoading} onClick={() => void handleWrongAnalysis()}>
-              {t('wrongAnaTitle')}
-            </Button>
-          </Tooltip>,
           <Button key="refresh" icon={<ReloadOutlined />} loading={resultLoading}
             onClick={() => { void refreshResults() }}>{t('refresh')}</Button>,
           <Button key="close" onClick={() => setResultModal(false)}>{t('close')}</Button>,
@@ -2530,43 +2490,6 @@ const ExamPage: React.FC = () => {
                 )}
               </Card>
             ))}
-          </div>
-        ) : null}
-      </Modal>
-
-      {/* ── 全班错因讲评弹窗：Markdown 讲评稿 + 导出 Word ── */}
-      <Modal title={<><BulbOutlined style={{ color: '#faad14' }} /> {t('wrongAnaTitle')} - {resultExam?.title || ''}</>}
-        open={waOpen}
-        onCancel={() => { if (waLoading) return; setWaOpen(false) }}
-        width={820}
-        footer={waLoading ? null : (
-          <Space>
-            <Tooltip title={waText ? t('wrongAnaExportTip') : t('wrongAnaExportNeed')}>
-              <span style={{ display: 'inline-block', cursor: waText ? 'default' : 'not-allowed' }}>
-                <Button icon={<DownloadOutlined />} disabled={!waText}
-                  onClick={() => void downloadAuthedFile(`/api/exams/${resultExam?.id}/wrong-analysis/export`, 'wrong-analysis.docx')}>
-                  {t('wrongAnaExport')}
-                </Button>
-              </span>
-            </Tooltip>
-            <Button icon={<ReloadOutlined />} onClick={() => void handleWrongAnalysis()}>{t('wrongAnaRegenerate')}</Button>
-            <Button onClick={() => setWaOpen(false)}>{t('close')}</Button>
-          </Space>
-        )}
-      >
-        {waLoading ? (
-          <div style={{ textAlign: 'center', padding: '60px 0' }}>
-            <Spin size="large" />
-            <div style={{ marginTop: 16, color: 'var(--text-secondary)' }}>{t('wrongAnaLoading')}</div>
-          </div>
-        ) : waText ? (
-          <div style={{ maxHeight: '70vh', overflow: 'auto' }}>
-            {!!waCount && (
-              <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
-                {t('wrongAnaCount', { n: waCount })}
-              </Typography.Text>
-            )}
-            <div className="markdown-content"><FormulaRenderer content={waText} /></div>
           </div>
         ) : null}
       </Modal>

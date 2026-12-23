@@ -10,7 +10,7 @@
 > - 🧑‍🏫 **Teach · Teaching and Resources** — course syllabus (five-level tree · three view modes · role-aware knowledge-point resources), AI lesson cast, AI podcast, AI interactive classroom (OpenMAIC cloud engine · multi-agent lessons · lesson materials · cloud import), AI teaching assistant (teaching snapshot), smart question bank (generate / multi-image extract (batch · concurrent · grouped by source image) / manual entry / id link · reference links · cross-subject formula and chemical-equation rendering · unified long-stem and option layout · list thumbnails · adaptive previews · filter / hand-picked Word export), deterministic figure rendering (function graphs / charts / geometry · paste or drag to upload · manual rotation) with tag maintenance, online exams (AI exam creation · pre-publish checklist · zero-attempt unpublish · per-student question & option shuffling · drag-to-reorder list · paper review), paper composing with Word export (native formulas, no dropped questions, large papers do not stall the site), AI resource recommendations, AI-generated HTML resources (2D canvas / 3D interactive scenes), web resources / web management / files (three tabs · upload straight from the header · 30-day recycle bin · newest first), local library (standalone knowledge base · AI summary & tags)
 > - 🎓 **Learn · Learning and Practice** — AI knowledge Q&A (prompt-based auto web search · attachment append · auto image orientation & compression), AI learning companion (profile · memory · care · attachment append), explore canvas (AI-powered infinite canvas), course exercises, targeted practice (question mix · bank picking · AI-graded subjective answers · roster reminders · drag-to-reorder list), wrong-answer review, daily picks and trending news, code practice
 > - 🎪 **Practise · Classroom Activities** — class quiz (AI-graded subjective answers · manual re-grading · pick from question bank · drag-to-reorder list), classroom voting, question management, class drill (presentation view), class ladder, buzzer rounds, group discussions, collaborative whiteboard, smart roll call and attendance, knowledge quests, assignments (chat / files · auto image orientation & compression · auto-grade on submission · top-up / forced regrade · expected roster & reminders), lesson checklist (four states · modal editor · evidence-based completion · AI checkpoints · scores · progress matrix)
-> - 📊 **Assess · Analytics and Motivation** — AI learning analytics, AI class summary (all activities), AI class reports (participation / supervision / resources), teaching briefing, progress and activity monitoring, data export, growth portfolio and the AI portrait, hall of glory (AI citations), plus 12-level titles, achievement badges and the automatic points engine
+> - 📊 **Assess · Analytics and Motivation** — paper review (three entry points · pick & order · staged big screen / presenter view · My reviews), AI learning analytics, AI class summary (all activities), AI class reports (participation / supervision / resources), teaching briefing, progress and activity monitoring, data export, growth portfolio and the AI portrait, hall of glory (AI citations), plus 12-level titles, achievement badges and the automatic points engine
 > - ⚙️ **Manage · System Management** — users and permissions (CSV import in seconds · grade promotion & graduation archive by class of), announcements, notification centre (AI summary), AI skill management, system configuration (cloud/local dual engine + briefing policy + log rotation + chat attachment limit), online incremental upgrade, multi-theme appearance
 >
 > SSE streaming and WebSocket channels carry classroom concurrency. AI runs on Alibaba Cloud DashScope (Qwen / Wanxiang), DeepSeek or a local Ollama engine, switchable across cloud / hybrid / local tiers; every byte of data stays in local SQLite files and local directories, so the platform can run fully offline; front-end dependencies follow a security baseline and are upgraded with each release (e.g. axios 1.22).
@@ -34,14 +34,14 @@
 
 > 📌 **Highlights of V9.5.0** (outline · grouped by feature)
 >
-> - 🧑‍🏫 **Paper review**: one-click review from exam / practice / quiz results, selecting by error rate × score weight × error concentration
-> - 🧾 **Question review cards**: data, answer, explanation, cause, teaching steps, follow-up questions, board notes and bank variants; AI generated asynchronously and cached per question
-> - 🖥 **Presentation mode**: answers hidden by default; data / answer / cause / method / variant panels; timer, blank screen, projector theme and taught marks
-> - 📺 **Presenter view**: current/next question, notes, timer and controls on a second screen
-> - 📝 **Notes and export**: formula/image preview in notes, Word review export; deleting a source activity cleans up its review
-> - 👥 **Class scope**: teacher grade/class two-level picker; admins see all; five review settings
+> - 🧑‍🏫 **Paper review**: one-click start from exam / practice / quiz results; auto selection with pick & order and must-teach; entry checks graded samples
+> - 🧮 **Stats and refresh**: unified multiple-choice / true-false handling, unanswered included in review value; auto/manual refresh after grading with new-question prompts
+> - 🖥 **Staged presentation**: data and answer revealed separately, variant answers hidden by default; question stage + side panel, whole-card zoom and dark projector UI
+> - 📺 **Presenter view**: answer / explanation / teacher-note sheet, notes editing on the second screen, offline mask and control lock
+> - 🧾 **AI cards and export**: AI review cards generated and cached by error distribution, class-scoped AI overall analysis in the overview, Word review export
+> - 🗂 **Entry and history**: continue review / switch mode, manual selection for empty reviews, My Reviews list and five review settings
 >
-> 🔄 **Upgrade notes**: paper review is additive with no breaking changes; desktop upgrades in place with data preserved; old data and review records are kept.
+> 🔄 **Upgrade notes**: paper-review refinements with no breaking changes; desktop upgrades in place with data preserved; old data and review records are kept.
 
 ---
 
@@ -51,7 +51,7 @@
 
 **SmartKBS** is an AI-powered teaching platform for primary, junior secondary and senior secondary schools. Deploy it once and lesson preparation, classroom teaching, practice, exams, analytics and motivation all run on one data pipeline — no stitching five or six tools together, and no separate account for every role.
 
-**One account, one pipeline.** Teachers build a course in the syllabus, bind lesson casts, practice, exams, polls, code practice and files to knowledge points, then use the lesson checklist to orchestrate resources and activities into every stage of a lesson; in class, roll-call, cold-call, quiz and whiteboard data land in the database in real time; after class, assignments are graded automatically on submission, practice and exam results flow back, and learning analytics and student profiles update with them; by the next round of preparation, the system already knows which concept this class has not fully grasped; questions in the bank can also be exported to Word by filter or hand-picked selection, in paper, teacher and list layouts. Teaching, learning, practice, assessment and administration are not five modules bolted together — they are five segments of the same pipeline. Exam, targeted practice and class quiz results now open a paper-review lesson in one click: pick the highest-value wrong questions, generate per-question review cards, present them on the big screen, and keep the next question and notes on a second screen. The global "Kai" guide (floating button / Ctrl+K / avatar menu) finds features in colloquial language, explains permissions by role, troubleshoots common issues and jumps straight there, so a new teacher does not need the manual first.
+**One account, one pipeline.** Teachers build a course in the syllabus, bind lesson casts, practice, exams, polls, code practice and files to knowledge points, then use the lesson checklist to orchestrate resources and activities into every stage of a lesson; in class, roll-call, cold-call, quiz and whiteboard data land in the database in real time; after class, assignments are graded automatically on submission, practice and exam results flow back, and learning analytics and student profiles update with them; by the next round of preparation, the system already knows which concept this class has not fully grasped; questions in the bank can also be exported to Word by filter or hand-picked selection, in paper, teacher and list layouts. Teaching, learning, practice, assessment and administration are not five modules bolted together — they are five segments of the same pipeline. Exam, targeted practice and class quiz results now open a paper-review lesson in one click: recommend and hand-tune the question set, generate per-question review cards, reveal them step by step on the big screen, and keep answers, explanations and teacher notes on the presenter screen; grading updates refresh the review automatically. The global "Kai" guide (floating button / Ctrl+K / avatar menu) finds features in colloquial language, explains permissions by role, troubleshoots common issues and jumps straight there, so a new teacher does not need the manual first.
 
 Questions, options and formulas share the same layout rules: long stems read consistently across quick quiz, quest, wrong-answer review, question bank and exam results, without page-specific clipping or blank space; question-manager previews fill the available width, with wide formulas and code scrolling inside the preview. The question bank follows the same rule: paged loading, server-side thumbnails and reference links, so it stays fast as the bank grows. Question import covers Word and PDF — equations become LaTeX, figures attach to their questions, and imported stems follow the same rendering rules; the bank exports to Word by filter or hand-picked selection, with three layouts for printing, teacher use and archive. Images can also come in as a batch: pick several screenshots, let the backend recognise them concurrently and review the questions grouped by source image, so one blurry page no longer sinks the rest; figures need no saving first — Ctrl+V or a right-click pastes them straight in.
 
@@ -150,7 +150,7 @@ The six chapters map one-to-one onto the tracks listed in the preface (🏠 Entr
 | 🧑‍🏫 Teach | [Teaching and Resources](#ch-teach) | Course syllabus (drag-to-order subjects and courses · role-aware knowledge-point resources), AI lesson cast, AI interactive classroom (OpenMAIC cloud engine · materials · cloud import · archive export), AI podcast, AI teaching assistant (teaching snapshot · structured output), question bank management (generate / image extraction (batch · concurrent · grouped by source image) / Word·PDF import / manual entry / id link · reference links · cross-subject formulas · unified long-stem and option layout · list thumbnails · figure management (paste / drag upload) · manual rotation) and tag maintenance (with recycle bin), exam publishing (AI exam creation · per-student shuffling · pre-publish checklist), smart paper generation and Word export (with figures · large papers do not stall the site), AI teaching resource recommendations, AI-generated HTML resources (2D / 3D scenes), web resources (browse · groups · sharing), web management (upload · AI generation · organize · recycle bin), files (upload · sorting · in-app preview · executable documents download-only), local library (AI summary & tags) | 14 |
 | 🎓 Learn | [Learning and Practice](#ch-learn) | AI chat (prompt-based auto web search · attachment append · auto image orientation & compression), AI companion (profile · long-term memory · care · attachment append), explore canvas, course exercises, targeted practice (question mix / bank picking), wrong-answer review, daily picks and news, code practice | 8 |
 | 🎪 Practise | [Classroom Activities](#ch-practice) | Class quiz, voting, questions, class drill (presentation view), class ladder, buzzer rounds, discussions, whiteboard, attendance and roll call, assignments (chat / files · auto image orientation & compression · auto-grade on submission · top-up / forced regrade), knowledge quests, lesson checklist (four states · modal editor · evidence-based completion · AI checkpoints · scores · progress) | 10 |
-| 📊 Assess | [Analytics and Motivation](#ch-assess) | Paper review (exam / practice / quiz results · AI review cards · big screen / presenter view), learning analytics, class summary (all activities), AI class reports (participation / supervision / resources), teaching briefing, progress, activity monitoring, view tracking, exports, points, classroom points, hall of glory (AI citations), growth portfolio, My portrait | 12 |
+| 📊 Assess | [Analytics and Motivation](#ch-assess) | Paper review (exam / practice / quiz results · pick & order · staged big screen / presenter view · My reviews), learning analytics, class summary (all activities), AI class reports (participation / supervision / resources), teaching briefing, progress, activity monitoring, view tracking, exports, points, classroom points, hall of glory (AI citations), growth portfolio, My portrait | 12 |
 | ⚙️ Manage | [System Management](#ch-manage) | Users (incl. grade promotion & graduation archive by class of), announcements, configuration (cloud/local dual engine · external engine plugins · chat attachment limit · extraction and figure upload), skills, notifications (AI summary), upgrade, about, other services | 8 |
 
 > The global guide (Kai) works across chapters: colloquial entry finding, role-aware permission notes, troubleshooting, page actions and one-click jumps.
@@ -325,7 +325,7 @@ Complete online exam management system:
 - **🧲 List ordering**: drag exam cards into any order; stored and preserved after refresh (disabled while filters are active)
 - **📊 Score Statistics**: Score/total score/percentage/pass-fail/ranking
 - **📤 Data Export**: Export scores to Excel
-- **🧑‍🏫 Paper review**: one-click review from the results page, selecting by error rate / score weight / error concentration; per-question cards (data / answer / explanation / cause / teaching steps / board notes / variants), big screen + presenter view, taught marks and Word review export; the original AI report remains as an overview
+- **🧑‍🏫 Paper review**: one-click start from the results page; auto selection + pick & order; per-question data / answer / explanation / teaching steps / variants; staged big screen + presenter view; class-scoped overview with AI overall analysis and Word export
 - **🛡️ Classroom Guard**: optional question copy protection and personal answer-page watermark (off by default, two independent switches in System Configuration)
 - **🔔 Notifications**: Auto-notify on publish/cancel/modify/early termination
 
@@ -612,7 +612,7 @@ Teachers generate targeted practice questions from wrong answer books or knowled
 - **⚡ Async Question Generation**: Non-blocking, supports background generation
 - **📊 Practice Records**: View history and performance statistics
 - **📄 AI Analysis Export**: save the analysis as Word with a completion overview and per-question accuracy
-- **🧑‍🏫 Paper review**: one-click review from practice details, with per-question data / cause / teaching steps / variants, big screen + presenter view, Word export
+- **🧑‍🏫 Paper review**: one-click start from practice details; pick & order, staged big screen and presenter view, Word export
 - **🛡️ Classroom Guard**: question copy protection and personal watermark on answer pages (configurable, off by default)
 
 > **Admin/Teacher can create questions; Student can participate**
@@ -694,7 +694,7 @@ Classroom instant quiz system:
 - 📐 Supports LaTeX formulas and images
 - 📤 Data export (grades CSV)
 - 📄 AI answer analysis exports to Word with per-question accuracy and wrong-option distribution
-- 🧑‍🏫 Paper review: one-click review from the results page, selecting by error rate, per-question cards + big screen + presenter view, taught marks
+- 🧑‍🏫 Paper review: one-click start from the results page; pick & order, per-question cards, staged big screen + presenter view
 - 🛡️ Classroom guard: question copy protection and personal watermark (configurable, off by default)
 
 #### Classroom Voting
@@ -1327,12 +1327,12 @@ Current version **9.5.0**. Merged into an outline by feature; per-commit detail 
 
 ### v9.5.0
 
-- 🧑‍🏫 **Paper review**: one-click review from exam / practice / quiz results, auto-selecting by error rate × score weight × error concentration
-- 🧾 **Question review cards**: data, answer, explanation, cause, teaching steps, follow-up questions, board notes and bank variants; AI generation, per-question cache, cross-class reuse
-- 🖥 **Presentation mode**: answers hidden by default; data / answer / cause / method / variant panels; timer, blank screen, projector theme and taught marks
-- 📺 **Presenter view**: current/next question, notes, timer and controls on a second screen
-- 📝 **Notes and export**: formula/image preview in notes, Word review export; deleting a source activity cleans up its review
-- 👥 **Class scope**: teacher grade/class two-level picker; admins see all; five review settings
+- 🧑‍🏫 **Paper review**: one-click start from exam / practice / quiz results; auto selection with pick & order and must-teach; entry checks graded samples
+- 🧮 **Stats and refresh**: unified multiple-choice / true-false handling, unanswered included in review value; auto/manual refresh after grading with new-question prompts
+- 🖥 **Staged presentation**: data and answer revealed separately, variant answers hidden by default; question stage + side panel, whole-card zoom and dark projector UI
+- 📺 **Presenter view**: answer / explanation / teacher-note sheet, notes editing on the second screen, offline mask and control lock
+- 🧾 **AI cards and export**: AI review cards generated and cached by error distribution, class-scoped AI overall analysis in the overview, Word review export
+- 🗂 **Entry and history**: continue review / switch mode, manual selection for empty reviews, My Reviews list and five review settings
 
 ### v7.x-v9.4.0
 

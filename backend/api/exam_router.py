@@ -3442,7 +3442,15 @@ def _wa_limits() -> tuple[int, float]:
     return max(1, min(30, cap)), max(10.0, min(100.0, ceil_))
 
 
-def _wrong_analysis_focus(exam_id: int) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
+def _wa_scope_key(exam_id: int, class_scope: str = "") -> str:
+    text = (class_scope or "").strip()
+    if not text:
+        return f"ewa:{exam_id}"
+    import hashlib
+    return f"ewa:{exam_id}:{hashlib.sha1(text.encode('utf-8')).hexdigest()[:10]}"
+
+
+def _wrong_analysis_focus(exam_id: int, class_scope: str = "") -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
     """挑出该讲评的题目，并给每题带上「典型错答 + 人数」——生成与导出共用同一份口径。"""
     exam = execute_query_one("SELECT * FROM exams WHERE id = ?", (exam_id,))
     if not exam:
@@ -3450,6 +3458,16 @@ def _wrong_analysis_focus(exam_id: int) -> tuple[dict[str, Any], list[dict[str, 
     attempts = execute_query(
         "SELECT * FROM exam_attempts WHERE exam_id = ? AND status IN ('submitted', 'graded')",
         (exam_id,))
+    scope = (class_scope or "").strip()
+    if scope:
+        # 评讲按班进行时，总体分析也必须只看该班；否则多班考试会拿全年级错因误导班级讲评。
+        from backend.review_source import _same_scope, _student_map
+        stu_map = _student_map([str(a.get("student_username") or "") for a in attempts])
+        attempts = [
+            a for a in attempts
+            if _same_scope((stu_map.get(str(a.get("student_username") or "")) or {}).get("grade"),
+                           (stu_map.get(str(a.get("student_username") or "")) or {}).get("class_name"), scope)
+        ]
     questions = execute_query(
         """SELECT qb.id as qid, qb.type, qb.question_text, qb.correct_answer, qb.difficulty,
                   qb.knowledge_points, qb.options, eq.score as question_score
@@ -3494,12 +3512,13 @@ def _wrong_analysis_focus(exam_id: int) -> tuple[dict[str, Any], list[dict[str, 
 
 
 @router.get("/{exam_id}/wrong-analysis", summary="全班错因讲评（教师/管理员）")
-async def get_wrong_analysis(exam_id: int, request: Request):
+async def get_wrong_analysis(exam_id: int, request: Request, class_scope: str = ""):
     """按每题错误率挑高错题，AI 产出「典型错答 → 错因 → 讲法 → 跟进练习」的讲评稿"""
     user = get_current_user(request)
     if int(user.get("role", 2)) == 2:
         raise HTTPException(status_code=403, detail="仅教师和管理员可使用")
-    exam, focus, meta = _wrong_analysis_focus(exam_id)
+    class_scope = (class_scope or "").strip()
+    exam, focus, meta = _wrong_analysis_focus(exam_id, class_scope)
     from backend.api.export_router import _assert_can_view_exam
     _assert_can_view_exam(user, exam)
 
@@ -3535,21 +3554,22 @@ async def get_wrong_analysis(exam_id: int, request: Request):
 结尾加一节 **共性薄弱点与下一步**（不超过 150 字）。不要整段复述题干原文。"""
 
     from backend.api.analytics_router import _call_ai_task
-    scope_key = f"ewa:{exam_id}"
+    scope_key = _wa_scope_key(exam_id, class_scope)
     task_id = await _call_ai_task(
         "全班错因讲评", prompt,
         dedupe_key=scope_key, max_concurrent=4,
         cache_kind=WA_KIND, cache_scope=scope_key,
         created_by=user.get("username", ""),
-        cache_meta={"exam_id": exam_id,
+        cache_meta={"exam_id": exam_id, "class_scope": class_scope,
                     "qids": [int(q["qid"]) if str(q["qid"]).isdigit() else q["qid"] for q in focus]})
     return {"task_id": task_id, "question_count": len(focus)}
 
 
 @router.get("/{exam_id}/wrong-analysis/export", summary="导出全班错因讲评为 Word 文档")
-async def export_wrong_analysis(exam_id: int, request: Request):
+async def export_wrong_analysis(exam_id: int, request: Request, class_scope: str = ""):
     """只读已生成的讲评缓存，不再重复调用模型（与考试分析报告导出同一套做法）"""
     user = get_current_user(request)
+    class_scope = (class_scope or "").strip()
     if int(user.get("role", 2)) == 2:
         raise HTTPException(status_code=403, detail="仅教师和管理员可导出")
     exam = execute_query_one("SELECT * FROM exams WHERE id = ?", (exam_id,))
@@ -3559,14 +3579,14 @@ async def export_wrong_analysis(exam_id: int, request: Request):
     _assert_can_view_exam(user, dict(exam))
 
     from backend.ai_report_cache import docx_response, get_latest_report
-    report = get_latest_report(WA_KIND, f"ewa:{exam_id}")
+    report = get_latest_report(WA_KIND, _wa_scope_key(exam_id, class_scope))
     if not report or not (report.get("content") or "").strip():
         raise HTTPException(status_code=409, detail="请先在页面生成「全班错因讲评」，再导出")
 
     # 附页数据表：讲评覆盖题目的正确率与典型错答，正文之外给一份可核对的底稿
     tables: list[dict[str, Any]] = []
     try:
-        _, focus, _meta = _wrong_analysis_focus(exam_id)
+        _, focus, _meta = _wrong_analysis_focus(exam_id, class_scope)
         if focus:
             tables = [{
                 "heading": "附录：错因数据表",

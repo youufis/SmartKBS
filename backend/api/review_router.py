@@ -252,6 +252,13 @@ def _existing(source_type: str, source_id: int, class_scope: str, teacher: str) 
     )
 
 
+def _graded_signal(paper: dict[str, Any]) -> int:
+    """可开讲信号：优先看逐题已判人数，避免主观题批改中把整场判成 0 样本。"""
+    q_max = max((int((q.get("stats") or {}).get("total_count") or 0)
+                 for q in (paper.get("questions") or [])), default=0)
+    return max(int((paper.get("stats") or {}).get("graded_count") or 0), q_max)
+
+
 def _meta_from_paper(paper: dict[str, Any]) -> dict[str, Any]:
     return {
         "stats": paper.get("stats") or {},
@@ -386,6 +393,18 @@ async def review_options(source_type: str, source_id: int, request: Request, cla
     quick, full, _kp, _ai = _counts()
     effective_class = (class_scope or default_class or "").strip()
     existing = _existing(source_type, source_id, effective_class, user.get("username", ""))
+    try:
+        scoped_paper = _paper(source_type, source_id, effective_class) if effective_class else paper
+    except ValueError:
+        scoped_paper = paper
+    st = scoped_paper.get("stats") or {}
+    graded = _graded_signal(scoped_paper)
+    submitted = int(st.get("submitted_count") or 0)
+    pending = int(st.get("pending_count") or 0)
+    expected = int(st.get("expected_count") or 0)
+    participation = st.get("participation_rate")
+    ratio = (graded / expected) if expected > 0 else None
+    sample_low = bool(graded > 0 and (graded < 5 or (ratio is not None and ratio < 0.2)))
     return {
         "classes": classes,
         "grades": scope_groups,
@@ -395,6 +414,14 @@ async def review_options(source_type: str, source_id: int, request: Request, cla
         "full_count": full,
         "existing_id": existing.get("id") if existing else None,
         "existing_status": existing.get("status") if existing else "",
+        "existing_mode": (existing.get("mode") if existing else "") or "",
+        "graded_count": graded,
+        "submitted_count": submitted,
+        "pending_count": pending,
+        "expected_count": expected,
+        "participation_rate": participation,
+        "has_graded": graded > 0,
+        "sample_low": sample_low,
     }
 
 
@@ -422,6 +449,11 @@ async def create_review(req: ReviewCreate, request: Request):
         return _payload(existing)
     paper = _paper(source_type, req.source_id, class_scope)
     _assert_source(paper, user)
+    _st = paper.get("stats") or {}
+    if _graded_signal(paper) <= 0:
+        if int(_st.get("submitted_count") or 0) > 0:
+            raise HTTPException(status_code=409, detail="该班答卷尚未批改完成，请稍后再开始评讲")
+        raise HTTPException(status_code=400, detail="该班暂无已提交答卷，不能开始评讲")
     quick, full, kp_cap, _ai = _counts()
     mode = "full" if (req.mode or "").strip() == "full" else "quick"
     count = full if mode == "full" else quick
@@ -460,12 +492,21 @@ async def list_reviews(request: Request, source_type: str = "", source_id: int |
         params.append(int(source_id))
     rows = execute_query_dict(
         f"""SELECT id, source_type, source_id, class_scope, title, subject, grade,
-                   teacher_username, status, mode, updated_at
+                   teacher_username, status, mode, updated_at, items_json
             FROM paper_reviews WHERE {' AND '.join(where)}
             ORDER BY updated_at DESC LIMIT ?""",
         tuple(params + [int(limit)]),
     )
-    return {"reviews": rows}
+    reviews = []
+    for row in rows:
+        items = _items(row)
+        reviews.append({
+            **{k: v for k, v in row.items() if k != "items_json"},
+            "source_label": SOURCE_LABELS.get(row.get("source_type") or "", row.get("source_type") or ""),
+            "included_count": sum(1 for item in items if item.get("included")),
+            "taught_count": sum(1 for item in items if item.get("included") and item.get("taught_at")),
+        })
+    return {"reviews": reviews}
 
 
 @router.get("/{review_id}", summary="评讲详情")
@@ -532,6 +573,8 @@ async def reselect_review(review_id: int, req: ReviewReselect, request: Request)
             fresh["taught_at"] = old.get("taught_at") or ""
             fresh["taught_seconds"] = old.get("taught_seconds") or 0
             fresh["must_teach"] = old.get("must_teach") or False
+            if old.get("must_teach"):
+                fresh["included"] = True
             fresh["ai"] = old.get("ai") or {}
         merged.append(fresh)
     _save(row, items=merged, meta=_meta_from_paper(paper), mode=mode)
@@ -578,7 +621,14 @@ def _cache_key(item: dict[str, Any]) -> str:
     explanation = str(snap.get("explanation") or "")
     qid = str(snap.get("qid") or "").strip()
     base = qid or hashlib.sha1(text.encode("utf-8")).hexdigest()[:16]
-    material = hashlib.sha1(f"{text}|{answer}|{explanation}".encode("utf-8")).hexdigest()[:16]
+    stats = item.get("stats") or {}
+    # 错答分布会进入 Prompt，必须纳入缓存键；否则跨班复用会拿 A 班的错因去讲 B 班。
+    dist = json.dumps({
+        "correct_rate": stats.get("correct_rate"),
+        "total_count": stats.get("total_count"),
+        "wrong_answers": stats.get("wrong_answers") or [],
+    }, ensure_ascii=False, sort_keys=True)
+    material = hashlib.sha1(f"{text}|{answer}|{explanation}|{dist}".encode("utf-8")).hexdigest()[:16]
     return f"rc:{base}:{material}"
 
 
@@ -732,6 +782,7 @@ async def refresh_stats(review_id: int, request: Request):
         fresh = fresh_by_key.get(str(item.get("question_key")))
         if fresh:
             item["stats"] = fresh.get("stats") or {}
+            item["review_value"] = fresh.get("review_value") or 0
     _save(row, items=items, meta=_meta_from_paper(paper))
     return _payload(_row(review_id))
 
