@@ -85,12 +85,29 @@ _JUDGE_SEM = asyncio.Semaphore(_JUDGE_LIMIT)
 # Node.js 是否可用
 NODE_AVAILABLE: bool = shutil.which("node") is not None
 
-# Python 运行是否可用：桌面版（PyInstaller 冻结）里 sys.executable 是后端 exe 自己，
-# 并没有独立解释器可以拿来跑学生脚本 —— 拿它当解释器只会再拉起一个后端实例
-# （2026-12-23 打包冒烟实测：stdout 里是后端启动日志，子进程还去抢同一个端口）。
-# 冻结环境下与"缺 Node"同口径走不可用降级，不假装能跑。
 IS_FROZEN_APP: bool = bool(getattr(sys, "frozen", False))
-PYTHON_AVAILABLE: bool = (not IS_FROZEN_APP) and bool(sys.executable)
+
+
+def _resolve_python_exe() -> str | None:
+    """跑学生代码用的 Python 解释器；没有就返回 None（走不可用降级）。
+
+    - 源码部署（未冻结）：就是当前解释器 sys.executable；
+    - 桌面版（PyInstaller 冻结）：sys.executable 是后端 exe 自己，**不能**当解释器 —— 拿它跑脚本
+      只会再拉起一个后端实例（2026-12-23 打包冒烟：stdout 是后端启动日志、子进程还去抢同一端口）。
+      改用安装包内置的 embeddable 解释器：desktop/main.js 通过 SMARTKB_PYTHON_EXE 指到
+      resources\\python-embed\\python.exe（随包分发、只带标准库、-I 隔离模式运行）。
+      没内置或文件缺失 → None，与"缺 Node"同口径降级，不假装能跑。
+    """
+    if not IS_FROZEN_APP:
+        return sys.executable or None
+    cand = (os.environ.get("SMARTKB_PYTHON_EXE") or "").strip()
+    if cand and os.path.isfile(cand):
+        return cand
+    return None
+
+
+PYTHON_EXE: str | None = _resolve_python_exe()
+PYTHON_AVAILABLE: bool = PYTHON_EXE is not None
 
 
 # ── AST 静态安全检查 ──
@@ -426,7 +443,7 @@ async def run_python(
         {"stdout", "stderr", "exit_code", "execution_time", "error", "error_kind", ...}
     """
     if not PYTHON_AVAILABLE:
-        msg = "当前为桌面版，未内置独立的 Python 解释器，暂不支持运行 Python 代码；如需代码运行与自动判题，请使用源码部署版本"
+        msg = "当前环境没有可用的 Python 解释器（桌面版未内置或文件缺失），暂不支持运行 Python 代码；请重新安装桌面版，或改用源码部署版本"
         return {
             "stdout": "", "stderr": msg, "exit_code": 1, "execution_time": 0,
             "error": msg, "error_kind": "runtime",
@@ -447,8 +464,10 @@ async def run_python(
             "stdout_truncated": False, "stderr_truncated": False,
         }
 
+    # -I 隔离模式（忽略 PYTHONPATH / 用户 site）+ 显式 UTF-8 + 无缓冲：桌面版内置解释器只认自带标准库，
+    # 源码部署用 venv 解释器时同样成立（venv 的 site-packages 仍在，学生代码行为不变）。
     return await _execute(
-        [sys.executable or "python", "-u"],
+        [PYTHON_EXE or "python", "-I", "-X", "utf8", "-u"],
         source_code, "script.py", input_data, timeout, max_output_chars, "python",
     )
 

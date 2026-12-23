@@ -55,6 +55,12 @@ extraResources:
   - from: ../README.en.md
     to: README.en.md
 
+  # ⑥ 桌面版「代码练习」的内置 Python 解释器（embeddable CPython，见 desktop\ensure-python-embed.ps1）
+  - from: ./runtime/python-embed
+    to: python-embed
+    filter:
+      - "**/*"
+
 # ── Windows 安装包配置 ──
 win:
   target:

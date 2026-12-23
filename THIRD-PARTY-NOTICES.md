@@ -15,6 +15,7 @@ Our own code is released under AGPL-3.0 (see LICENSE). The third-party component
 | 前端其余 npm 依赖（react、react-dom、react-router-dom、antd、@ant-design/icons、@ant-design/colors、monaco-editor、@monaco-editor/react、katex、rehype-katex、rehype-raw、remark-gfm、remark-math、react-markdown、recharts、zustand、axios、i18next、react-i18next、i18next-browser-languagedetector、i18next-http-backend） | UI / 渲染 / 状态 | MIT 或 BSD-3-Clause | 与 AGPL-3.0 兼容；版本清单见 `frontend/package.json` 与 `frontend/package-lock.json` |
 | 后端 Python 依赖（fastapi、starlette、uvicorn、websockets、httpx、requests、PyJWT、bcrypt、python-dotenv、python-multipart、PyPDF2、python-docx、openpyxl、latex2mathml、mathml2omml、matplotlib、pillow、feedparser、dashscope、chromadb 等） | 服务端能力 | MIT / BSD / Apache-2.0 / PSF 系宽松许可 | 版本约束见 `requirements.txt`，以各包 PyPI 声明为准 |
 | └ 特别注明：**resvg_py** | SVG 栅格化（试卷/题库导出的配图 → PNG，2026-12-23 起） | 绑定层 **MIT**；内置 resvg/usvg 为 Apache-2.0 OR MIT，tiny-skia 为 BSD-3-Clause | 以 pip 轮子（resvg-py）安装，Rust 侧静态编入单个扩展模块，未拷贝其源码；缺失时自动降级到 svglib（BSD 类许可） |
+| └ 特别注明：**Python 3.11.9 embeddable**（桌面版内置解释器） | 桌面版「代码练习」的 Python 运行时（`resources\python-embed\`） | **PSF License Agreement（PSF-2.0）** | 官方原版二进制随桌面安装包分发，未修改其代码；仅裁去 ssl / sqlite / decimal 等本应用用不到的扩展文件。许可：https://docs.python.org/3/license.html |
 
 ## 2. 运行时服务依赖（不随包分发任何代码）/ Runtime services (no code redistributed)
 

@@ -72,6 +72,13 @@ function getBackendEnv() {
     // 将用户数据目录设为 Electron 的用户数据目录（持久化在 AppData）
     // 安装器钩子 installer.nsh 里的 $APPDATA\smartkbs-desktop 必须与此一致
     env.SMARTKB_DATA_DIR = app.getPath('userData');
+    // 「代码练习」跑学生代码用的内置 Python 解释器（embeddable，随安装包分发）。
+    // 冻结后的后端自己的 sys.executable 是 smartkb-backend.exe，不能当解释器用；
+    // 没有这个环境变量时后端会把 Python 标为不可用并给出明确提示。
+    const embedPython = path.join(process.resourcesPath, 'python-embed', 'python.exe');
+    if (fs.existsSync(embedPython)) {
+      env.SMARTKB_PYTHON_EXE = embedPython;
+    }
   }
 
   // 暗号与数据目录一起传下去（开发模式同样带上，方便本地复现自检逻辑）

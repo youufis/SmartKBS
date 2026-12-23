@@ -188,6 +188,14 @@ if ($makensis.Count -gt 0) {
     Warn "makensis not found in electron-builder cache - skipped the installer.nsh syntax check"
 }
 
+# ── 桌面版「代码练习」的 Python 运行时（官方 embeddable 解释器）必须在打包前就位 ──
+# 与 installer.nsh 同理：缺了它打包照样"成功"，只有学生点「运行」才发现不能用 —— 所以前置失败即停。
+# 准备到 desktop\runtime\python-embed，electron-builder 经 extraResources 放进 resources\python-embed。
+Write-Host "  ... 准备内置 Python 解释器（desktop\runtime\python-embed）" -ForegroundColor DarkGray
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $DESKTOP "ensure-python-embed.ps1")
+if ($LASTEXITCODE -ne 0) { Fail "ensure-python-embed.ps1 failed - desktop Code Practice needs the bundled interpreter" }
+Ok "python-embed ready"
+
 # frontend/dist must be byte-identical to a fresh build of the current source, otherwise the
 # installer ships an old UI. Checked by CONTENT (probe build into gitignored Temp\vite-fe-probe):
 # mtime failed us 5 times, where a stale dist kept the same bundle name.
@@ -354,6 +362,13 @@ $cfgLeak = @(Get-ChildItem $RES -Recurse -File -Force -ErrorAction SilentlyConti
 Check ($cfgLeak.Count -eq 0) ("no config/backup files shipped (found {0})" -f $cfgLeak.Count)
 Check (Test-Path (Join-Path $RES "backend\_internal\backend\main.py")) "backend package collected"
 Check (Test-Path (Join-Path $RES "backend\_internal\latex2mathml\unimathsymbols.txt")) "latex2mathml data collected (native OMML in Word export)"
+$embedPy = Join-Path $RES "python-embed\python.exe"
+Check (Test-Path $embedPy) "bundled python-embed interpreter shipped (code practice runtime)"
+Check (Test-Path (Join-Path $RES "python-embed\python311.zip")) "bundled python-embed stdlib shipped"
+if (Test-Path $embedPy) {
+    $embedOut = @(& $embedPy -I -X utf8 -c "print(1+1)" 2>&1) -join ""
+    Check ($embedOut.Trim() -eq "2") "bundled python-embed runs (print(1+1) == 2)"
+}
 Check (Test-Path (Join-Path $RES "backend\smartkb-backend.exe")) "backend exe present"
 Check (((Test-Path (Join-Path $RES "backend\_internal\README.md"))) -and ((Test-Path (Join-Path $RES "backend\_internal\README.en.md")))) "README docs present (About page needs them)"
 Check ((Get-Content (Join-Path $RES "version.json") -Raw -Encoding UTF8 -ErrorAction SilentlyContinue) -match """latest_version""\s*:\s*""" + $Version + """") ("packaged version.json says {0}" -f $Version)

@@ -113,6 +113,7 @@ desktop/*
 !desktop/electron-builder.yml
 !desktop/package-all.ps1
 !desktop/copy-backend.ps1
+!desktop/ensure-python-embed.ps1
 !desktop/chk_eol.ps1
 !desktop/_backend_entry.py
 !desktop/smartkb-backend.spec
@@ -122,6 +123,7 @@ desktop/*
 desktop/installer/skb-nsh-check.exe
 # 下面是真产物，继续忽略
 desktop/backend-dist/
+desktop/runtime/
 desktop/build/
 desktop/release/
 desktop/node_modules/
