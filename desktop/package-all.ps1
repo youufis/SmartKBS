@@ -274,6 +274,10 @@ if ($ReuseBackend) {
         "--hidden-import","uvicorn.loggers","--hidden-import","uvicorn.loops.auto",
         "--hidden-import","uvicorn.protocols.http.auto","--hidden-import","uvicorn.protocols.websockets.auto",
         "--hidden-import","httpx._transports.default","--hidden-import","python_multipart","--hidden-import","PyPDF2","--hidden-import","resvg_py",
+        # latex2mathml 在 import 期要读包内数据文件 unimathsymbols.txt（按 __file__ 同级找），
+        # PyInstaller 没有它的 hook；不 --collect-data 的话打包版启动就报
+        # FileNotFoundError → OMML 静默降级成 matplotlib 图片（2026-12-23 冒烟发现）
+        "--collect-data","latex2mathml",
         # anyio 的 asyncio 后端有两处函数级 from _pytest.outcomes import ...（仅跑 pytest 测试
         # 时执行），静态分析会顺带收进 PYZ 三个碎片。生产链路永不触发，源码部署机上也根本没有
         # pytest —— 排除后桌面包与自部署行为一致，还省几十 KB 死代码。
@@ -349,6 +353,7 @@ Check ($dbFiles.Count -eq 0) ("no database files shipped (found {0})" -f $dbFile
 $cfgLeak = @(Get-ChildItem $RES -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'system_config*' -or $_.Extension -in '.bak', '.tmp' })
 Check ($cfgLeak.Count -eq 0) ("no config/backup files shipped (found {0})" -f $cfgLeak.Count)
 Check (Test-Path (Join-Path $RES "backend\_internal\backend\main.py")) "backend package collected"
+Check (Test-Path (Join-Path $RES "backend\_internal\latex2mathml\unimathsymbols.txt")) "latex2mathml data collected (native OMML in Word export)"
 Check (Test-Path (Join-Path $RES "backend\smartkb-backend.exe")) "backend exe present"
 Check (((Test-Path (Join-Path $RES "backend\_internal\README.md"))) -and ((Test-Path (Join-Path $RES "backend\_internal\README.en.md")))) "README docs present (About page needs them)"
 Check ((Get-Content (Join-Path $RES "version.json") -Raw -Encoding UTF8 -ErrorAction SilentlyContinue) -match """latest_version""\s*:\s*""" + $Version + """") ("packaged version.json says {0}" -f $Version)
