@@ -373,5 +373,50 @@
     "q": "日志在哪",
     "role": "teacher",
     "expect": "mode:permission"
+  },
+  {
+    "q": "刚考完试怎么讲评试卷",
+    "role": "teacher",
+    "expect": "teacher.paper-review-start"
+  },
+  {
+    "q": "评讲课怎么上",
+    "role": "teacher",
+    "expect": "teacher.paper-review-start"
+  },
+  {
+    "q": "怎么用第二屏",
+    "role": "teacher",
+    "expect": "teacher.paper-review-presenter"
+  },
+  {
+    "q": "评讲记录在哪看",
+    "role": "teacher",
+    "expect": "teacher.my-reviews"
+  },
+  {
+    "q": "讲评稿怎么导出成word",
+    "role": "teacher",
+    "expect": "teacher.paper-review-export"
+  },
+  {
+    "q": "评讲必讲怎么设置",
+    "role": "teacher",
+    "expect": "teacher.paper-review-reselect"
+  },
+  {
+    "q": "找不到开始评讲",
+    "role": "teacher",
+    "expect": "teacher.paper-review-cannot-start"
+  },
+  {
+    "q": "评讲开关在哪",
+    "role": "admin",
+    "expect": "teacher.paper-review-cannot-start"
+  },
+  {
+    "q": "评讲",
+    "role": "student",
+    "expect": "mode:permission"
   }
 ]

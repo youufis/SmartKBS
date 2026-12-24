@@ -8,8 +8,8 @@
 | guides/*.md | 使用指南：一条回答一个问题，带 feature 外键 |
 | synonyms.json | 同义词组：点名/考勤、组卷/出卷等口语映射 |
 | usage.json | 按功能补“这一页能做什么 / 常用动作 / 前置条件”，不把 catalog 改胖 |
-| golden_set.json | 70 条黄金问题，用于检索回归 |
-| eval_set.json | 75 条按角色写的真实说法，独立于黄金集做回归 |
+| golden_set.json | 77 条黄金问题，用于检索回归 |
+| eval_set.json | 84 条按角色写的真实说法，独立于黄金集做回归 |
 
 ## 加一个功能入口
 

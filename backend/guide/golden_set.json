@@ -348,5 +348,40 @@
     "q": "考试成绩怎么导出",
     "role": "teacher",
     "expect": "summary-export"
+  },
+  {
+    "q": "怎么评讲试卷",
+    "role": "teacher",
+    "expect": "teacher.paper-review-start"
+  },
+  {
+    "q": "我的评讲在哪",
+    "role": "teacher",
+    "expect": "teacher.my-reviews"
+  },
+  {
+    "q": "评讲",
+    "role": "teacher",
+    "expect": "reviews"
+  },
+  {
+    "q": "评讲大屏怎么打开",
+    "role": "teacher",
+    "expect": "teacher.paper-review-present"
+  },
+  {
+    "q": "第二屏怎么用",
+    "role": "teacher",
+    "expect": "teacher.paper-review-presenter"
+  },
+  {
+    "q": "评讲怎么选题",
+    "role": "teacher",
+    "expect": "teacher.paper-review-reselect"
+  },
+  {
+    "q": "讲评稿怎么导出",
+    "role": "teacher",
+    "expect": "teacher.paper-review-export"
   }
 ]

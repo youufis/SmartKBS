@@ -141,6 +141,20 @@
         "title": "看排名",
         "question": "怎么看排名"
       }
+    ],
+    "actions_staff": [
+      {
+        "title": "看成绩",
+        "question": "怎么看成绩"
+      },
+      {
+        "title": "看排名",
+        "question": "怎么看排名"
+      },
+      {
+        "title": "开始评讲",
+        "question": "怎么评讲试卷"
+      }
     ]
   },
   "question-bank": {
@@ -166,6 +180,31 @@
       {
         "title": "导出成绩",
         "question": "怎么导出成绩"
+      }
+    ]
+  },
+  "reviews": {
+    "usage": "我的评讲：集中管理试卷评讲记录，继续评讲、进入评讲大屏，支持筛选、搜索、排序与批量删除。",
+    "actions": [
+      {
+        "title": "开始评讲",
+        "question": "怎么评讲试卷"
+      },
+      {
+        "title": "评讲大屏",
+        "question": "评讲大屏怎么用"
+      },
+      {
+        "title": "第二屏",
+        "question": "第二屏怎么用"
+      },
+      {
+        "title": "导出讲评稿",
+        "question": "讲评稿怎么导出"
+      },
+      {
+        "title": "选题与排序",
+        "question": "评讲怎么选题"
       }
     ]
   },
@@ -248,7 +287,7 @@
     ]
   },
   "config.global": {
-    "usage": "学校名称、登录闸门、日志、插件等全局参数。",
+    "usage": "学校名称、登录闸门、日志、插件、试卷评讲开关等全局参数。",
     "actions": [
       {
         "title": "学校名称",
@@ -261,6 +300,10 @@
       {
         "title": "清理缓存",
         "question": "怎么清理缓存"
+      },
+      {
+        "title": "评讲开关",
+        "question": "评讲开关在哪"
       }
     ]
   },
@@ -402,6 +445,20 @@
       {
         "title": "错题巩固",
         "question": "错题怎么复习"
+      }
+    ],
+    "actions_staff": [
+      {
+        "title": "开始练习",
+        "question": "怎么刷题"
+      },
+      {
+        "title": "错题巩固",
+        "question": "错题怎么复习"
+      },
+      {
+        "title": "开始评讲",
+        "question": "怎么评讲试卷"
       }
     ]
   },
@@ -647,6 +704,35 @@
       {
         "title": "启用技能",
         "question": "怎么配置技能与场景"
+      }
+    ]
+  },
+  "interaction": {
+    "usage": "课堂随堂测验：题库选题、学生实时作答、主观题 AI 批改与人工改判。",
+    "actions": [
+      {
+        "title": "发起测验",
+        "question": "随堂测验怎么发起"
+      },
+      {
+        "title": "开始评讲",
+        "question": "怎么评讲试卷"
+      }
+    ],
+    "actions_student": [
+      {
+        "title": "参加测验",
+        "question": "怎么参加随堂测验"
+      }
+    ],
+    "actions_staff": [
+      {
+        "title": "发起测验",
+        "question": "随堂测验怎么发起"
+      },
+      {
+        "title": "开始评讲",
+        "question": "怎么评讲试卷"
       }
     ]
   }

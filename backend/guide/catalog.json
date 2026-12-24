@@ -2520,6 +2520,46 @@
       ]
     },
     {
+      "id": "reviews",
+      "path": "/reviews",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "学情分析与激励",
+      "title": "我的评讲",
+      "title_en": "我的评讲",
+      "aliases": [
+        "我的评讲",
+        "评讲",
+        "讲评",
+        "评讲记录",
+        "评讲列表",
+        "我的讲评",
+        "试卷评讲",
+        "试卷讲评",
+        "评讲课",
+        "讲评课",
+        "继续评讲"
+      ],
+      "keywords": [
+        "评讲",
+        "选题",
+        "第二屏",
+        "讲评稿",
+        "大屏"
+      ],
+      "summary": "我的评讲：集中管理试卷评讲记录，继续评讲、进入评讲大屏，支持筛选、搜索、排序与批量删除。",
+      "prerequisites": [],
+      "menu_path": [
+        "学情分析",
+        "我的评讲"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": false
+    },
+    {
       "id": "rollcall",
       "path": "/rollcall",
       "roles": [
@@ -3717,6 +3757,83 @@
       "menu_path_student": [],
       "mobile": true,
       "hidden": true
+    },
+    {
+      "id": "reviews.present",
+      "path": "/review/:reviewId/present",
+      "route": "/review/:reviewId/present",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "学情分析与激励",
+      "title": "评讲大屏",
+      "title_en": "评讲大屏",
+      "aliases": [
+        "评讲大屏",
+        "评讲大屏怎么用",
+        "评讲大屏怎么打开",
+        "大屏讲评",
+        "评讲演示",
+        "开始评讲"
+      ],
+      "keywords": [
+        "评讲",
+        "大屏",
+        "公布答案",
+        "解析",
+        "变式",
+        "标记已讲"
+      ],
+      "summary": "评讲大屏：分步揭示数据、答案、解析与变式，逐题标记已讲并回看总览。",
+      "prerequisites": [],
+      "menu_path": [
+        "学情分析",
+        "我的评讲",
+        "评讲大屏"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": true,
+      "parent": "reviews"
+    },
+    {
+      "id": "reviews.presenter",
+      "path": "/review/:reviewId/presenter",
+      "route": "/review/:reviewId/presenter",
+      "roles": [
+        "teacher",
+        "admin"
+      ],
+      "group": "学情分析与激励",
+      "title": "演讲者视图",
+      "title_en": "演讲者视图",
+      "aliases": [
+        "演讲者视图",
+        "第二屏",
+        "第二屏怎么用",
+        "第二屏演讲者视图",
+        "教师小抄"
+      ],
+      "keywords": [
+        "评讲",
+        "第二屏",
+        "演讲者视图",
+        "小抄",
+        "讲稿",
+        "备注"
+      ],
+      "summary": "演讲者视图（第二屏）：只给教师看的答案、解析、教师备注与讲稿编辑窗口。",
+      "prerequisites": [],
+      "menu_path": [
+        "学情分析",
+        "我的评讲",
+        "演讲者视图"
+      ],
+      "menu_path_student": [],
+      "mobile": false,
+      "hidden": true,
+      "parent": "reviews"
     },
     {
       "id": "whiteboard-room",
