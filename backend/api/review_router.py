@@ -87,6 +87,7 @@ def _ensure_table() -> None:
     try:
         execute_insert_update("CREATE INDEX IF NOT EXISTS idx_pr_source ON paper_reviews(source_type, source_id)")
         execute_insert_update("CREATE INDEX IF NOT EXISTS idx_pr_teacher ON paper_reviews(teacher_username, updated_at)")
+        execute_insert_update("CREATE INDEX IF NOT EXISTS idx_pr_updated ON paper_reviews(updated_at)")
     except Exception:
         pass
     _READY = True
@@ -338,6 +339,69 @@ def _assert_scope_class(user: dict[str, Any], class_scope: str,
         raise HTTPException(status_code=403, detail="评讲班级不在你的任教范围内")
 
 
+# ── 我的评讲：列表分页 / 筛选 / 排序的辅助 ────────────────────────────────
+
+_REVIEW_STATUSES = ("draft", "ready", "live", "done")
+
+#: 排序白名单（值是拼进 ORDER BY 的 SQL 片段，外部传的 sort 只能映射到这里）
+_REVIEW_SORTS: dict[str, str] = {
+    "updated_desc": "updated_at DESC, id DESC",
+    "updated_asc": "updated_at ASC, id ASC",
+    "created_desc": "created_at DESC, id DESC",
+    "created_asc": "created_at ASC, id ASC",
+}
+
+
+def _like_escape(text: str) -> str:
+    """LIKE 关键词里的 % _ \\ 当字面量（配合 SQL 的 ESCAPE '\\'）"""
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _teacher_name_map(usernames: list[str]) -> dict[str, str]:
+    """username -> 显示名（users.name，空则回落 username）；一次 IN 查完，不逐条查"""
+    keys = sorted({str(u) for u in usernames if str(u or "").strip()})
+    if not keys:
+        return {}
+    ph = ",".join("?" for _ in keys)
+    rows = execute_query_dict(
+        f"SELECT username, name FROM users WHERE username IN ({ph})", tuple(keys)) or []
+    out: dict[str, str] = {}
+    for row in rows:
+        uname = str(row["username"])
+        out[uname] = str(row["name"] or "").strip() or uname
+    return out
+
+
+def _review_scope(user: dict[str, Any]) -> tuple[list[str], list[Any]]:
+    """列表与筛选的共同权限条件：教师只看自己创建的，管理员看全部"""
+    if int(user.get("role", 2)) == 0:
+        return ["1=1"], []
+    return ["teacher_username=?"], [user.get("username", "")]
+
+
+def _review_facets(scope_where: list[str], scope_params: list[Any]) -> dict[str, Any]:
+    """筛选下拉的候选值：只按权限范围算，不受当前筛选影响（选项不会越选越少）"""
+    where = " AND ".join(scope_where)
+    subjects = [str(r["subject"]) for r in execute_query_dict(
+        f"SELECT DISTINCT subject FROM paper_reviews WHERE {where} AND IFNULL(subject,'')<>'' "
+        "ORDER BY subject", tuple(scope_params)) or []]
+    grades = [str(r["grade"]) for r in execute_query_dict(
+        f"SELECT DISTINCT grade FROM paper_reviews WHERE {where} AND IFNULL(grade,'')<>'' "
+        "ORDER BY grade", tuple(scope_params)) or []]
+    classes = [str(r["class_scope"]) for r in execute_query_dict(
+        f"SELECT DISTINCT class_scope FROM paper_reviews WHERE {where} "
+        "AND IFNULL(class_scope,'')<>'' ORDER BY class_scope", tuple(scope_params)) or []]
+    trows = execute_query_dict(
+        f"SELECT teacher_username, COUNT(*) AS n FROM paper_reviews WHERE {where} "
+        "GROUP BY teacher_username ORDER BY n DESC, teacher_username",
+        tuple(scope_params)) or []
+    names = _teacher_name_map([str(r["teacher_username"] or "") for r in trows])
+    teachers = [{"username": str(r["teacher_username"] or ""),
+                 "name": names.get(str(r["teacher_username"] or ""), str(r["teacher_username"] or ""))}
+                for r in trows]
+    return {"subjects": subjects, "grades": grades, "classes": classes, "teachers": teachers}
+
+
 # ── 请求模型 ──────────────────────────────────────────────────────────────
 
 class ReviewCreate(BaseModel):
@@ -473,40 +537,113 @@ async def create_review(req: ReviewCreate, request: Request):
     return _payload(_row(int(review_id)))
 
 
+class ReviewBatchDelete(BaseModel):
+    ids: list[Any] = []
+
+
 @router.get("", summary="按来源查已有评讲 / 我的评讲列表")
 async def list_reviews(request: Request, source_type: str = "", source_id: int | None = None,
-                       limit: int = Query(50, ge=1, le=200)):
+                       limit: int = Query(50, ge=1, le=200),
+                       page: int | None = Query(None, ge=1),
+                       page_size: int = Query(12, ge=1, le=48),
+                       q: str = "", status: str = "", subject: str = "", grade: str = "",
+                       class_scope: str = "", teacher: str = "", date_from: str = "",
+                       date_to: str = "", sort: str = "updated_desc"):
+    """我的评讲列表：分页 + 筛选 + 排序。
+
+    - 传 page 走服务端分页（page_size 默认 12、上限 48），total 为当前筛选的命中总数；
+      不传 page 兼容旧调用：按 limit 取前 N 条（入口状态查询等）。
+    - 教师强制只看自己；管理员可看全部，支持 teacher 按教师筛。
+    - 返回 facets（学科 / 年级 / 班级 / 教师的候选值）给前端下拉，只按权限范围算，
+      不受当前筛选影响，免得选了一项后其余选项跟着消失。
+    """
     user = get_current_user(request)
     _ensure_table()
-    role = int(user.get("role", 2))
-    where = ["1=1"]
-    params: list[Any] = []
-    if role != 0:
-        where.append("teacher_username=?")
-        params.append(user.get("username", ""))
+    is_admin = int(user.get("role", 2)) == 0
+    scope_where, scope_params = _review_scope(user)
+    where: list[str] = list(scope_where)
+    params: list[Any] = list(scope_params)
+
     if source_type:
         where.append("source_type=?")
-        params.append(source_type)
+        params.append(source_type.strip().lower())
     if source_id:
         where.append("source_id=?")
         params.append(int(source_id))
-    rows = execute_query_dict(
-        f"""SELECT id, source_type, source_id, class_scope, title, subject, grade,
-                   teacher_username, status, mode, updated_at, items_json
-            FROM paper_reviews WHERE {' AND '.join(where)}
-            ORDER BY updated_at DESC LIMIT ?""",
-        tuple(params + [int(limit)]),
-    )
+    if status:
+        wanted = [s.strip().lower() for s in str(status).split(",")
+                  if s.strip().lower() in _REVIEW_STATUSES]
+        if wanted:
+            where.append(f"status IN ({','.join('?' for _ in wanted)})")
+            params.extend(wanted)
+    if subject:
+        where.append("subject=?")
+        params.append(subject)
+    if grade:
+        where.append("grade=?")
+        params.append(grade)
+    if class_scope:
+        if class_scope == "__none__":          # 「全部班级」那批（class_scope 为空）
+            where.append("IFNULL(class_scope,'')=''")
+        else:
+            where.append("class_scope=?")
+            params.append(class_scope)
+    if teacher and is_admin:
+        where.append("teacher_username=?")
+        params.append(teacher)
+    keyword = (q or "").strip()
+    if keyword:
+        like = f"%{_like_escape(keyword)}%"
+        where.append("(title LIKE ? ESCAPE '\\' OR subject LIKE ? ESCAPE '\\' "
+                     "OR class_scope LIKE ? ESCAPE '\\' OR grade LIKE ? ESCAPE '\\' "
+                     "OR teacher_username LIKE ? ESCAPE '\\' "
+                     "OR teacher_username IN (SELECT username FROM users WHERE name LIKE ? ESCAPE '\\'))")
+        params.extend([like] * 6)
+    if date_from:
+        where.append("updated_at >= ?")
+        start = str(date_from).strip().replace("T", " ")
+        params.append(start if len(start) > 10 else f"{start} 00:00:00")
+    if date_to:
+        where.append("updated_at <= ?")
+        end = str(date_to).strip().replace("T", " ")
+        params.append(end if len(end) > 10 else f"{end} 23:59:59")
+
+    clause = " AND ".join(where)
+    order_sql = _REVIEW_SORTS.get((sort or "").strip(), _REVIEW_SORTS["updated_desc"])
+    total_row = execute_query_one(f"SELECT COUNT(*) AS n FROM paper_reviews WHERE {clause}",
+                                  tuple(params)) or {}
+    total = int(total_row.get("n") or 0)
+
+    select_cols = ("id, source_type, source_id, class_scope, title, subject, grade, "
+                   "teacher_username, status, mode, created_at, started_at, finished_at, "
+                   "updated_at, items_json")
+    if page is not None:
+        page_no, size = int(page), int(page_size)
+        rows = execute_query_dict(
+            f"SELECT {select_cols} FROM paper_reviews WHERE {clause} "
+            f"ORDER BY {order_sql} LIMIT ? OFFSET ?",
+            tuple(params + [size, (page_no - 1) * size]))
+    else:
+        page_no, size = 1, int(limit)
+        rows = execute_query_dict(
+            f"SELECT {select_cols} FROM paper_reviews WHERE {clause} "
+            f"ORDER BY {order_sql} LIMIT ?",
+            tuple(params + [size]))
+
+    names = _teacher_name_map([str(r.get("teacher_username") or "") for r in rows])
     reviews = []
     for row in rows:
         items = _items(row)
+        uname = str(row.get("teacher_username") or "")
         reviews.append({
             **{k: v for k, v in row.items() if k != "items_json"},
             "source_label": SOURCE_LABELS.get(row.get("source_type") or "", row.get("source_type") or ""),
+            "teacher_name": names.get(uname, uname),
             "included_count": sum(1 for item in items if item.get("included")),
             "taught_count": sum(1 for item in items if item.get("included") and item.get("taught_at")),
         })
-    return {"reviews": reviews}
+    return {"reviews": reviews, "total": total, "page": page_no, "page_size": size,
+            "facets": _review_facets(scope_where, scope_params)}
 
 
 @router.get("/{review_id}", summary="评讲详情")
@@ -588,6 +725,56 @@ async def delete_review(review_id: int, request: Request):
     _assert_manage(row, user)
     execute_insert_update("DELETE FROM paper_reviews WHERE id=?", (review_id,))
     return {"message": "已删除"}
+
+
+@router.post("/batch-delete", summary="批量删除评讲（仅创建者或管理员，越权/不存在进 skipped）")
+async def batch_delete_reviews(req: ReviewBatchDelete, request: Request):
+    """一次删多条：逐条校验归属，教师只能删自己的、管理员任意。
+
+    部分成功是常态（勾选里混了别人的或已删的），所以不整单回滚：能删的删掉、
+    其余进 skipped 带原因，由前端提示「已删除 n 条，跳过 m 条」。
+    只删 paper_reviews 行；review_card 的 AI 缓存跨评讲复用，刻意保留。
+    """
+    user = get_current_user(request)
+    is_admin = int(user.get("role", 2)) == 0
+    _ensure_table()
+    ids: list[int] = []
+    seen: set[int] = set()
+    for raw in (req.ids or []):
+        try:
+            rid = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if rid > 0 and rid not in seen:
+            seen.add(rid)
+            ids.append(rid)
+    if not ids:
+        raise HTTPException(status_code=400, detail="请选择要删除的评讲")
+    if len(ids) > 100:
+        raise HTTPException(status_code=400, detail="一次最多删除 100 条评讲")
+
+    ph = ",".join("?" for _ in ids)
+    rows = execute_query_dict(
+        f"SELECT id, teacher_username FROM paper_reviews WHERE id IN ({ph})", tuple(ids)) or []
+    by_id = {int(r["id"]): r for r in rows}
+    deleted_ids: list[int] = []
+    skipped: list[dict[str, Any]] = []
+    for rid in ids:
+        row = by_id.get(rid)
+        if not row:
+            skipped.append({"id": rid, "reason": "not_found"})
+        elif not is_admin and str(row.get("teacher_username") or "") != str(user.get("username") or ""):
+            skipped.append({"id": rid, "reason": "forbidden"})
+        else:
+            deleted_ids.append(rid)
+    if deleted_ids:
+        ph2 = ",".join("?" for _ in deleted_ids)
+        execute_insert_update(
+            f"DELETE FROM paper_reviews WHERE id IN ({ph2})", tuple(deleted_ids))
+    if skipped:
+        logger.info(f"[review] 批量删除部分跳过 user={user.get('username')} "
+                    f"deleted={deleted_ids} skipped={skipped}")
+    return {"deleted": len(deleted_ids), "deleted_ids": deleted_ids, "skipped": skipped}
 
 
 # ── AI 讲评卡 ─────────────────────────────────────────────────────────────

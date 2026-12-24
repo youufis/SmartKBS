@@ -366,7 +366,8 @@ async def self_test() -> dict[str, Any]:
 async def speak_student_name(name: str) -> dict[str, Any]:
     """智能点名：念某位学生的姓名。
 
-    多音姓氏在这里换成同音常用字（只影响合成文本，界面与历史里仍是原姓名）。
+    多音姓氏与人名多音字（如「乾」读 qián）在这里换成同音常用字
+    （只影响合成文本，界面与历史里仍是原姓名）。
     """
     display = str(name or "").strip()
     if not display:
