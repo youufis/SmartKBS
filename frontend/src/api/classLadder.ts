@@ -73,6 +73,9 @@ export interface LadderSession {
   pool: LadderPool
   note: string
   created_at: string
+  /** 发起教师（详情/战报视图带；投屏 /session 接口没有，故可选） */
+  teacher?: string
+  updated_at?: string
 }
 
 export interface LadderQuestion {
@@ -148,6 +151,91 @@ export interface LadderResultItem {
   media_placeholders?: unknown
 }
 
+/** 逐关明细（记录页 / 战报用：在 LadderResultItem 之上多带超时、用时、难度档） */
+export interface LadderRunDetailItem extends LadderResultItem {
+  timeout?: boolean
+  time_spent?: number
+  difficulty?: string
+}
+
+/** 红榜 / 流水行：在 LadderBoardRow 之上多带名次、账号、积分、用时、锦囊（记录页与战报共用） */
+export interface LadderReportBoardRow extends LadderBoardRow {
+  rank?: number
+  /** 所属场次已结束、该局却还停在 playing（老师没结算就关页/换场）→ 展示为「中断」 */
+  is_stale?: boolean
+  student_username?: string
+  points_awarded?: number
+  lifelines_used?: string[]
+  ended_at?: string
+  duration_sec?: number | null
+  answered?: number
+}
+
+/** 一局（带逐关明细） */
+export interface LadderReportRun extends LadderReportBoardRow {
+  run_id: number
+  student: string
+  detail: LadderRunDetailItem[]
+}
+
+/** 一场活动的统计口径（只算终态局：通关 / 答错 / 超时 / 中断） */
+export interface LadderSessionStats {
+  runs: number
+  participants: number
+  best_score: number
+  avg_level: number
+  points_total: number
+  answered: number
+  accuracy: number
+  win: number
+  aborted: number
+  playing: number
+}
+
+/** 一场活动的完整记录（GET /session/{id} 与 /session/report 同构） */
+export interface LadderSessionDetail {
+  session: LadderSession
+  stats: LadderSessionStats
+  board: LadderReportBoardRow[]
+  runs: LadderReportRun[]
+}
+
+/** 活动记录列表的一行（GET /sessions?page=） */
+export interface LadderSessionListItem {
+  session_id: number
+  teacher: string
+  grade: string
+  class: string
+  subject: string
+  topic: string
+  topics: string[]
+  status: string
+  runs: number
+  participants: number
+  best_score: number
+  avg_level: number
+  points_total: number
+  pool_total: number
+  created_at: string
+  updated_at: string
+}
+
+/** 活动记录列表的查询参数 */
+export interface LadderSessionListQuery {
+  page?: number
+  page_size?: number
+  grade?: string
+  class?: string
+  subject?: string
+  status?: string
+  teacher?: string
+  date_from?: string
+  date_to?: string
+  keyword?: string
+  only_with_runs?: number
+  sort?: string
+}
+
 export async function getLadderConfig(): Promise<LadderConfig> {
   const { data } = await apiClient.get('/api/class-ladder/config')
   return data
@@ -200,12 +288,49 @@ export async function buildPoolAsync(
 
 export async function getSessionReport(grade: string, cls: string): Promise<{
   session: LadderSession | null
-  board: LadderBoardRow[]
-  runs: { run_id: number; student: string; status: string; reached_level: number
-          correct_count: number; ladder_score: number; points_awarded: number
-          created_at: string; detail: LadderResultItem[] }[]
+  stats?: LadderSessionStats
+  board: LadderReportBoardRow[]
+  runs: LadderReportRun[]
 }> {
   const { data } = await apiClient.get('/api/class-ladder/session/report', { params: { grade, class: cls } })
+  return data
+}
+
+// ── 活动记录（查看 / 管理）────────────────────────────────────────────────
+
+/** 历史场次列表（服务端分页 + 筛选 + 排序；教师=自己发起的，管理员=全部） */
+export async function getLadderSessions(params: LadderSessionListQuery = {}): Promise<{
+  total: number; page?: number; page_size?: number; sessions: LadderSessionListItem[]
+}> {
+  const { data } = await apiClient.get('/api/class-ladder/sessions', { params })
+  return data
+}
+
+/** 一场活动的完整记录（摘要 + 统计 + 红榜 + 每局逐关）；admin 或场次属主可读 */
+export async function getLadderSessionDetail(sessionId: number): Promise<LadderSessionDetail> {
+  const { data } = await apiClient.get(`/api/class-ladder/session/${sessionId}`)
+  return data
+}
+
+/** 删除一场记录（连同题池、局与抽人台账；已发放的课堂积分不撤回） */
+export async function deleteLadderSession(sessionId: number): Promise<{
+  success: boolean; deleted?: { runs: number; pool: number }
+}> {
+  const { data } = await apiClient.delete(`/api/class-ladder/session/${sessionId}`)
+  return data
+}
+
+/** 批量删除场次记录（多选；连同题池、局与抽人台账；已发课堂积分不撤回） */
+export async function batchDeleteLadderSessions(sessionIds: number[]): Promise<{
+  success: boolean; deleted?: { sessions: number; runs: number; pool: number }
+}> {
+  const { data } = await apiClient.post('/api/class-ladder/sessions/batch-delete', { session_ids: sessionIds })
+  return data
+}
+
+/** 清理中断局：把这一场里还停在 playing 的局标为 aborted（不结算、不补分） */
+export async function abortStaleRuns(sessionId: number): Promise<{ success: boolean; aborted: number }> {
+  const { data } = await apiClient.post(`/api/class-ladder/session/${sessionId}/abort-stale`, {})
   return data
 }
 

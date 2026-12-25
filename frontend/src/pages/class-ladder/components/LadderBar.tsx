@@ -1,5 +1,5 @@
 import { Button, Tooltip } from 'antd'
-import { FullscreenExitOutlined, FullscreenOutlined } from '@ant-design/icons'
+import { FullscreenExitOutlined, FullscreenOutlined, HistoryOutlined } from '@ant-design/icons'
 import { useTranslation } from 'react-i18next'
 import type { LadderSession, LadderRun as LadderRunT } from '../../../api/classLadder'
 import type { SpeechFailure } from '../../../hooks/useNameSpeech'
@@ -25,6 +25,8 @@ interface Props {
   covered?: { done: number; total: number } | null
   fs: boolean
   onToggleFs: () => void
+  /** 打开「历史活动记录」抽屉（挂在课堂闯关页内，不单独占导航） */
+  onOpenRecords: () => void
 }
 
 /** 顶部条：标题 / 本题作答（含念名失败重试）/ 场次与关卡 chip / 锦囊 / 倒计时环 / 全屏 */
@@ -58,6 +60,11 @@ export default function LadderBar(p: Props) {
       {run && <div className="cl-chip">{t('levelOf', { n: p.curLevel || run.reached_level, total: p.maxLevels })}</div>}
       {run && <div className="cl-chip gold">{t('totalScore')} {run.ladder_score}</div>}
       <div className="cl-spacer" />
+      <Tooltip title={t('recordsEntryTip')}>
+        <Button size="small" icon={<HistoryOutlined />} onClick={p.onOpenRecords}>
+          {t('recordsEntry')}
+        </Button>
+      </Tooltip>
       {run?.status === 'playing' && (
         <div className="cl-lfs">
           {p.lifelines.map((lf) => {

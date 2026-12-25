@@ -11,6 +11,7 @@ import {
   LoginOutlined, StopOutlined, SoundOutlined, MutedOutlined, RobotOutlined,
 } from '@ant-design/icons'
 import { useTranslation } from 'react-i18next'
+import { useNavigate } from 'react-router-dom'
 import PageHeader from '../components/PageHeader'
 import AiReportModal from '../components/AiReportModal'
 import { pollAiTaskWithProgress } from '../api/aiTask'
@@ -1673,10 +1674,12 @@ const PICK_RESULT_KEYS: Record<string, string> = {
   lost: 'pickResultLost',
   timeout: 'pickResultTimeout',
   helper: 'pickResultHelper',
+  aborted: 'pickResultAborted',
 }
 
 const PickLedgerManager: React.FC = () => {
   const { t } = useTranslation('interaction')
+  const navigate = useNavigate()
   const user = useAuthStore((s) => s.user)
   const [rows, setRows] = useState<PickLedgerRow[]>([])
   const [total, setTotal] = useState(0)
@@ -1880,7 +1883,11 @@ const PickLedgerManager: React.FC = () => {
             : r.ref_table === 'rollcall_history' ? t('pickActRollcall') : ''
         return (
           <Space size={4}>
-            {r.ref_id ? <Tag>{`${kind} #${r.ref_id}`}</Tag> : <Text type="secondary">-</Text>}
+            {r.ref_id ? (r.ref_table === 'class_ladder_runs'
+              // 课堂闯关：点这枚标签直达「活动记录」那一场的逐关明细（?run_id= 由记录页定位场次）
+              ? <Tooltip title={t('pickRefLadderTip')}><Button type="link" size="small" style={{ padding: 0, height: 'auto' }}
+                  onClick={() => navigate(`/class-ladder?run_id=${r.ref_id}`)}>{`${kind} #${r.ref_id}`}</Button></Tooltip>
+              : <Tag>{`${kind} #${r.ref_id}`}</Tag>) : <Text type="secondary">-</Text>}
             {r.note ? <Text type="secondary" style={{ fontSize: 12 }}>{r.note}</Text> : null}
           </Space>
         )

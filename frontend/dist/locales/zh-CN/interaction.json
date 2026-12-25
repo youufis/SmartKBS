@@ -829,5 +829,7 @@
   "ipDragHint": "拖动调整顺序",
   "ipSortSaved": "测验顺序已保存",
   "ipSortFailed": "测验顺序保存失败",
-  "ipSortDefault": "默认顺序"
+  "ipSortDefault": "默认顺序",
+  "pickResultAborted": "中断",
+  "pickRefLadderTip": "查看这场课堂闯关的逐关记录"
 }

@@ -383,5 +383,20 @@
     "q": "讲评稿怎么导出",
     "role": "teacher",
     "expect": "teacher.paper-review-export"
+  },
+  {
+    "q": "课堂闯关记录在哪看",
+    "role": "teacher",
+    "expect": "class-ladder"
+  },
+  {
+    "q": "怎么删除课堂闯关的活动记录",
+    "role": "teacher",
+    "expect": "class-ladder"
+  },
+  {
+    "q": "课堂闯关的中断局怎么清理",
+    "role": "teacher",
+    "expect": "class-ladder"
   }
 ]

@@ -12,8 +12,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { App, ConfigProvider, Divider } from 'antd'
 import { useTranslation } from 'react-i18next'
+import { useSearchParams } from 'react-router-dom'
 import { useIsMobile } from '../../hooks/useIsMobile'
 import useNameSpeech from '../../hooks/useNameSpeech'
+import { getRun } from '../../api/classLadder'
 import type { LadderSession } from '../../api/classLadder'
 import { SOUND_PREF_KEY } from './constants'
 import { useLadderConfig } from './hooks/useLadderConfig'
@@ -32,6 +34,7 @@ import LadderRecords from './components/LadderRecords'
 import LadderResultOverlay from './components/LadderResultOverlay'
 import LadderLifelineModals from './components/LadderLifelineModals'
 import LadderReportModal from './components/LadderReportModal'
+import LadderRecordsModal from './components/LadderRecordsModal'
 import './ladder.css'
 
 const ClassLadder: React.FC = () => {
@@ -48,6 +51,11 @@ const ClassLadder: React.FC = () => {
 
   /** 开场设置行：开局后自动收起，把舞台让给题目（可随时展开） */
   const [setupOpen, setSetupOpen] = useState(true)
+  // 历史活动记录弹窗（挂在页内，不单独占导航）+ 深链：?session_id= 直接开详情；?run_id=（抽人台账下钻）先定位场次
+  const [sp, setSp] = useSearchParams()
+  const [recordsOpen, setRecordsOpen] = useState(false)
+  const [recordsSessionId, setRecordsSessionId] = useState<number | null>(null)
+  const [recordsRunId, setRecordsRunId] = useState<number | null>(null)
   const [soundOn, setSoundOn] = useState(() => localStorage.getItem(SOUND_PREF_KEY) !== '0')
 
   // 换场/结束场次要清对局，但 run 在 setup 之后初始化 —— 用 ref 桥接
@@ -74,6 +82,27 @@ const ClassLadder: React.FC = () => {
     onRunStarted: () => setSetupOpen(false),
   })
   useEffect(() => { resetRunRef.current = run.resetRun }, [run.resetRun])
+
+  useEffect(() => {
+    const sid = Number(sp.get('session_id') || 0)
+    const rid = Number(sp.get('run_id') || 0)
+    if (sid > 0) { setRecordsOpen(true); setRecordsSessionId(sid); setRecordsRunId(null); return }
+    if (rid > 0) {
+      let alive = true
+      getRun(rid).then(({ run }) => {
+        if (!alive || !run?.session_id) return
+        setRecordsOpen(true); setRecordsSessionId(run.session_id); setRecordsRunId(rid)
+      }).catch(() => { /* 该局可能已被删：留在投屏页即可 */ })
+      return () => { alive = false }
+    }
+  }, [sp])
+
+  const closeRecords = () => {
+    setRecordsOpen(false)
+    setRecordsSessionId(null)
+    setRecordsRunId(null)
+    if (sp.get('session_id') || sp.get('run_id')) setSp({}, { replace: true })
+  }
 
   // 声音总开关可用性：音效总闸开着 或 语音合成可用（任一可用就能控制）
   const soundAvailable = Boolean(config?.sound_enabled) || setup.ttsEnabled
@@ -105,7 +134,7 @@ const ClassLadder: React.FC = () => {
             lifelines={activeLifelines} onLifeline={(tp) => void run.doLifeline(tp)}
             busy={run.busy} remaining={run.remaining}
             paused={run.timerPaused} covered={run.covered}
-            fs={fs} onToggleFs={toggleFs}
+            fs={fs} onToggleFs={toggleFs} onOpenRecords={() => setRecordsOpen(true)}
           />
 
           <LadderSetupBar
@@ -162,6 +191,13 @@ const ClassLadder: React.FC = () => {
         />
 
         <LadderReportModal report={setup.report} onClose={() => setup.clearReport()} />
+
+        <LadderRecordsModal
+          open={recordsOpen}
+          sessionId={recordsSessionId}
+          focusRunId={recordsRunId}
+          onClose={closeRecords}
+        />
       </div>
     </ConfigProvider>
   )

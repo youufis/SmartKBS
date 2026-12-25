@@ -829,5 +829,7 @@
   "ipDragHint": "Drag to reorder",
   "ipSortSaved": "Quiz order saved",
   "ipSortFailed": "Failed to save quiz order",
-  "ipSortDefault": "Default order"
+  "ipSortDefault": "Default order",
+  "pickResultAborted": "Aborted",
+  "pickRefLadderTip": "Open this Class Ladder run in the records page"
 }

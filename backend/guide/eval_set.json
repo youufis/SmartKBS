@@ -418,5 +418,20 @@
     "q": "评讲",
     "role": "student",
     "expect": "mode:permission"
+  },
+  {
+    "q": "课堂闯关的历史记录在哪里",
+    "role": "teacher",
+    "expect": "class-ladder"
+  },
+  {
+    "q": "怎么批量删除课堂闯关记录",
+    "role": "teacher",
+    "expect": "class-ladder"
+  },
+  {
+    "q": "课堂闯关的红榜和逐关明细在哪回看",
+    "role": "teacher",
+    "expect": "class-ladder"
   }
 ]

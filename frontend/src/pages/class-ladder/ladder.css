@@ -236,4 +236,6 @@ body.cl-fs .cl-root{border-radius:12px}
 .cl-ovreview-row{display:flex;flex-wrap:wrap;gap:8px;align-items:baseline;padding:6px 2px;border-bottom:1px dashed rgba(128,128,128,.35);}
 .cl-ovreview-row .exp{width:100%;color:var(--cl-ink-dim);font-size:13px;}
 .cl-report-detail{max-height:320px;overflow:auto;}
+/* 活动记录页（不在 .cl-root 里）：给共用明细组件补上它用到的色值变量 */
+.cl-records-scope{--cl-ok:#2f9e44;--cl-bad:#e03131;--cl-ink:#1b2440;--cl-ink-dim:var(--text-secondary,#5c6b8a);}
 .cl-btn.dangerish{background:rgba(255,107,107,.16);border:1px solid rgba(255,107,107,.55);color:inherit;}

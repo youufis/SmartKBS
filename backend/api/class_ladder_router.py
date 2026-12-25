@@ -28,7 +28,7 @@ import time
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 
 from backend.api.dependencies import get_current_user
 from backend.auth import ROLE_ADMIN
@@ -968,30 +968,152 @@ async def end_session(request: Request):
     return {"success": True, "session_id": session["id"]}
 
 
-@router.get("/sessions", summary="历史场次（教师的；管理员看全部）")
-async def list_sessions(request: Request, limit: int = 50):
+#: 终态局（参与「最高分 / 平均到达关卡 / 发放积分」等统计口径）—— 进行中(playing)、中断(aborted) 不算
+_FINAL_RUN_STATUS = ("win", "lost", "timeout")
+
+
+def _session_list_item(r: dict) -> dict:
+    """历史场次列表的一行（老字段名一个不改，只新增）。"""
+    return {
+        "session_id": r.get("id"),
+        "teacher": r.get("teacher_username") or "",
+        "grade": r.get("grade") or "",
+        "class": r.get("class_name") or "",
+        "subject": r.get("subject") or "",
+        "topic": r.get("topic") or "",
+        "topics": _topics_of(r),
+        "status": r.get("status") or "",
+        "runs": int(r.get("runs") or 0),
+        "participants": int(r.get("participants") or 0),
+        "best_score": int(r.get("best_score") or 0),
+        "avg_level": round(float(r.get("avg_level") or 0), 2),
+        "points_total": int(r.get("points_total") or 0),
+        "pool_total": int(r.get("pool_total") or 0),
+        "created_at": r.get("created_at") or "",
+        "updated_at": r.get("updated_at") or "",
+    }
+
+
+@router.get("/sessions", summary="历史场次列表（分页/筛选/排序；教师的看自己，管理员看全部）")
+async def list_sessions(
+    request: Request,
+    limit: int = 0,
+    page: int = 0,
+    page_size: int = 20,
+    grade: str = "",
+    cls: str = Query("", alias="class"),
+    subject: str = "",
+    status: str = "",
+    teacher: str = "",
+    date_from: str = "",
+    date_to: str = "",
+    keyword: str = "",
+    only_with_runs: int = 0,
+    sort: str = "time_desc",
+):
+    """课堂闯关 · 活动记录列表（2026-12-25 起）。
+
+    兼容旧口径：不传 page 时按老行为（limit≤200，total = 本页条数）。
+    传 page 时服务端分页，返回 total。聚合改成一条 LEFT JOIN SQL，替掉原来每场一条的 N+1。
+    """
     user = get_current_user(request)
-    limit = max(1, min(int(limit or 50), 200))
-    if user.get("role") == ROLE_ADMIN:
-        rows = execute_query_dict("SELECT * FROM class_ladder_sessions ORDER BY id DESC LIMIT ?", (limit,))
-    else:
-        rows = execute_query_dict(
-            "SELECT * FROM class_ladder_sessions WHERE teacher_username=? ORDER BY id DESC LIMIT ?",
-            (user["username"], limit))
-    out = []
-    for r in rows:
-        agg = execute_query_one(
-            "SELECT COUNT(*) AS runs, COALESCE(MAX(ladder_score),0) AS best, COALESCE(SUM(correct_count),0) AS corr "
-            "FROM class_ladder_runs WHERE session_id=?", (r["id"],)) or {}
-        out.append({
-            "session_id": r["id"], "teacher": r.get("teacher_username") or "",
-            "grade": r.get("grade") or "", "class": r.get("class_name") or "",
-            "subject": r.get("subject") or "", "topic": r.get("topic") or "",
-            "status": r.get("status") or "",
-            "runs": int(agg.get("runs") or 0), "best_score": int(agg.get("best") or 0),
-            "created_at": r.get("created_at") or "",
-        })
-    return {"sessions": out, "total": len(out)}
+    is_admin = user.get("role") == ROLE_ADMIN
+
+    where = ["1=1"]
+    params: list[Any] = []
+    if not is_admin:
+        # 教师只能看自己发起的场次（与删除权限同口径）；teacher 过滤只对管理员生效
+        where.append("s.teacher_username=?")
+        params.append(user["username"])
+    elif teacher:
+        where.append("s.teacher_username=?")
+        params.append(teacher)
+    if grade:
+        where.append("s.grade=?")
+        params.append(grade)
+    if cls:
+        where.append("s.class_name=?")
+        params.append(cls)
+    if subject:
+        where.append("s.subject LIKE ?")
+        params.append(f"%{subject}%")
+    if status in ("ready", "ended"):
+        where.append("s.status=?")
+        params.append(status)
+    if date_from:
+        where.append("s.created_at>=?")
+        params.append(f"{str(date_from)[:10]} 00:00:00")
+    if date_to:
+        where.append("s.created_at<=?")
+        params.append(f"{str(date_to)[:10]} 23:59:59")
+    if keyword:
+        like = f"%{keyword}%"
+        where.append("(s.topic LIKE ? OR s.subject LIKE ? OR s.class_name LIKE ? OR s.teacher_username LIKE ?"
+                     " OR IFNULL(s.topics,'') LIKE ?)")
+        params.extend([like, like, like, like, like])
+    if only_with_runs:
+        where.append("EXISTS (SELECT 1 FROM class_ladder_runs r WHERE r.session_id = s.id)")
+    where_sql = " AND ".join(where)
+
+    order_sql = {
+        "score_desc": "best_score DESC, s.id DESC",
+        "runs_desc": "runs DESC, s.id DESC",
+    }.get(str(sort or ""), "s.id DESC")
+
+    final_in = "','".join(_FINAL_RUN_STATUS)
+    agg_sql = (
+        "SELECT s.id, s.teacher_username, s.grade, s.class_name, s.subject, s.topic, s.topics, "
+        "s.status, s.created_at, s.updated_at, "
+        "COALESCE(a.runs, 0) AS runs, COALESCE(a.participants, 0) AS participants, "
+        "COALESCE(a.best_score, 0) AS best_score, COALESCE(a.avg_level, 0) AS avg_level, "
+        "COALESCE(a.points_total, 0) AS points_total, COALESCE(p.pool_total, 0) AS pool_total "
+        "FROM class_ladder_sessions s "
+        "LEFT JOIN ("
+        "  SELECT session_id, COUNT(*) AS runs, "
+        "   COUNT(DISTINCT CASE WHEN IFNULL(student_username,'')<>'' THEN student_username "
+        "                       ELSE 'NAME:' || IFNULL(student_name,'') END) AS participants, "
+        f"   COALESCE(MAX(CASE WHEN status IN ('{final_in}') THEN ladder_score END), 0) AS best_score, "
+        f"   COALESCE(AVG(CASE WHEN status IN ('{final_in}') THEN reached_level END), 0) AS avg_level, "
+        f"   COALESCE(SUM(CASE WHEN status IN ('{final_in}') THEN points_awarded END), 0) AS points_total "
+        "  FROM class_ladder_runs GROUP BY session_id"
+        ") a ON a.session_id = s.id "
+        "LEFT JOIN (SELECT session_id, COUNT(*) AS pool_total FROM class_ladder_pool GROUP BY session_id) p "
+        "  ON p.session_id = s.id "
+        f"WHERE {where_sql} ORDER BY {order_sql} LIMIT ? OFFSET ?"
+    )
+
+    if not page:
+        n = max(1, min(int(limit or 50), 200))
+        rows = execute_query_dict(agg_sql, tuple(params) + (n, 0)) or []
+        return {"sessions": [_session_list_item(r) for r in rows], "total": len(rows)}
+
+    page = max(1, int(page))
+    page_size = max(1, min(int(page_size or 20), 100))
+    cnt = execute_query_one(
+        f"SELECT COUNT(*) AS c FROM class_ladder_sessions s WHERE {where_sql}", tuple(params)) or {}
+    total = int(cnt.get("c") or 0)
+    rows = execute_query_dict(agg_sql, tuple(params) + (page_size, (page - 1) * page_size)) or []
+    return {"sessions": [_session_list_item(r) for r in rows], "total": total,
+            "page": page, "page_size": page_size}
+
+
+def _delete_session_rows(session_id: int) -> tuple[int, int]:
+    """删一场的四张表，返回 (局数, 题池数)。
+
+    顺序有讲究：台账要排在删局之前清 —— 它的条件靠子查询 class_ladder_runs 找本场的局，
+    局先没了就一行也匹配不上（与 activity_reset.py 的注释同一条经验）。
+    """
+    runs_n = int((execute_query_one(
+        "SELECT COUNT(*) AS n FROM class_ladder_runs WHERE session_id=?", (session_id,)) or {}).get("n") or 0)
+    pool_n = int((execute_query_one(
+        "SELECT COUNT(*) AS n FROM class_ladder_pool WHERE session_id=?", (session_id,)) or {}).get("n") or 0)
+    execute_insert_update("DELETE FROM class_ladder_pool WHERE session_id=?", (session_id,))
+    execute_insert_update(
+        "DELETE FROM pick_ledger WHERE activity='class_ladder' AND ref_table='class_ladder_runs'"
+        " AND ref_id IN (SELECT id FROM class_ladder_runs WHERE session_id=?)", (session_id,))
+    execute_insert_update("DELETE FROM class_ladder_runs WHERE session_id=?", (session_id,))
+    execute_insert_update("DELETE FROM class_ladder_sessions WHERE id=?", (session_id,))
+    return runs_n, pool_n
 
 
 @router.delete("/session/{session_id}", summary="删除一场（连同题池与局）")
@@ -1002,15 +1124,60 @@ async def delete_session(session_id: int, request: Request):
         raise HTTPException(status_code=404, detail="场次不存在")
     if user.get("role") != ROLE_ADMIN and row.get("teacher_username") != user["username"]:
         raise HTTPException(status_code=403, detail="无权删除该场次")
-    execute_insert_update("DELETE FROM class_ladder_pool WHERE session_id=?", (session_id,))
-    # 台账要跟着局走：删场次后抽人记录里不该留下指向不存在局的一行
-    execute_insert_update(
-        "DELETE FROM pick_ledger WHERE activity='class_ladder' AND ref_table='class_ladder_runs'"
-        " AND ref_id IN (SELECT id FROM class_ladder_runs WHERE session_id=?)", (session_id,))
-    execute_insert_update("DELETE FROM class_ladder_runs WHERE session_id=?", (session_id,))
-    execute_insert_update("DELETE FROM class_ladder_sessions WHERE id=?", (session_id,))
-    logger.info(f"[课堂闯关] {user['username']} 删除场次 #{session_id}")
-    return {"success": True}
+    runs_n, pool_n = _delete_session_rows(int(session_id))
+    logger.info(f"[课堂闯关] {user['username']} 删除场次 #{session_id}（{runs_n} 局 / {pool_n} 题池）")
+    # deleted 为 2026-12-25 新增（只增不改）：口径 = 只删记录，已发课堂积分/参与分不撤回
+    return {"success": True, "deleted": {"runs": runs_n, "pool": pool_n}}
+
+
+@router.post("/sessions/batch-delete", summary="批量删除场次记录（连同题池、局与抽人台账；不回退积分）")
+async def batch_delete_sessions(request: Request):
+    """活动记录页多选批量删除。
+
+    · 先把权限一次校验完再动库：非管理员只要选中了别人的场次，整单 403（不留「删了一半」）
+    · 不存在 / 已被别人删掉的 id 跳过（幂等）；一次最多 200 场
+    · 口径与单删一致：只删记录（场次 + 题池 + 局 + 台账行），已发课堂积分 / 参与分不撤回
+    """
+    user = get_current_user(request)
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001 — 非 JSON 请求体给 400，别冒 500
+        raise HTTPException(status_code=400, detail="请选择要删除的场次")
+    raw = body.get("session_ids") if isinstance(body, dict) else None
+    if not isinstance(raw, (list, tuple)):
+        raise HTTPException(status_code=400, detail="请选择要删除的场次")
+    ids: list[int] = []
+    for x in raw:
+        try:
+            v = int(x)
+        except (TypeError, ValueError):
+            continue
+        if v > 0 and v not in ids:
+            ids.append(v)
+    if not ids:
+        raise HTTPException(status_code=400, detail="请选择要删除的场次")
+    if len(ids) > 200:
+        raise HTTPException(status_code=400, detail="一次最多删除 200 场")
+
+    ph = ",".join("?" for _ in ids)
+    rows = execute_query_dict(
+        f"SELECT id, teacher_username FROM class_ladder_sessions WHERE id IN ({ph})", tuple(ids)) or []
+    found = {int(r["id"]): r for r in rows}
+    if user.get("role") != ROLE_ADMIN:
+        for r in rows:
+            if r.get("teacher_username") != user.get("username"):
+                raise HTTPException(status_code=403, detail="无权删除所选场次")
+
+    runs_total = pool_total = 0
+    for sid in ids:
+        if sid in found:
+            r_n, p_n = _delete_session_rows(sid)
+            runs_total += r_n
+            pool_total += p_n
+    deleted = len(found)
+    if deleted:
+        logger.info(f"[课堂闯关] {user['username']} 批量删除 {deleted} 场（{runs_total} 局 / {pool_total} 题池）ids={ids}")
+    return {"success": True, "deleted": {"sessions": deleted, "runs": runs_total, "pool": pool_total}}
 
 
 @router.post("/run", summary="开新一局（抽人 + 取 15 题）")
@@ -1254,27 +1421,134 @@ async def use_lifeline(run_id: int, request: Request):
     return result
 
 
-@router.get("/run/{run_id}/result", summary="本局结算（逐关明细 + 解析复盘）")
-async def run_result(run_id: int, request: Request):
-    user = get_current_user(request)
-    run, session = _run_and_session(run_id, user)
-    if run.get("status") == "playing":
-        raise HTTPException(status_code=400, detail="本局尚未结束")
+# ── 活动记录（2026-12-25）：一场 = 摘要 + 统计 + 红榜 + 每局逐关 ──
+
+
+def _duration_sec(start: Any, end: Any) -> int | None:
+    """单局用时（秒）= ended_at - created_at；缺一端（进行中）返回 None。"""
+    a, b = str(start or "").strip(), str(end or "").strip()
+    if not a or not b:
+        return None
+    try:
+        t0 = datetime.strptime(a[:19], "%Y-%m-%d %H:%M:%S")
+        t1 = datetime.strptime(b[:19], "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
+    return max(0, int((t1 - t0).total_seconds()))
+
+
+def _build_run_detail(run: dict) -> list[dict]:
+    """一局的逐关明细。单局结算接口 / 本场战报 / 场次记录详情共用这一份，口径只有一处。"""
     snaps = {int(s.get("level") or 0): s for s in _decode(run.get("questions"), [])}
     detail = []
     for a in _decode(run.get("answers"), []):
-        s = snaps.get(int(a.get("level") or 0), {})
+        lv = int(a.get("level") or 0)
+        s = snaps.get(lv, {})
         detail.append({
             "level": a.get("level"), "correct": bool(a.get("correct")),
+            "timeout": bool(a.get("timeout")),
             "selected": a.get("selected") or "", "correct_answer": a.get("correct_answer") or "",
             "score": int(a.get("score") or 0), "lifeline": a.get("lifeline") or [],
+            "time_spent": a.get("time_spent") or 0,
+            "difficulty": _difficulty_of_level(lv) if lv else "",
             "question": s.get("question_text") or "", "options": s.get("options") or [],
             "explanation": s.get("explanation") or "", "source": s.get("source") or "",
             "svg_content": s.get("svg_content") or "", "has_svg": int(s.get("has_svg") or 0),
             "media_files": s.get("media_files") or "",
             "media_placeholders": s.get("media_placeholders") or "",
         })
-    return {"run": _run_public(run, session, with_question=False), "detail": detail}
+    return detail
+
+
+def _run_brief(run: dict) -> dict:
+    """一局在记录页的摘要行（红榜 + 每局明细共用；红榜行沿用老字段名 student_name/id）。"""
+    status = run.get("status") or "playing"
+    answers = _decode(run.get("answers"), [])
+    running = sum(int(a.get("score") or 0) for a in answers if a.get("correct"))
+    finalized = status in _FINAL_RUN_STATUS          # 已结算：读库里的分；否则读当前累计分
+    return {
+        "id": int(run.get("id") or 0),
+        "run_id": int(run.get("id") or 0),
+        "student_name": run.get("student_name") or "",
+        "student": run.get("student_name") or "",
+        "student_username": run.get("student_username") or "",
+        "status": status,
+        "reached_level": int(run.get("reached_level") or 0),
+        "correct_count": int(run.get("correct_count") or 0),
+        "ladder_score": int(run.get("ladder_score") or 0) if finalized else running,
+        "points_awarded": int(run.get("points_awarded") or 0) if finalized else 0,
+        "lifelines_used": _decode(run.get("lifelines_used"), []),
+        "answered": len(answers),
+        "created_at": run.get("created_at") or "",
+        "ended_at": run.get("ended_at") or "",
+        "duration_sec": _duration_sec(run.get("created_at"), run.get("ended_at")),
+    }
+
+
+def _build_session_detail(session: dict, grade: str = "", cls: str = "") -> dict:
+    """一场课堂闯关的全部记录。
+
+    原先只给「在途场次」的 /session/report 也改调这里 —— 结束后的场次走
+    GET /session/{id} 拿到的结构与战报完全一致，记录页与投屏页共用同一套渲染。
+    """
+    sid = int(session["id"])
+    rows = execute_query_dict(
+        "SELECT * FROM class_ladder_runs WHERE session_id=? ORDER BY id ASC", (sid,)) or []
+    briefs = [_run_brief(r) for r in rows]
+    # 场次已结束、可这局还停在 playing：不是「还在进行」，是老师关页/换场没结算的「中断」
+    ended = (session.get("status") or "") != "ready"
+    for b in briefs:
+        b["is_stale"] = bool(ended and b["status"] == "playing")
+
+    runs = []
+    for r, b in zip(rows, briefs):
+        item = dict(b)
+        item["detail"] = _build_run_detail(r)
+        runs.append(item)                                    # 每局明细：按时间先后
+
+    board = []
+    for i, b in enumerate(sorted(briefs, key=lambda x: (-x["ladder_score"], -x["correct_count"], x["run_id"]))):
+        row = dict(b)
+        row["rank"] = i + 1
+        board.append(row)                                    # 红榜：按阶梯分→答对数→先后
+
+    # 与列表 SQL 同一口径：只算已结算局（win/lost/timeout）；中断(aborted)与进行中(playing)不进平均/最高/积分
+    final = [b for b in briefs if b["status"] in _FINAL_RUN_STATUS]
+    answered = correct_n = 0
+    for r in rows:
+        for a in _decode(r.get("answers"), []):
+            answered += 1
+            if a.get("correct"):
+                correct_n += 1
+
+    stats = {
+        "runs": len(briefs),
+        "participants": len({(b["student_username"] or "").strip() or ("NAME:" + b["student_name"].strip())
+                             for b in briefs}),
+        "best_score": max([b["ladder_score"] for b in final], default=0),
+        "avg_level": round(sum(b["reached_level"] for b in final) / len(final), 2) if final else 0,
+        "points_total": sum(b["points_awarded"] for b in final),
+        "answered": answered,
+        "accuracy": round(correct_n / answered, 4) if answered else 0,
+        "win": sum(1 for b in briefs if b["status"] == "win"),
+        "aborted": sum(1 for b in briefs if b["status"] == "aborted"),
+        "playing": sum(1 for b in briefs if b["status"] == "playing"),
+    }
+    session_view = _session_dict(session, grade or (session.get("grade") or ""),
+                                 cls or (session.get("class_name") or ""))
+    # 记录页要展示「谁发起的 / 最后更新时间」：_session_dict 本来是给投屏页用的没带，这里只补在详情视图上
+    session_view["teacher"] = session.get("teacher_username") or ""
+    session_view["updated_at"] = session.get("updated_at") or ""
+    return {"session": session_view, "stats": stats, "board": board, "runs": runs}
+
+
+@router.get("/run/{run_id}/result", summary="本局结算（逐关明细 + 解析复盘）")
+async def run_result(run_id: int, request: Request):
+    user = get_current_user(request)
+    run, session = _run_and_session(run_id, user)
+    if run.get("status") == "playing":
+        raise HTTPException(status_code=400, detail="本局尚未结束")
+    return {"run": _run_public(run, session, with_question=False), "detail": _build_run_detail(run)}
 
 
 @router.get("/board", summary="本场红榜")
@@ -1354,29 +1628,51 @@ async def session_report(request: Request):
     teacher, grade, cls = _scope_from_request(request, user, dict(request.query_params))
     session = _load_active_session(teacher, grade, cls)
     if not session:
-        return {"session": None, "board": [], "runs": []}
+        return {"session": None, "stats": {}, "board": [], "runs": []}
+    return _build_session_detail(session, grade, cls)
+
+
+# ⚠ 下面这两个「带 {session_id}」的 GET/POST 必须留在 /session/report、/session/pool 之后：
+#   FastAPI 按注册顺序匹配，先注册的静态段优先 —— 放到前面的话 "report" 会被当成 session_id。
+@router.get("/session/{session_id}", summary="一场闯关的完整记录（摘要 + 统计 + 红榜 + 每局逐关）")
+async def session_detail(session_id: int, request: Request):
+    """活动记录页按场次 id 回看：教师只看自己发的，管理员看全部。"""
+    user = get_current_user(request)
+    session = execute_query_one("SELECT * FROM class_ladder_sessions WHERE id=?", (int(session_id),))
+    if not session:
+        raise HTTPException(status_code=404, detail="场次不存在")
+    if user.get("role") != ROLE_ADMIN and session.get("teacher_username") != user.get("username"):
+        raise HTTPException(status_code=403, detail="无权查看该场次")
+    return _build_session_detail(session)
+
+
+@router.post("/session/{session_id}/abort-stale", summary="清理中断局（在途局标为 aborted，不补分）")
+async def abort_stale_runs(session_id: int, request: Request):
+    """把这一场里还停在 playing 的局收尾成 aborted。
+
+    实测库里大量「老师关页/直接开下一场没结算」的僵尸局（26/69）。这里**只改状态、不结算**：
+    不调 _settle_run → 不补发课堂积分、不写错题本、不动 activity_rewards；同时把抽人台账里
+    对应的 pending 行改成 aborted，台账不再挂着「待作答」。
+    """
+    user = get_current_user(request)
+    session = execute_query_one("SELECT * FROM class_ladder_sessions WHERE id=?", (int(session_id),))
+    if not session:
+        raise HTTPException(status_code=404, detail="场次不存在")
+    if user.get("role") != ROLE_ADMIN and session.get("teacher_username") != user.get("username"):
+        raise HTTPException(status_code=403, detail="无权操作该场次")
     rows = execute_query_dict(
-        "SELECT * FROM class_ladder_runs WHERE session_id=? ORDER BY ladder_score DESC, id ASC",
-        (session["id"],))
-    runs = []
-    for r in rows:
-        answers = _decode(r.get("answers"), [])
-        snaps = {int(s.get("level") or 0): s for s in _decode(r.get("questions"), [])}
-        detail = []
-        for a in answers:
-            s = snaps.get(int(a.get("level") or 0), {})
-            detail.append({
-                "level": a.get("level"), "correct": bool(a.get("correct")),
-                "timeout": bool(a.get("timeout")), "selected": a.get("selected") or "",
-                "correct_answer": a.get("correct_answer") or "", "score": int(a.get("score") or 0),
-                "lifeline": a.get("lifeline") or [], "question": s.get("question_text") or "",
-            })
-        runs.append({
-            "run_id": r["id"], "student": r.get("student_name") or "",
-            "status": r.get("status") or "", "reached_level": int(r.get("reached_level") or 0),
-            "correct_count": int(r.get("correct_count") or 0),
-            "ladder_score": int(r.get("ladder_score") or 0),
-            "points_awarded": int(r.get("points_awarded") or 0),
-            "created_at": r.get("created_at") or "", "detail": detail,
-        })
-    return {"session": _session_dict(session, grade, cls), "board": rows, "runs": runs}
+        "SELECT id FROM class_ladder_runs WHERE session_id=? AND status='playing'", (int(session_id),)) or []
+    ids = [int(r["id"]) for r in rows]
+    if ids:
+        now = _now()
+        for rid in ids:
+            execute_insert_update(
+                "UPDATE class_ladder_runs SET status='aborted', ended_at=? WHERE id=? AND status='playing'",
+                (now, rid))
+        ph = ",".join("?" for _ in ids)
+        # 只动 pending 行：同一局上还可能有「请军师」的 helper 行（use_lifeline 里当场定性），别被顺手改掉
+        execute_insert_update(
+            "UPDATE pick_ledger SET result='aborted' WHERE activity='class_ladder'"
+            f" AND ref_table='class_ladder_runs' AND result='pending' AND ref_id IN ({ph})", tuple(ids))
+        logger.info(f"[课堂闯关] {user['username']} 清理中断局：场次 #{session_id} 共 {len(ids)} 局")
+    return {"success": True, "aborted": len(ids)}
