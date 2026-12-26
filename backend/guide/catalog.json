@@ -382,6 +382,44 @@
       "hidden": false
     },
     {
+      "id": "class-live",
+      "path": "/class-live",
+      "roles": [
+        "student"
+      ],
+      "group": "课堂活动",
+      "title": "课堂实况",
+      "title_en": "Class Live",
+      "aliases": [
+        "课堂实况",
+        "课堂直播",
+        "课堂实况直播",
+        "实况",
+        "看课堂实况",
+        "同步观看",
+        "学生端观看",
+        "课堂实况在哪"
+      ],
+      "keywords": [
+        "课堂实况",
+        "只读",
+        "同步观看",
+        "课堂抽问",
+        "课堂闯关",
+        "智能点名",
+        "教师评讲"
+      ],
+      "summary": "学生端只读观看：老师在课堂抽问 / 课堂闯关 / 智能点名 / 教师评讲开启「同步学生端观看」并真正开始后，同班学生可在本页实时观看，下课或断网自动下线。",
+      "prerequisites": [],
+      "menu_path": [],
+      "menu_path_student": [
+        "互动课堂",
+        "课堂实况"
+      ],
+      "mobile": true,
+      "hidden": false
+    },
+    {
       "id": "class-question",
       "path": "/class-question",
       "roles": [

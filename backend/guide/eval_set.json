@@ -433,5 +433,20 @@
     "q": "课堂闯关的红榜和逐关明细在哪回看",
     "role": "teacher",
     "expect": "class-ladder"
+  },
+  {
+    "q": "学生怎么看课堂实况",
+    "role": "student",
+    "expect": "student.class-live"
+  },
+  {
+    "q": "课堂直播在哪看",
+    "role": "student",
+    "expect": "student.class-live"
+  },
+  {
+    "q": "同步学生端观看怎么开",
+    "role": "teacher",
+    "expect": "teacher.class-live"
   }
 ]

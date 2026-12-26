@@ -398,5 +398,20 @@
     "q": "课堂闯关的中断局怎么清理",
     "role": "teacher",
     "expect": "class-ladder"
+  },
+  {
+    "q": "课堂实况在哪",
+    "role": "student",
+    "expect": "class-live"
+  },
+  {
+    "q": "课堂实况为什么没有画面",
+    "role": "student",
+    "expect": "student.class-live"
+  },
+  {
+    "q": "怎么让学生看课堂实况",
+    "role": "teacher",
+    "expect": "teacher.class-live"
   }
 ]

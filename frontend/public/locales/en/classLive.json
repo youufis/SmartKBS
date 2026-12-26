@@ -5,7 +5,7 @@
   "previewBadge": "Teacher preview · student read-only view",
   "reconnect": "Connection lost, reconnecting automatically…",
   "retry": "Retry now",
-  "previewNeed": "Enable Sync Student View from Class Drill, Class Ladder, or Smart Rollcall, then click Preview Student View.",
+  "previewNeed": "Enable Sync Student View from Class Drill, Class Ladder, Smart Rollcall or the review stage, then click Preview Student View.",
   "notBound": "This account is not assigned to a class, so class live view is unavailable.",
   "noActivityTitle": "No live classroom activity right now",
   "noActivityHint": "Once the teacher enables Sync Student View and actually starts an activity, it will appear here automatically.",

@@ -612,7 +612,7 @@ const ClassQuestionPage: React.FC = () => {
           <Tag color="geekblue" style={{ fontSize: 11 }}>{t('subtitle')}</Tag></Space>}
         extra={
           <Space wrap>
-            {/* 学生端只读观看开关 + 预览（默认关闭，开课时手动点开） */}
+            {/* 学生端只读观看开关 + 预览（默认开启并记住上次选择，真正开始抽问才开播） */}
             <ClassLiveWatchControl
               activity="drill" grade={grade} cls={cls} ready={ready} live={live}
               disabledHint={t('selectGradeClass')}
