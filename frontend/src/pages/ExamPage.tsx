@@ -26,6 +26,8 @@ import { useTranslation } from 'react-i18next'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import FormulaRenderer from '../components/FormulaRenderer'
 import ScopeTag from '../components/ScopeTag'
+import { RosterScopeFilter, RosterScopeNotice, type RosterScopeValue } from '../components/RosterScopeFilter'
+import { getRosterScopeInfo, matchesRosterScope } from '../utils/rosterScope'
 import NarrowTable from '../components/NarrowTable'
 import MediaDisplay from '../components/MediaDisplay'
 import { TYPE_OPTIONS, TYPE_LABELS } from '../constants/questionTypes'
@@ -180,6 +182,11 @@ const ExamPage: React.FC = () => {
   const [resultExam, setResultExam] = useState<ExamInfo | null>(null)
   const [resultData, setResultData] = useState<any>(null)
   const [resultSearch, setResultSearch] = useState('')
+  // 名册内年级/班级筛选（只作用于名册与缺考名单，概览/每题统计仍按整场）
+  const [resultGrade, setResultGrade] = useState('')
+  const [resultClassKey, setResultClassKey] = useState('')
+  const [resultRosterPage, setResultRosterPage] = useState(1)
+  const [resultRosterPageSize, setResultRosterPageSize] = useState(20)
   const [resultLoading, setResultLoading] = useState(false)
   // S-GRADING(P2): 教师手动触发该考试的主观题批改
   const [gradingNow, setGradingNow] = useState(false)
@@ -257,6 +264,7 @@ const ExamPage: React.FC = () => {
         // 「仅看待批改」是教师/管理员的批阅入口，学生列表不受它影响
         pending_grading: !isStudent && pendingOnly ? 1 : undefined,
         scope,
+        // 手动排序优先：sort_order 已调整的按老师拖出的顺序，其余回退到创建时间倒序
         sort: !isStudent ? 'custom' : undefined,
         // 教师端整页拉取：拖动排序需要知道完整顺序，不再分页
         page: isStudent ? page : 1,
@@ -494,6 +502,12 @@ const ExamPage: React.FC = () => {
   const [balancing, setBalancing] = useState(false)
 
   const handleManageQuestions = async (exam: ExamInfo) => {
+    // 列表快照可能已过期：只有草稿可管理题目（后端还会再做一次状态闸）
+    if (exam.status !== 'draft') {
+      message.warning(t('paperLockedWarning'))
+      void loadExams()
+      return
+    }
     setQuestionExam(exam)
     setQuestionModal(true)
     setSelectedQIds([])
@@ -508,6 +522,15 @@ const ExamPage: React.FC = () => {
     setQLoading(true)
     try {
       const detail = await examsApi.getExam(examId)
+      // 打开后、或弹窗操作期间考试被发布/结束：立刻关窗并刷新列表，不进入编辑态
+      if (detail.status !== 'draft') {
+        setQuestionExam(detail)
+        setExamQuestions([])
+        setQuestionModal(false)
+        message.warning(t('paperLockedWarning'))
+        void loadExams()
+        return
+      }
       const questions = detail.questions || []
       setExamQuestions(questions)
       // 目标总分要跟着详情走：智能组卷会改它，用打开弹窗时的列表快照会显示成旧值
@@ -864,6 +887,9 @@ const ExamPage: React.FC = () => {
     setResultTab('overview')
     setResultFilter('all')
     setResultSearch('')
+    setResultGrade('')
+    setResultClassKey('')
+    setResultRosterPage(1)
     setExamAiReport(null)
     setExamAiCached(false)
     resultPollTries.current = 0
@@ -1059,10 +1085,6 @@ const ExamPage: React.FC = () => {
             )}
             {record.status === 'published' && canEdit && (
               <>
-                <Tooltip title={t('manageQuestions')}>
-                  <Button type="link" size="small" icon={<OrderedListOutlined />}
-                    onClick={() => handleManageQuestions(record)} />
-                </Tooltip>
                 <Tooltip title={t('exportPaper')}>
                   <Button type="link" size="small" icon={<FileTextOutlined />}
                     style={{ color: '#1677ff' }}
@@ -2170,18 +2192,35 @@ const ExamPage: React.FC = () => {
             const absent: any[] = resultData.absent || []
             const pendingCount = Number(st.pending_count || 0)
             const passScore = Number(st.pass_score || 60)
-            // 排名：后端已按分数降序返回，这里给一个稳定的名次映射（批改中的名次是临时的）
+            // 排名：后端已按分数降序返回，这里给一个稳定的名次映射（批改中的名次是临时的；筛选不改排名）
             const rankMap = new Map<string, number>()
             attempts.forEach((r: any, i: number) => rankMap.set(r.student_username, i + 1))
+            const scope: RosterScopeValue = { grade: resultGrade, classKey: resultClassKey }
+            // 考试名册拆成「已交 attempts + 缺考 absent」两块，选项必须取并集，
+            // 否则只有缺考学生的班级会从下拉里消失。
+            const allRosterRows = [...attempts, ...absent]
+            const scopedAttempts = attempts.filter((r: any) => matchesRosterScope(r, scope))
+            const scopedAbsent = absent.filter((r: any) => matchesRosterScope(r, scope))
+            const pendingScoped = scopedAttempts.filter((r: any) => !!r.grading_pending).length
+            const failedScoped = scopedAttempts.filter(
+              (r: any) => !r.grading_pending && Number(r.score || 0) < passScore,
+            ).length
             const kw = resultSearch.trim().toLowerCase()
-            const rows = attempts.filter((r: any) => {
-              if (kw && ![r.student_username, r.student_name, r.grade, r.class_name]
-                .some((x: any) => String(x || '').toLowerCase().includes(kw))) return false
+            const matchesKeyword = (r: any) => {
+              if (!kw) return true
+              const info = getRosterScopeInfo(r)
+              return [r.student_username, r.student_name, info.grade, info.classLabel, r.grade, r.class_name]
+                .some((x: any) => String(x || '').toLowerCase().includes(kw))
+            }
+            const rows = scopedAttempts.filter((r: any) => {
+              if (!matchesKeyword(r)) return false
               if (resultFilter === 'pending') return !!r.grading_pending
               if (resultFilter === 'failed') return !r.grading_pending && Number(r.score || 0) < passScore
               if (resultFilter === 'absent') return false
               return true
             })
+            // 搜索同时作用于缺考名单：选「缺考」后按姓名/学号搜不到人，原来是个明显断层。
+            const absentRows = scopedAbsent.filter(matchesKeyword)
             return (
               <>
                 <Tabs activeKey={resultTab} onChange={setResultTab} items={[
@@ -2336,28 +2375,49 @@ const ExamPage: React.FC = () => {
                     children: (
                       <>
                         <Space style={{ marginBottom: 8 }} wrap>
+                          <RosterScopeFilter
+                            rows={allRosterRows}
+                            value={scope}
+                            onChange={(next) => {
+                              setResultGrade(next.grade)
+                              setResultClassKey(next.classKey)
+                              setResultRosterPage(1)
+                            }}
+                          />
                           <Input allowClear size="small" style={{ width: 220 }}
                             placeholder={t('exSearchStudent')} value={resultSearch}
-                            onChange={(e) => setResultSearch(e.target.value)} />
-                          <Radio.Group size="small" value={resultFilter} onChange={(e) => setResultFilter(e.target.value)}>
-                            <Radio.Button value="all">{t('exFilterAll')}</Radio.Button>
-                            <Radio.Button value="pending">{t('exFilterPending')}</Radio.Button>
-                            <Radio.Button value="failed">{t('exFilterFailed')}</Radio.Button>
-                            <Radio.Button value="absent">{t('exFilterAbsent', { count: absent.length })}</Radio.Button>
+                            onChange={(e) => { setResultSearch(e.target.value); setResultRosterPage(1) }} />
+                          <Radio.Group size="small" value={resultFilter}
+                            onChange={(e) => { setResultFilter(e.target.value); setResultRosterPage(1) }}>
+                            <Radio.Button value="all">{t('exFilterAll')} ({scopedAttempts.length})</Radio.Button>
+                            <Radio.Button value="pending">{t('exFilterPending')} ({pendingScoped})</Radio.Button>
+                            <Radio.Button value="failed">{t('exFilterFailed')} ({failedScoped})</Radio.Button>
+                            <Radio.Button value="absent">{t('exFilterAbsent', { count: scopedAbsent.length })}</Radio.Button>
                           </Radio.Group>
                           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                             {t('exTotalStudents', { count: rows.length })}
                           </Typography.Text>
-                          {/* 名册就是这张成绩表：导出明细放这儿，就地下载 */}
+                          {/* 名册就是这张成绩表：导出明细放这儿，就地下载（仍为全量） */}
                           <Tooltip title={t('exportReportTip')}>
                             <Button size="small" icon={<DownloadOutlined />} disabled={!resultExam?.id}
                               onClick={() => void downloadAuthedFile(`/api/export/exam/${resultExam?.id}`, 'exam-report.xlsx')}>{t('exportReport')}</Button>
                           </Tooltip>
                         </Space>
+                        <RosterScopeNotice rows={allRosterRows} value={scope} />
                         <Table
                           dataSource={rows}
                           rowKey="id" size="small"
-                          pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (n: number) => t('exTotalStudents', { count: n }) }}
+                          pagination={{
+                            current: resultRosterPage,
+                            pageSize: resultRosterPageSize,
+                            showSizeChanger: true,
+                            showTotal: (n: number) => t('exTotalStudents', { count: n }),
+                            onChange: (nextPage: number, nextSize: number) => {
+                              const sizeChanged = nextSize !== resultRosterPageSize
+                              setResultRosterPageSize(nextSize)
+                              setResultRosterPage(sizeChanged ? 1 : nextPage)
+                            },
+                          }}
                           columns={[
                             { title: t('exRank'), key: 'rank', width: 56,
                               render: (_: any, r: any) => rankMap.get(r.student_username) ?? '-' },
@@ -2415,12 +2475,13 @@ const ExamPage: React.FC = () => {
                             rowExpandable: () => true,
                           }}
                         />
-                        {absent.length > 0 && (
+                        {absentRows.length > 0 && (
                           <Card size="small" style={{ marginTop: 12 }}
-                            title={<Space><WarningOutlined />{t('exAbsentList', { count: absent.length })}</Space>}>
+                            title={<Space><WarningOutlined />{t('exAbsentList', { count: absentRows.length })}</Space>}>
                             <Table
-                              dataSource={absent} rowKey="student_username" size="small"
-                              pagination={absent.length > 20 ? { pageSize: 20, showSizeChanger: true } : false}
+                              key={`${resultGrade}|${resultClassKey}|${kw}`}
+                              dataSource={absentRows} rowKey="student_username" size="small"
+                              pagination={absentRows.length > 20 ? { pageSize: 20, showSizeChanger: true } : false}
                               columns={[
                                 { title: t('exName'), dataIndex: 'student_name', width: 140, ellipsis: true },
                                 { title: t('exStudentId'), dataIndex: 'student_username', width: 140, ellipsis: true },

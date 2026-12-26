@@ -537,5 +537,10 @@
   "sharedHtmlSubtitle": "老师分享给你的网页，可直接打开预览",
   "resource.trashWithCount": "回收站（{{count}} 项）",
   "resource.trashScopeHtml": "网页",
-  "resource.trashScopeFiles": "文件"
+  "resource.trashScopeFiles": "文件",
+  "rosterAllGrades": "全部年级",
+  "rosterAllClasses": "全部班级",
+  "rosterNoGrade": "未设置年级",
+  "rosterNoClass": "未分班",
+  "rosterScopeNote": "以下名册与状态计数只看 {{name}}（概览与顶部汇总仍为全量）"
 }

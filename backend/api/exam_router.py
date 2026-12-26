@@ -54,6 +54,7 @@ from backend.exam_stats import (
 )
 # 2026-10 走查: 分值分配 / 卷面守卫 / 原子写入统一收敛到 backend/exam_scoring.py
 from backend import exam_scoring
+from backend.sort_order import next_top_sort_order_question_db
 # 2026-10 走查第二批: 选题能力统一收敛到 backend/paper_compose.py（与智能组卷页同一引擎）
 from backend.paper_compose import (
     difficulty_split,
@@ -188,12 +189,14 @@ def _gap_text(gap: float) -> str:
 
 
 def _require_paper_editable(exam: dict[str, Any], action: str) -> dict[str, Any]:
-    """改题/改分前的"有没有人正在作答"守卫，返回影响面供前端二次确认。
+    """改题/改分前的状态与在途答卷守卫，返回影响面供前端二次确认。
 
-    有人在线 → 409 直接拒绝。此时删题会让该题分值从可得分里凭空消失（判分只遍历
-    status='active' 的题），学生满分永久不可达；改分则让已判成绩与现行卷面脱节。
-    没人在线但已有提交 → 放行并返回 submitted_attempts，界面提示"历史成绩不会重算"。
+    先看考试状态：只有草稿允许管理题目；已发布/已结束一律 409。
+    草稿内再挡在线作答（处理历史脏数据），并返回 submitted_attempts 供提示。
     """
+    lock = exam_scoring.paper_edit_lock_detail(exam, action)
+    if lock:
+        raise HTTPException(status_code=409, detail=lock)
     live = exam_scoring.live_attempts(exam)
     if live:
         who = "、".join(str(r.get("student_username") or "") for r in live[:3])
@@ -203,6 +206,16 @@ def _require_paper_editable(exam: dict[str, Any], action: str) -> dict[str, Any]
                    f"请等学生交卷或先结束考试后再改",
         )
     return {"submitted_attempts": exam_scoring.submitted_count(int(exam["id"]))}
+
+
+def _assert_exam_still_draft(exam_id: int, action: str) -> None:
+    """异步组卷/选题在真正写库前复验考试状态，堵住出题期间被发布的竞态。"""
+    latest = execute_query_one("SELECT * FROM exams WHERE id = ?", (exam_id,))
+    if not latest:
+        raise HTTPException(status_code=404, detail="考试不存在")
+    lock = exam_scoring.paper_edit_lock_detail(latest, action)
+    if lock:
+        raise HTTPException(status_code=409, detail=f"{lock}；本次结果未写入")
 
 
 def _paper_preflight(exam: dict[str, Any]) -> list[str]:
@@ -397,6 +410,8 @@ async def create_exam(req: ExamCreate, request: Request):
 
     creator_name = _get_teacher_name(username)
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    # 新建即置顶：比当前最小手动序号再小 1，已有手动排序项相对顺序不变
+    top_sort = next_top_sort_order_question_db("exams")
 
     exam_id = execute_insert(
         """INSERT INTO exams
@@ -404,9 +419,9 @@ async def create_exam(req: ExamCreate, request: Request):
             shuffle_questions, shuffle_options, show_result_immediately,
             max_attempts, start_time, end_time, status,
             creator_username, creator_name, created_at, updated_at,
-            target_scope, target_grade, target_class, target_users)
+            target_scope, target_grade, target_class, target_users, sort_order)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?,
-                   ?, ?, ?, ?)""",
+                   ?, ?, ?, ?, ?)""",
         (
             req.title, req.description, req.subject, req.duration,
             req.total_score, req.pass_score,
@@ -416,6 +431,7 @@ async def create_exam(req: ExamCreate, request: Request):
             req.max_attempts, req.start_time, req.end_time,
             username, creator_name, now, now,
             req.target_scope, req.target_grade, req.target_class, req.target_users,
+            top_sort,
         ),
     )
 
@@ -469,9 +485,10 @@ async def list_exams(
         params.append(f"%{keyword}%")
 
     where = " AND ".join(conditions) if conditions else "1=1"
-    # 手动排序：sort_order 有值的按它排，从没调过顺序的保持"新的在前"（NULL 排后面）
-    exam_order = ("(e.sort_order IS NULL), e.sort_order, e.created_at DESC"
-                  if sort == "custom" else "e.created_at DESC")
+    # custom（教师端默认）：手动排序优先——排过序的按 sort_order，未手动排的按创建时间倒序；
+    # latest（学生端默认）：完全按创建时间倒序。同一秒创建时用自增 id 倒序兜底。
+    exam_order = ("(e.sort_order IS NULL), e.sort_order, e.created_at DESC, e.id DESC"
+                  if sort == "custom" else "e.created_at DESC, e.id DESC")
 
     # ── 学生特殊处理：按班级匹配教师 ──
     if role == 2:
@@ -1564,6 +1581,8 @@ async def auto_select_questions(exam_id: int, req: AutoSelectRequest, request: R
     # 及格线 60 的含义也被一起改掉（实测考试 #17 目标分被推到 108）。
     if float(exam["total_score"] or 0) <= 0:
         raise HTTPException(status_code=400, detail="请先在「编辑考试」里把目标总分设为大于 0 的数")
+    # 智能选题里可能 await AI 补题；等待期间考试可能已被发布/结束，写卷前再验一次
+    _assert_exam_still_draft(exam_id, "自动选题")
     inserted = exam_scoring.insert_paper_questions(
         exam_id, [(int(q["id"]), 0.0) for q in picked])
 
@@ -3660,7 +3679,7 @@ async def ai_compose_exam(exam_id: int, req: AIComposeRequest, request: Request)
         raise HTTPException(status_code=403, detail="无权操作此考试")
 
     # 提交前判得出来的问题一律当场报，别让老师等一个注定失败的任务
-    impact = _require_paper_editable(exam, "AI 组卷")
+    impact = _require_paper_editable(exam, "进行 AI 组卷")
     if float(exam["total_score"] or 0) <= 0:
         raise HTTPException(status_code=400, detail="请先在「编辑考试」里把目标总分设为大于 0 的数")
     from backend.api.chat_router import get_api_keys
@@ -3810,6 +3829,8 @@ async def _run_ai_compose(exam_id: int, req: AIComposeRequest, exam: dict[str, A
     if not selected_questions:
         raise HTTPException(status_code=400, detail=reason or "AI 未能选出合适的题目，请调整条件后重试")
 
+    # AI 组卷是后台任务：模型调用期间老师可能已发布/结束考试，真正入卷前再验状态
+    _assert_exam_still_draft(exam_id, "进行 AI 组卷")
     # 模板路径按模板分值当权重；旧路径仍插 0 分占位，保持原有题型权重配平口径
     inserted = exam_scoring.insert_paper_questions(
         exam_id, _compose_insert_scores(selected_questions, type_configs, bool(provided_configs)))

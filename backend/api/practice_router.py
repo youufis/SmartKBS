@@ -26,6 +26,7 @@ from backend.api.ai_service import call_ai_async
 from backend.utils import extract_json_from_text
 from backend.api.config_router import get_config_value
 from backend.logger import logger
+from backend.sort_order import next_top_sort_order_question_db
 # S-GRADING: 评分/出题 prompt 一律不注入技能(与 _build_generate_prompt 内注释同结论), 故不再 import apply_skills
 from backend.prompts import build_ai_role
 from backend.async_utils import spawn_bg as _spawn_bg
@@ -812,16 +813,18 @@ async def create_session(req: PracticeCreateSession, request: Request):
     source = (req.source or "").strip().lower()
     if source not in ("teacher", "wrong_book"):
         source = "teacher"
+    # 新建即置顶：即使教师此前拖过顺序，新练习也排在最前
+    top_sort = next_top_sort_order_question_db("practice_sessions")
     session_id = execute_insert(
         """INSERT INTO practice_sessions
            (title, knowledge_points, creator_username, subject, question_count,
             total_score, target_grade, target_class, target_students, source, status, created_at, updated_at,
-            target_scope, target_users)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            target_scope, target_users, sort_order)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (req.title.strip(), req.knowledge_points, username, req.subject,
          len(req.question_ids), total, req.target_grade, req.target_class,
          target_students_str, source, status, now, now,
-         (req.target_scope or "").strip(), (req.target_users or "").strip()),
+         (req.target_scope or "").strip(), (req.target_users or "").strip(), top_sort),
     )
 
     for i, qid in enumerate(req.question_ids):
@@ -845,9 +848,9 @@ async def list_teacher_sessions(
     username = user["username"]
     role = user.get("role", 2)
 
-    # 手动排序：sort_order 有值的按它排，没调过的保持"新的在前"（NULL 排后面）
-    order_sql = ("ORDER BY (sort_order IS NULL), sort_order, created_at DESC"
-                 if sort == "custom" else "ORDER BY created_at DESC")
+    # 手动排序优先：sort_order 有值的按它排，没调过的按创建时间倒序（同秒用 id 倒序兜底）
+    order_sql = ("ORDER BY (sort_order IS NULL), sort_order, created_at DESC, id DESC"
+                 if sort == "custom" else "ORDER BY created_at DESC, id DESC")
 
     if role == 0:
         rows = execute_query(f'SELECT * FROM practice_sessions {order_sql}')

@@ -314,6 +314,24 @@ def attempt_deadline(attempt: dict, exam: dict) -> datetime | None:
     return started + timedelta(minutes=dur, seconds=GRACE_SECONDS)
 
 
+def paper_edit_lock_detail(exam: dict[str, Any], action: str) -> str:
+    """非草稿考试禁止改卷的提示；草稿返回空串。
+
+    试卷发布后题目、题序、分值与标准答案都已进入学生作答与成绩口径；
+    已结束卷还承载历史成绩，二者都必须只读。误发布且零答卷时走
+    /unpublish 回到草稿，再开放题目管理。
+    """
+    status = str((exam or {}).get("status") or "").strip()
+    if status == "draft":
+        return ""
+    if status == "published":
+        return (f"考试已发布，试卷已锁定，不能{action}；"
+                "如需修改，请先撤回发布（仅零答卷时可撤回）")
+    if status == "ended":
+        return f"考试已结束，试卷已锁定，不能{action}"
+    return f"当前考试状态不允许{action}，只有草稿状态可以管理题目"
+
+
 def live_attempts(exam: dict, limit: int = 50) -> list[dict[str, Any]]:
     """此刻真有人在作答的答卷（in_progress/grading 且未超时）。
 

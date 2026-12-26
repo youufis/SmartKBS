@@ -1655,12 +1655,13 @@ const TeacherView: React.FC = () => {
                   key: 'roster',
                   label: t('tabRoster'),
                   children: (
-                    <>
-                      <Text strong>{t('submissionStatus', { count: detail.attempts?.length || 0 })}</Text>
-                      <div style={{ marginTop: 8 }}>
-                        <SessionRoster attempts={detail.attempts || []} students={detail.students || []} onShowSheet={openSheet} />
-                      </div>
-                    </>
+                    <SessionRoster
+                      attempts={detail.attempts || []}
+                      students={detail.students || []}
+                      resetKey={detailSid || detail.session?.id || 'practice'}
+                      showSubmissionHeader
+                      onShowSheet={openSheet}
+                    />
                   ),
                 },
               // 只读预览：概览统计与名册为创建者的教学数据，不展示

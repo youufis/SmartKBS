@@ -79,12 +79,6 @@ const InteractionPage: React.FC = () => {
   // 教师端分类：全部 / 进行中 / 已结束；外加按学科筛
   const [quizStatus, setQuizStatus] = useState<'all' | 'draft' | 'active' | 'ended'>('all')
   const [quizSubject, setQuizSubject] = useState('')
-  // 排序方式记在本机：老师选了「手动排序」，下次进页面还按手动顺序看
-  // 默认按教师拖出来的顺序展示（可直接拖动）；排序方式记在本机
-  const [quizSort, setQuizSort] = useState<'newest' | 'oldest' | 'title' | 'manual'>(() => {
-    const saved = localStorage.getItem('smartkbs.quizSort')
-    return saved === 'newest' || saved === 'oldest' || saved === 'title' ? saved : 'manual'
-  })
   const [quizOrderSaving, setQuizOrderSaving] = useState(false)
   const [quizSubmitting, setQuizSubmitting] = useState(false)
   const [quizResult, setQuizResult] = useState<any>(null)
@@ -169,7 +163,7 @@ const InteractionPage: React.FC = () => {
   const loadQuizzes = async () => {
     setQuizLoading(true)
     try {
-      // sort=custom：手动调过顺序的排前面，没调过的仍按创建时间倒序
+      // 与考试/同步练习同一套排序语义：手动顺序优先，未手动排过的按创建时间倒序
       const { data } = await apiClient.get('/api/interaction/quizzes',
         { params: { page_size: 100, sort: 'custom' } })
       setQuizzes(data.quizzes || [])
@@ -645,21 +639,13 @@ const InteractionPage: React.FC = () => {
   const qkw = quizKeyword.trim().toLowerCase()
   // 手动排序模式下所有筛选都无效才有意义（筛选后拖动会打乱"谁排谁前面"）
   const quizFiltersDirty = !!(quizKeyword || quizSubject || quizStatus !== 'all' || quizFilter !== 'all')
-  const visibleQuizzes = [...quizzes]
-    .filter(q => {
-      if (quizFilter !== 'all' && quizStateOf(q) !== quizFilter) return false
-      if (quizStatus !== 'all' && quizLiveOf(q) !== quizStatus) return false
-      if (quizSubject && String(q.subject || '').trim() !== quizSubject) return false
-      if (!qkw) return true
-      return `${q.title || ''} ${q.description || ''}`.toLowerCase().includes(qkw)
-    })
-    .sort((a, b) => quizSort === 'manual'
-      ? 0
-      : quizSort === 'title'
-      ? String(a.title || '').localeCompare(String(b.title || ''), 'zh-Hans-CN')
-      : quizSort === 'oldest'
-      ? String(a.created_at || '').localeCompare(String(b.created_at || ''))
-      : String(b.created_at || '').localeCompare(String(a.created_at || '')))
+  const visibleQuizzes = quizzes.filter(q => {
+    if (quizFilter !== 'all' && quizStateOf(q) !== quizFilter) return false
+    if (quizStatus !== 'all' && quizLiveOf(q) !== quizStatus) return false
+    if (quizSubject && String(q.subject || '').trim() !== quizSubject) return false
+    if (!qkw) return true
+    return `${q.title || ''} ${q.description || ''}`.toLowerCase().includes(qkw)
+  })
 
   // 卡片单独成函数：普通模式（RowList）与手动排序模式（DragSortList）共用同一套渲染
   const renderQuizCard = (quiz: any) => (
@@ -853,18 +839,6 @@ const InteractionPage: React.FC = () => {
                 options={Array.from(new Set(quizzes.map((q: any) => String(q.subject || '').trim()).filter(Boolean)))
                   .sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'))
                   .map((s) => ({ value: s, label: s }))} />
-              <Select value={quizSort} style={{ width: 140 }}
-                onChange={(v) => {
-                  setQuizSort(v)
-                  try { localStorage.setItem('smartkbs.quizSort', v) } catch { /* 隐私模式忽略 */ }
-                  setQuizPage(1)
-                }}
-                options={[
-                  { value: 'manual', label: t('ipSortDefault') },
-                  { value: 'newest', label: t('ipSortNewest') },
-                  { value: 'oldest', label: t('ipSortOldest') },
-                  { value: 'title', label: t('ipSortTitle') },
-                ]} />
               {(quizKeyword || quizSubject || quizFilter !== 'all' || quizStatus !== 'all') && (
                 <Button size="small" onClick={() => {
                   setQuizKeyword(''); setQuizFilter('all'); setQuizStatus('all'); setQuizSubject(''); setQuizPage(1)
@@ -883,24 +857,21 @@ const InteractionPage: React.FC = () => {
                     {t('ipClearFilter')}
                   </Button>
                 </Empty>
-              : quizSort === 'manual' ? (
-              <>
-                {quizFiltersDirty && (
-                  <Alert type="info" showIcon style={{ marginBottom: 8 }} title={t('ipSortManualHint')} />
-                )}
-                <Spin spinning={quizOrderSaving}>
-                  <DragSortList
-                    items={visibleQuizzes}
-                    getId={(q: any) => q.id}
-                    renderItem={renderQuizCard}
-                    onReorder={handleReorderQuizzes}
-                    disabled={quizFiltersDirty || isStudent}
-                    handleHint={t('ipDragHint')}
-                  />
-                </Spin>
-              </>
+              : (!quizFiltersDirty && !isStudent) ? (
+              <Spin spinning={quizOrderSaving}>
+                <DragSortList
+                  items={visibleQuizzes}
+                  getId={(q: any) => q.id}
+                  renderItem={renderQuizCard}
+                  onReorder={handleReorderQuizzes}
+                  handleHint={t('ipDragHint')}
+                />
+              </Spin>
               ) : (
               <>
+                {!isStudent && quizFiltersDirty && (
+                  <Alert type="info" showIcon style={{ marginBottom: 8 }} title={t('ipSortManualHint')} />
+                )}
                 <RowList
                   items={visibleQuizzes.slice((quizPage - 1) * quizPageSize, quizPage * quizPageSize)}
                   split={false}
@@ -1440,6 +1411,7 @@ const InteractionPage: React.FC = () => {
                         // P1-6: 与同步练习共用名册组件 —— 教师第一次能看到"谁没答"
                         <SessionRoster students={quizResultsView.students || []}
                           attempts={quizResultsView.attempts || []}
+                          resetKey={quizResultsId || quizResultsView.quiz?.id || 'quiz'}
                           onShowSheet={(a: any) => void openQuizReview(a.student_username)} />
                       ),
                     },

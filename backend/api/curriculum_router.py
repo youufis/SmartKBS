@@ -37,6 +37,7 @@ from backend.permission_service import (
 )
 from backend.auth import is_admin, is_teacher
 from backend.logger import logger
+from backend.sort_order import next_top_sort_order_question_db
 from backend.ai_budget import budget
 
 from backend.api.chat_router import get_api_keys
@@ -4870,14 +4871,16 @@ async def ai_practice_smart_generate(kp_id: int, request: Request):
 
     # ── 第4步：创建练习任务 + 生成 HTML ──
     title = f"{kp_name} 同步练习"
+    # 新建即置顶：课程自动生成的同步练习也排在教师列表最前，不改已有手动顺序
+    top_sort = next_top_sort_order_question_db("practice_sessions")
     session_id = q_insert(
         """INSERT INTO practice_sessions
            (title, knowledge_points, creator_username, subject, question_count,
-            total_score, target_grade, target_class, target_students, source, status, created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,'smart','active',?,?)""",
+            total_score, target_grade, target_class, target_students, source, status, created_at, updated_at, sort_order)
+           VALUES (?,?,?,?,?,?,?,?,?,'smart','active',?,?,?)""",
         (title, kp_name, username, subject,
          len(all_question_ids), len(all_question_ids) * 10,
-         "", "", "", now, now),
+         "", "", "", now, now, top_sort),
     )
 
     for i, qid in enumerate(all_question_ids):
@@ -5016,14 +5019,16 @@ async def ai_practice_from_bank(kp_id: int, request: Request):
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     subject = kp.get("subject") or kp["course_name"] or ""
     title = f"{kp['name']} 练习"
+    # 新建即置顶：课程自动生成的同步练习也排在教师列表最前，不改已有手动顺序
+    top_sort = next_top_sort_order_question_db("practice_sessions")
     session_id = q_insert(
         """INSERT INTO practice_sessions
            (title, knowledge_points, creator_username, subject, question_count,
-            total_score, target_grade, target_class, target_students, source, status, created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,'bank','active',?,?)""",
+            total_score, target_grade, target_class, target_students, source, status, created_at, updated_at, sort_order)
+           VALUES (?,?,?,?,?,?,?,?,?,'bank','active',?,?,?)""",
         (title, kp["name"], username, subject,
          len(questions), len(questions) * 10,
-         "", "", "", now, now),
+         "", "", "", now, now, top_sort),
     )
 
     # 建立题目关联

@@ -541,5 +541,10 @@
   "sharedHtmlSubtitle": "Pages your teacher shared with you — open and preview directly",
   "resource.trashWithCount": "Recycle bin ({{count}})",
   "resource.trashScopeHtml": "Page",
-  "resource.trashScopeFiles": "File"
+  "resource.trashScopeFiles": "File",
+  "rosterAllGrades": "All grades",
+  "rosterAllClasses": "All classes",
+  "rosterNoGrade": "Unspecified grade",
+  "rosterNoClass": "Unassigned class",
+  "rosterScopeNote": "The roster and status counts below cover {{name}} only (overview and top totals still cover the whole activity)"
 }

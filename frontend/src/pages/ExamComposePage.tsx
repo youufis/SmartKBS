@@ -43,6 +43,11 @@ const ExamComposePage: React.FC = () => {
     try {
       const id = Number(examId)
       const data = await examsApi.getExam(id)
+      if (data.status !== 'draft') {
+        message.warning(t('paperLockedWarning'))
+        navigate('/exam', { replace: true })
+        return
+      }
       setExam(data)
     } catch {
       message.error(t('loadExamFailed'))

@@ -16,6 +16,8 @@ import KnowledgePointSelect, { splitKps, joinKps } from '../components/Knowledge
 import ActivityScopeSelector from '../components/ActivityScopeSelector'
 import ResetActivityButton from '../components/ResetActivityButton'
 import ScopeTag from '../components/ScopeTag'
+import { RosterScopeFilter, RosterScopeNotice, type RosterScopeValue } from '../components/RosterScopeFilter'
+import { matchesRosterScope } from '../utils/rosterScope'
 import CodeWorkspace, { DiffBlock } from '../components/code/CodeWorkspace'
 import TestCaseEditor from '../components/code/TestCaseEditor'
 import { type EditableTestCase } from '../components/code/constants'
@@ -193,6 +195,9 @@ const CodePracticePage: React.FC = () => {
   const [statsData, setStatsData] = useState<any>(null)
   const [statsTab, setStatsTab] = useState('overview')
   const [rosterFilter, setRosterFilter] = useState<'all' | 'unsubmitted' | 'submitted'>('all')
+  const [rosterGrade, setRosterGrade] = useState('')
+  const [rosterClassKey, setRosterClassKey] = useState('')
+  const [rosterPage, setRosterPage] = useState(1)
   const [regrading, setRegrading] = useState(false)
   const [detailCache, setDetailCache] = useState<Record<number, any>>({})
   const [reviewModalOpen, setReviewModalOpen] = useState(false)
@@ -464,13 +469,18 @@ const CodePracticePage: React.FC = () => {
   }
 
   // ── 教师统计 ──
-  const openStats = async (problemId: number, title: string) => {
+  const openStats = async (problemId: number, title: string, resetView = true) => {
     setStatsProblemId(problemId)
     setStatsTitle(title)
-    setStatsData(null)
-    setDetailCache({})
-    setStatsTab('overview')
-    setRosterFilter('all')
+    if (resetView) {
+      setStatsData(null)
+      setDetailCache({})
+      setStatsTab('overview')
+      setRosterFilter('all')
+      setRosterGrade('')
+      setRosterClassKey('')
+      setRosterPage(1)
+    }
     setStatsModalOpen(true)
     setStatsLoading(true)
     try {
@@ -500,7 +510,7 @@ const CodePracticePage: React.FC = () => {
       const { data } = await apiClient.post(`/api/code/problems/${statsProblemId}/regrade`)
       message.success(data?.message || t('regradeDone'))
       // 稍等一两秒再刷新，给后台任务一点落库时间
-      setTimeout(() => { openStats(statsProblemId, statsTitle) }, 1500)
+      setTimeout(() => { openStats(statsProblemId, statsTitle, false) }, 1500)
     } catch (e: any) {
       message.error(e.response?.data?.detail || t('regradeFailed'))
     } finally {
@@ -642,7 +652,10 @@ const CodePracticePage: React.FC = () => {
     )
   }
 
-  const filteredRoster = (statsData?.roster || []).filter((r: any) => {
+  const rosterRows: any[] = statsData?.roster || []
+  const rosterScope: RosterScopeValue = { grade: rosterGrade, classKey: rosterClassKey }
+  const scopedRoster = rosterRows.filter((r: any) => matchesRosterScope(r, rosterScope))
+  const filteredRoster = scopedRoster.filter((r: any) => {
     if (rosterFilter === 'unsubmitted' && r.submitted) return false
     if (rosterFilter === 'submitted' && !r.submitted) return false
     return true
@@ -1025,23 +1038,38 @@ const CodePracticePage: React.FC = () => {
                   label: t('tabRoster'),
                   children: (
                     <div>
-                      <div style={{ marginBottom: 8 }}>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                        <RosterScopeFilter
+                          rows={rosterRows}
+                          value={rosterScope}
+                          onChange={(next) => {
+                            setRosterGrade(next.grade)
+                            setRosterClassKey(next.classKey)
+                            setRosterPage(1)
+                          }}
+                        />
                         <Segmented
                           size="small"
                           value={rosterFilter}
-                          onChange={(v) => setRosterFilter(v as any)}
+                          onChange={(v) => { setRosterFilter(v as any); setRosterPage(1) }}
                           options={[
-                            { value: 'all', label: `${t('all')} (${(statsData.roster || []).length})` },
-                            { value: 'unsubmitted', label: `${t('unsubmitted')} (${(statsData.roster || []).filter((r: any) => !r.submitted).length})` },
-                            { value: 'submitted', label: `${t('submitted')} (${(statsData.roster || []).filter((r: any) => r.submitted).length})` },
+                            { value: 'all', label: `${t('all')} (${scopedRoster.length})` },
+                            { value: 'unsubmitted', label: `${t('unsubmitted')} (${scopedRoster.filter((r: any) => !r.submitted).length})` },
+                            { value: 'submitted', label: `${t('submitted')} (${scopedRoster.filter((r: any) => r.submitted).length})` },
                           ]}
                         />
                       </div>
+                      <RosterScopeNotice rows={rosterRows} value={rosterScope} />
                       <Table
                         size="small"
                         dataSource={filteredRoster}
                         rowKey="username"
-                        pagination={{ pageSize: 15, showSizeChanger: false }}
+                        pagination={{
+                          current: rosterPage,
+                          pageSize: 15,
+                          showSizeChanger: false,
+                          onChange: (nextPage: number) => setRosterPage(nextPage),
+                        }}
                         scroll={{ x: 'max-content' }}
                         columns={[
                           { title: t('studentName'), dataIndex: 'name', width: 100 },

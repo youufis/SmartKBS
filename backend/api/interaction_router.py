@@ -41,6 +41,7 @@ from backend.quiz_stats import (
     build_question_stats as _build_question_stats,
 )
 from backend.logger import logger
+from backend.sort_order import next_top_sort_order_main_db
 from backend.prompts import apply_skills, build_ai_role
 from backend.api.chat_router import get_api_keys
 from backend.api.ai_service import call_ai_async
@@ -639,15 +640,17 @@ async def create_quiz(req: QuizCreate, request: Request):
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     # 状态：draft=草稿(学生看不到) / active=进行中 / ended=已结束
     status = "active" if req.publish else "draft"
+    # 新建即置顶：即使此前存在手动排序，新测验也排在教师列表最前
+    top_sort = next_top_sort_order_main_db("interaction_quizzes")
     quiz_id = execute_insert_update(
         """INSERT INTO interaction_quizzes
            (creator_username, title, description, questions, subject, knowledge_points,
             status, created_at, updated_at,
-            target_scope, target_grade, target_class, target_users)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            target_scope, target_grade, target_class, target_users, sort_order)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (user["username"], req.title, req.description, json.dumps(questions, ensure_ascii=False),
          (req.subject or "").strip(), (req.knowledge_points or "").strip(), status, now, now,
-         req.target_scope, req.target_grade, req.target_class, req.target_users),
+         req.target_scope, req.target_grade, req.target_class, req.target_users, top_sort),
     )
 
     logger.info(f"用户 {user['username']} 创建随堂测验: {req.title} (id={quiz_id}, {status})")
@@ -1096,9 +1099,9 @@ async def list_quizzes(
             params.append(status)
 
     where = " AND ".join(conditions) if conditions else "1=1"
-    # 手动排序：sort_order 有值的按它排，没调过的保持"新的在前"（NULL 排后面）
-    quiz_order = ("(q.sort_order IS NULL), q.sort_order, q.created_at DESC"
-                  if sort == "custom" else "q.created_at DESC")
+    # 手动排序优先：sort_order 有值的按它排，没调过的按创建时间倒序（同秒用 id 倒序兜底）
+    quiz_order = ("(q.sort_order IS NULL), q.sort_order, q.created_at DESC, q.id DESC"
+                  if sort == "custom" else "q.created_at DESC, q.id DESC")
     offset = (page - 1) * page_size
 
     if role == 2:

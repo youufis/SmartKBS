@@ -58,7 +58,10 @@ def _can_manage_exam(username: str, exam: dict[str, Any] | None = None) -> bool:
 
 
 def exam_scoring_guard(exam: dict[str, Any], action: str) -> dict[str, Any]:
-    """在途答卷守卫（与 exam_router._require_paper_editable 同一口径，单独导出给组卷用）。"""
+    """试卷可编辑守卫（与 exam_router._require_paper_editable 同一口径，单独导出给组卷用）。"""
+    lock = exam_scoring.paper_edit_lock_detail(exam, action)
+    if lock:
+        raise HTTPException(status_code=409, detail=lock)
     live = exam_scoring.live_attempts(exam)
     if live:
         raise HTTPException(
@@ -179,6 +182,14 @@ async def compose_exam_paper(exam_id: int, req: ComposeRequest, request: Request
 
     if not selected_questions:
         raise HTTPException(status_code=400, detail=reason or "未能选出合适的题目，请调整配置后重试")
+
+    # 组卷可能 await AI 选题/补题；等待期间考试可能已发布或结束，写卷前复验状态
+    latest_exam = execute_query_one("SELECT * FROM exams WHERE id = ?", (exam_id,))
+    if not latest_exam:
+        raise HTTPException(status_code=404, detail="考试不存在")
+    lock = exam_scoring.paper_edit_lock_detail(latest_exam, "智能组卷")
+    if lock:
+        raise HTTPException(status_code=409, detail=f"{lock}；本次组卷结果未写入")
 
     # ── 如果替换已有题目，先删除旧的 ──
     if req.replace_existing and existing_ids:
