@@ -96,6 +96,7 @@ const ClassQuestionPage = lazy(() => import('./pages/ClassQuestionPage'))
 const PaperReviewPresent = lazy(() => import('./pages/PaperReviewPresent'))
 const PaperReviewPresenter = lazy(() => import('./pages/PaperReviewPresenter'))
 const ClassLadderPage = lazy(() => import('./pages/class-ladder'))
+const ClassLivePage = lazy(() => import('./pages/ClassLivePage'))
 const QuickPollPage = lazy(() => import('./pages/QuickPollPage'))
 const ClassSummaryPage = lazy(() => import('./pages/ClassSummaryPage'))
 const ActivityMonitorPage = lazy(() => import('./pages/ActivityMonitorPage'))
@@ -224,6 +225,7 @@ function App() {
             <Route path="student-questions" element={<StudentQuestionsPage />} />
           <Route path="class-question" element={<RequireRole roles={TA}><ClassQuestionPage /></RequireRole>} />
           <Route path="class-ladder" element={<RequireRole roles={TA}><ClassLadderPage /></RequireRole>} />
+            <Route path="class-live" element={<ClassLivePage />} />
             <Route path="quick-poll" element={<QuickPollPage />} />
             <Route path="class-summary" element={user?.role === 'admin' || user?.role === 'teacher' ? <ClassSummaryPage /> : <Navigate to="/chat" />} />
             <Route path="activity-monitor" element={user?.role === 'admin' || user?.role === 'teacher' ? <ActivityMonitorPage /> : <Navigate to="/chat" />} />

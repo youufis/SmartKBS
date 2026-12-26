@@ -13,12 +13,14 @@ import {
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import PageHeader from '../components/PageHeader'
+import ClassLiveWatchControl from '../components/ClassLiveWatchControl'
 import AiReportModal from '../components/AiReportModal'
 import { pollAiTaskWithProgress } from '../api/aiTask'
 import apiClient from '../api/client'
 import { useAuthStore } from '../stores/authStore'
 import { reportLoadError } from '../utils/loadError'
 import useNameSpeech from '../hooks/useNameSpeech'
+import { useClassLiveWatch } from '../hooks/useClassLiveWatch'
 
 const { Text } = Typography
 
@@ -107,6 +109,13 @@ const RollcallTool: React.FC = () => {
   const [covered, setCovered] = useState(0)
   const [total, setTotal] = useState(0)
   const [correctCount, setCorrectCount] = useState(0)
+  // 学生端实况：选班不算开始；只有教师真正点“开始点名（抽人）”才开播
+  const [liveStarted, setLiveStarted] = useState(false)
+  const live = useClassLiveWatch('rollcall', grade, cls, {
+    ready: Boolean(grade && cls), active: liveStarted,
+  })
+  const ensureLiveStarted = live.ensureStarted
+  const stopLiveNow = live.stopNow
 
   // ── 语音播报 ──
   const [ttsEnabled, setTtsEnabled] = useState(false)   // 管理员总开关（后端下发）
@@ -159,6 +168,7 @@ const RollcallTool: React.FC = () => {
     setResultType('')
     setLastPicked('')
     setLastPickId(null)
+    setLiveStarted(false)
     if (!val) return
     try {
       const { data } = await apiClient.get('/api/rollcall/classes', {
@@ -177,6 +187,7 @@ const RollcallTool: React.FC = () => {
     setResultType('')
     setLastPicked('')
     setLastPickId(null)
+    setLiveStarted(false)
     if (!grade || !val) return
     try {
       const { data } = await apiClient.get('/api/rollcall/students', {
@@ -218,6 +229,9 @@ const RollcallTool: React.FC = () => {
   // ── 点名（老虎机动画） ──
   const pickStudent = useCallback(async () => {
     if (!grade || !cls) { message.warning(t('selectGradeClass')); return }
+    // 第一次点抽人才算活动开始：先把学生端频道开好（空白），再由 /pick 推到 rolling
+    setLiveStarted(true)
+    await ensureLiveStarted()
     setPicking(true)
     setRevealed(false)
     setResultType('')
@@ -239,7 +253,7 @@ const RollcallTool: React.FC = () => {
     let data: any
     try {
       const resp = await apiClient.post('/api/rollcall/pick', {
-        grade, class: cls, teacher: teacherUsername,
+        grade, class: cls, teacher: teacherUsername, reveal_ms: 5000,
       })
       data = resp.data
     } catch {
@@ -247,6 +261,8 @@ const RollcallTool: React.FC = () => {
       setRolling(false)
       setDisplayName('😅')
       setPicking(false)
+      setLiveStarted(false)
+      void stopLiveNow()
       message.error(t('rollFailed'))
       return
     }
@@ -256,6 +272,8 @@ const RollcallTool: React.FC = () => {
       setRolling(false)
       setDisplayName('😅')
       setPicking(false)
+      setLiveStarted(false)
+      void stopLiveNow()
       message.error(data?.error || t('rollFailed'))
       return
     }
@@ -334,7 +352,7 @@ const RollcallTool: React.FC = () => {
     }, 5000)
     decelTimers.current.push(safetyTimer)
   }, [grade, cls, studentNames, teacherUsername, t, clearAllTimers, refreshHistory,
-      prepareSpeech, playSpeech])
+      prepareSpeech, playSpeech, clearSpeechFailure, ensureLiveStarted, stopLiveNow])
 
   // ── 纸屑动画 ──
   const launchConfetti = () => {
@@ -413,6 +431,7 @@ const RollcallTool: React.FC = () => {
     setResultType('')
     setLastPicked('')
     setLastPickId(null)
+    setLiveStarted(false)
     message.info(t('resetDone'))
     refreshHistory()
   }, [grade, cls, teacherUsername, t, refreshHistory])
@@ -445,7 +464,12 @@ const RollcallTool: React.FC = () => {
         </Space>
       }
       extra={
-        <Space>
+        <Space wrap>
+          <ClassLiveWatchControl
+            activity="rollcall" grade={grade} cls={cls}
+            ready={Boolean(grade && cls)} live={live}
+            disabledHint={t('selectGradeClass')}
+          />
           <Button size="small" icon={<RollbackOutlined />} onClick={resetCurrent}>{t('resetWeights')}</Button>
           <Button size="small" icon={<ReloadOutlined />} onClick={refreshHistory}>{t('refreshData')}</Button>
         </Space>

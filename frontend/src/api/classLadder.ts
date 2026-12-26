@@ -365,6 +365,8 @@ export async function getRun(runId: number): Promise<{ run: LadderRun }> {
 
 export async function answerRun(runId: number, payload: {
   level: number; selected: string; time_spent?: number; reason?: string
+  /** 学生端揭晓层停留毫秒（自动推进 2.2s；手动推进给足老师讲解时间） */
+  reveal_ms?: number
 }): Promise<{ correct: boolean; correct_answer: string; selected: string; score_added: number; run: LadderRun }> {
   const { data } = await apiClient.post(`/api/class-ladder/run/${runId}/answer`, payload)
   return data

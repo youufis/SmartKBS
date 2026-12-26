@@ -19,6 +19,8 @@ import {
 } from '@ant-design/icons'
 import { useTranslation } from 'react-i18next'
 import AiRuntimeChips from '../components/AiRuntimeChips'
+import ClassLiveWatchControl from '../components/ClassLiveWatchControl'
+import { useClassLiveWatch } from '../hooks/useClassLiveWatch'
 import { useNavigate } from 'react-router-dom'
 import { createPortal } from 'react-dom'
 import apiClient from '../api/client'
@@ -158,6 +160,8 @@ const ClassQuestionPage: React.FC = () => {
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null)
   const [submitted, setSubmitted] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  // 学生端实况是否已真正开始（仅选班不算；首次抽题/抽人后才开播）
+  const [activityStarted, setActivityStarted] = useState(false)
 
   // ── 流水（顶部不再显示统计汇总，只留本次流水） ──
   const [records, setRecords] = useState<DrillRecord[]>([])
@@ -197,6 +201,9 @@ const ClassQuestionPage: React.FC = () => {
   const topic = joinKps(topics)
   // 知识点留空＝不限知识点（整库随机），硬门槛只剩年级 + 班级
   const ready = Boolean(grade && cls)
+  const live = useClassLiveWatch('drill', grade, cls, { ready, active: activityStarted })
+  const ensureLiveStarted = live.ensureStarted
+  const stopLiveNow = live.stopNow
 
   const clearAllTimers = useCallback(() => {
     if (rollInterval.current) {
@@ -323,6 +330,7 @@ const ClassQuestionPage: React.FC = () => {
 
   const handleGradeChange = (val: string) => {
     clearAllTimers()
+    setActivityStarted(false)
     setGrade(val); setCls(''); setClasses([]); setStudentNames([])
     setRecords([])
     loadClasses(val)
@@ -330,6 +338,7 @@ const ClassQuestionPage: React.FC = () => {
 
   const handleClassChange = (val: string) => {
     clearAllTimers()
+    setActivityStarted(false)
     setCls(val)
     setDisplayName('🎯'); setLastPicked(''); setLastPickId(null); setLastPoints(null)
     loadStudents(grade, val)
@@ -344,6 +353,7 @@ const ClassQuestionPage: React.FC = () => {
     setCourseKps([])
     if (next === subject) return
     clearAllTimers()
+    setActivityStarted(false)
     setQuestion(null)
     setShowAnswer(false)
     setSelectedIdx(null)
@@ -363,6 +373,9 @@ const ClassQuestionPage: React.FC = () => {
   // ── 抽题 ──
   const drawQuestion = useCallback(async () => {
     if (!ready) { message.warning(t('selectGradeClass')); return }
+    // 真正点「抽题」才算活动开始：先确保学生端频道已开，再由 /draw 推进到出题/出题完成
+    setActivityStarted(true)
+    await ensureLiveStarted()
     setDrawing(true)
     try {
       const data = await drawDrillQuestion({
@@ -385,15 +398,19 @@ const ClassQuestionPage: React.FC = () => {
       const detail = e?.response?.data?.detail
       const timedOut = e?.code === 'ECONNABORTED'
       message.error(String(detail || (timedOut ? t('drawTimeout') : t('drawFailed'))), 6)
+      if (!question) { setActivityStarted(false); void stopLiveNow() }
     } finally {
       setDrawing(false)
     }
-  }, [ready, grade, cls, subject, topic, topics, questionType, allowAi, usedIds, t])
+  }, [ready, grade, cls, subject, topic, topics, questionType, allowAi, usedIds, t,
+      ensureLiveStarted, stopLiveNow, question])
 
   // ── 抽人（老虎机动画） ──
   const pickStudent = useCallback(async () => {
     if (!grade || !cls) { message.warning(t('selectGradeClass')); return }
     if (studentNames.length === 0) { message.warning(t('emptyClass')); return }
+    setActivityStarted(true)
+    await ensureLiveStarted()
     setPicking(true)
     setLastPoints(null)
     // 换一名学生作答：清空上一轮的选择与答案揭示，避免下一位学生先看到答案
@@ -412,7 +429,8 @@ const ClassQuestionPage: React.FC = () => {
     }, 50)
 
     try {
-      const data = await pickDrillStudent(grade, cls)
+      // reveal_ms 与下面的减速动画对齐：学生端在动画结束前只看到“正在抽人”，不会提前泄露姓名
+      const data = await pickDrillStudent(grade, cls, 3000)
       if (rollInterval.current) {
         clearInterval(rollInterval.current)
         rollInterval.current = null
@@ -455,8 +473,10 @@ const ClassQuestionPage: React.FC = () => {
       setDisplayName('😅')
       setPicking(false)
       message.error(String(e?.response?.data?.detail || t('pickFailed')))
+      if (!question && !lastPicked) { setActivityStarted(false); void stopLiveNow() }
     }
-  }, [grade, cls, studentNames, prepareSpeech, playSpeech, clearAllTimers, clearSpeechFailure, t])
+  }, [grade, cls, studentNames, prepareSpeech, playSpeech, clearAllTimers, clearSpeechFailure, t,
+      ensureLiveStarted, stopLiveNow, question, lastPicked])
 
   // ── 判定与计分 ──
   // 传 selected（学生所选项）时由**服务端**比答案判对错；只传 result 时是老师直接定判（跳过）。
@@ -519,6 +539,7 @@ const ClassQuestionPage: React.FC = () => {
       setDrawnScope([])
       setUsedIds([])
       setDisplayName('🎯'); setLastPicked(''); setLastPickId(null); setLastPoints(null)
+      setActivityStarted(false)
       message.success(t('resetDone'))
     } catch (e: any) {
       message.error(String(e?.response?.data?.detail || t('resetFailed')))
@@ -590,7 +611,12 @@ const ClassQuestionPage: React.FC = () => {
         title={<Space><ThunderboltOutlined style={{ color: '#4fc3f7', fontSize: 20 }} /><span>{t('title')}</span>
           <Tag color="geekblue" style={{ fontSize: 11 }}>{t('subtitle')}</Tag></Space>}
         extra={
-          <Space>
+          <Space wrap>
+            {/* 学生端只读观看开关 + 预览（默认关闭，开课时手动点开） */}
+            <ClassLiveWatchControl
+              activity="drill" grade={grade} cls={cls} ready={ready} live={live}
+              disabledHint={t('selectGradeClass')}
+            />
             {/* 课堂抽问：AI 生题与回答建议 */}
             <AiRuntimeChips density="compact" />
             <Popconfirm title={t('confirmReset')} onConfirm={resetSession} disabled={!grade || !cls}>

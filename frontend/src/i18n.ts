@@ -15,7 +15,9 @@ import Backend from 'i18next-http-backend'
 // 构建号由 vite.config.ts 的 define 注入，每次构建变化，正好覆盖"文案改了"这件事。
 import pkg from '../package.json'
 declare const __APP_BUILD__: string
-const _cacheBust = `v=${pkg.version}+b=${__APP_BUILD__}`
+const _cacheBust = import.meta.env.DEV
+  ? `v=${pkg.version}&dev=${Date.now()}`
+  : `v=${pkg.version}+b=${__APP_BUILD__}`
 
 i18n
   .use(Backend)

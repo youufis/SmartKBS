@@ -48,6 +48,7 @@ from backend.api.rollcall_router import (
 )
 # 抽人：算法 + 权重 + 本轮覆盖 + 台账都在这一处（点名/抽问/闯关共用）
 from backend import pick_engine
+from backend import classroom_live as clive
 
 router = APIRouter()
 
@@ -203,6 +204,167 @@ def _save_session(session: dict) -> None:
             int(session.get("correct_count") or 0), int(session.get("incorrect_count") or 0),
             int(session.get("skip_count") or 0), _now(), session["id"],
         ),
+    )
+
+
+# ── 学生端课堂实况（只读）· 直播快照 ─────────────────────────────────────
+# 直播频道只记录「大屏现在演到哪一步」，抽中谁/是否公布答案不再只放在教师浏览器里。
+# 全部字段都经 build_drill_live_public_state 显式白名单，未公布的答案/解析不会出现在响应中。
+
+def _current_question(session: dict) -> dict[str, Any]:
+    raw_q = session.get("current_question")
+    if isinstance(raw_q, str) and raw_q:
+        try:
+            parsed = json.loads(raw_q)
+            if isinstance(parsed, dict):
+                return parsed
+        except (json.JSONDecodeError, TypeError):
+            return {}
+    return raw_q if isinstance(raw_q, dict) else {}
+
+
+def _drill_live_base(session: dict) -> dict[str, Any]:
+    """直播快照的稳定部分：教师/范围/统计/最近流水（流水不含正确答案字段）。"""
+    grade = str(session.get("grade") or "")
+    cls = str(session.get("class_name") or "")
+    try:
+        students = _load_students(grade)
+        total = len([s for s in students if s.get("class") == cls])
+    except Exception:
+        total = 0
+    try:
+        cov_rows = execute_query(
+            "SELECT COUNT(DISTINCT student_name) FROM class_drill_records WHERE session_id=?",
+            (session["id"],),
+        )
+        covered = int((cov_rows[0][0] if cov_rows else 0) or 0)
+        recent = execute_query_dict(
+            "SELECT student_name, question_type, result, points, created_at "
+            "FROM class_drill_records WHERE session_id=? ORDER BY id DESC LIMIT 8",
+            (session["id"],),
+        ) or []
+    except Exception:
+        covered, recent = 0, []
+    return {
+        "subject": session.get("subject") or "",
+        "topic": session.get("topic") or "",
+        "teacher_name": clive.display_name(session.get("teacher_username") or ""),
+        "stats": {
+            "total_students": total,
+            "covered": covered,
+            "correct_count": int(session.get("correct_count") or 0),
+            "incorrect_count": int(session.get("incorrect_count") or 0),
+            "skip_count": int(session.get("skip_count") or 0),
+        },
+        "recent": recent,
+    }
+
+
+def _drill_live_blank_base(session: dict) -> dict[str, Any]:
+    """刚开播/出题中：不把上一轮残留题目、流水和统计当成当前画面。"""
+    return {
+        "subject": session.get("subject") or "",
+        "topic": session.get("topic") or "",
+        "teacher_name": clive.display_name(session.get("teacher_username") or ""),
+        "stats": {"total_students": 0, "covered": 0, "correct_count": 0,
+                  "incorrect_count": 0, "skip_count": 0},
+        "recent": [],
+    }
+
+
+def _drill_live_state(session: dict, *, stage: str, question: dict | None = None,
+                      include_question: bool = True, pick: dict | None = None,
+                      result: dict | None = None, answer_revealed: bool = False,
+                      blank: bool = False) -> dict[str, Any]:
+    q = question if question is not None else (_current_question(session) if include_question else None)
+    return {
+        **(_drill_live_blank_base(session) if blank else _drill_live_base(session)),
+        "stage": stage,
+        "question": clive.sanitize_question(q) if q else None,
+        "pick": pick,
+        "result": result,
+        "answer_revealed": bool(answer_revealed),
+    }
+
+
+def _drill_live_channel_question(session_id: int) -> dict | None:
+    """直播频道里当前已公布的题面：抽人/判分沿用它在频道里的题，不回头读会话里的旧题。"""
+    row = clive.get_channel(clive.ACTIVITY_DRILL, int(session_id))
+    if not row:
+        return None
+    raw = clive.decode_json(row.get("state_json"), {})
+    q = raw.get("question") if isinstance(raw, dict) else None
+    return q if isinstance(q, dict) else None
+
+
+def build_drill_live_public_state(raw: dict[str, Any], now: float) -> dict[str, Any]:
+    """把频道里存的原始直播态投影成学生端可读快照（纯函数，便于测试）。"""
+    raw = raw if isinstance(raw, dict) else {}
+    stage = str(raw.get("stage") or "idle")
+    pick = raw.get("pick") if isinstance(raw.get("pick"), dict) else None
+    pick_out: dict[str, Any] | None = None
+
+    # 抽人滚动动画期间不提前下发姓名：等 reveal_at 到了再投影为 picked。
+    if stage == "rolling":
+        if pick and float(pick.get("reveal_at") or 0) > now:
+            pick_out = None
+        else:
+            stage = "picked"
+            pick_out = {"name": str(pick.get("name") or "")} if pick else None
+    elif stage == "picked" and pick:
+        pick_out = {"name": str(pick.get("name") or "")}
+
+    result_out: dict[str, Any] | None = None
+    if stage == "judged" and isinstance(raw.get("result"), dict):
+        r = raw["result"]
+        result_out = {
+            "student": str(r.get("student") or ""),
+            "result": str(r.get("result") or ""),
+            "student_answer": str(r.get("student_answer") or ""),
+            "points": int(r.get("points") or 0),
+            "created_at": str(r.get("created_at") or ""),
+        }
+        if raw.get("answer_revealed"):
+            result_out["correct_answer"] = str(r.get("correct_answer") or "")
+            result_out["explanation"] = str(r.get("explanation") or "")
+
+    stats_raw = raw.get("stats") if isinstance(raw.get("stats"), dict) else {}
+    stats = {k: int(stats_raw.get(k) or 0) for k in
+             ("total_students", "covered", "correct_count", "incorrect_count", "skip_count")}
+    recent = []
+    for r in (raw.get("recent") if isinstance(raw.get("recent"), list) else [])[:8]:
+        if not isinstance(r, dict):
+            continue
+        recent.append({
+            "student_name": str(r.get("student_name") or ""),
+            "question_type": str(r.get("question_type") or ""),
+            "result": str(r.get("result") or ""),
+            "points": int(r.get("points") or 0),
+            "created_at": str(r.get("created_at") or ""),
+        })
+    return {
+        "stage": stage,
+        "question": clive.sanitize_question(raw.get("question")) if raw.get("question") else None,
+        "pick": pick_out,
+        "result": result_out,
+        "answer_revealed": bool(stage == "judged" and raw.get("answer_revealed")),
+        "stats": stats,
+        "recent": recent,
+        "subject": str(raw.get("subject") or ""),
+        "topic": str(raw.get("topic") or ""),
+        "teacher_name": str(raw.get("teacher_name") or ""),
+    }
+
+
+def classroom_live_start(teacher: str, grade: str, cls: str) -> dict[str, Any] | None:
+    """学生端课堂实况频道开播：空白待出题，绝不复用会话里上一次留下的旧题。"""
+    session = _ensure_session(teacher, grade, cls)
+    state = _drill_live_state(session, stage="idle", include_question=False, blank=True)
+    return clive.publish_channel(
+        clive.ACTIVITY_DRILL, int(session["id"]),
+        teacher_username=teacher, grade=grade, class_name=cls,
+        subject=str(session.get("subject") or ""), topic=str(session.get("topic") or ""),
+        state=state,
     )
 
 
@@ -437,6 +599,7 @@ async def reset_session(request: Request):
             "UPDATE class_drill_sessions SET status='ended', updated_at=? WHERE id=?",
             (_now(), old["id"]),
         )
+        clive.stop_session_channel(clive.ACTIVITY_DRILL, int(old["id"]))
     topics, topic = _topics_from_body(body)
     if old and body.get("topics") is None and not str(body.get("topic") or "").strip():
         # 只有客户端"没表态"才沿用上一轮；明确传了空数组＝老师就是要清空，不许复活旧知识点
@@ -451,6 +614,7 @@ async def reset_session(request: Request):
     # 旧实现是"清空权重"，共享之后不能那么干：那会把点名/闯关攒下的公平性一起抹掉。
     # 老师要的其实是"本轮重新数一遍"，所以开新一轮、权重保留。
     pick_engine.new_round(grade=grade, cls=cls)
+    # 重置等于结束本次：旧频道已下线，新会话不自动开播（等老师下一次真正抽题/抽人再开）。
     return _session_dict(session, grade, cls)
 
 
@@ -471,6 +635,14 @@ async def draw_question(request: Request):
     if not isinstance(exclude_ids, list):
         exclude_ids = []
 
+    # AI 生题可能等几十秒：直播开着时先让学生端看到「正在出题」，别停在上一题。
+    _live_before = _load_active_session(teacher, grade, cls)
+    if _live_before:
+        clive.update_live_state(
+            clive.ACTIVITY_DRILL, int(_live_before["id"]),
+            _drill_live_state(_live_before, stage="drawing", include_question=False, blank=True),
+        )
+
     question, note, used_ai = await _draw_question(
         teacher=teacher, username=user["username"], grade=grade, cls=cls, subject=subject,
         topic=topic, topics=topics, question_type=raw_type, allow_ai=allow_ai, exclude_ids=exclude_ids,
@@ -480,6 +652,10 @@ async def draw_question(request: Request):
                               topics=topics, ai_enabled=allow_ai)
     session["current_question"] = json.dumps(question, ensure_ascii=False)
     _save_session(session)
+    clive.update_live_state(
+        clive.ACTIVITY_DRILL, int(session["id"]),
+        _drill_live_state(session, stage="question", question=question),
+    )
 
     return {
         "question": question,
@@ -513,6 +689,15 @@ async def pick_student(request: Request):
     )
     covered_rows = execute_query(
         "SELECT student_name FROM class_drill_records WHERE session_id=?", (session["id"],)
+    )
+    reveal_ms = clive.clamp_int(body.get("reveal_ms"), 0, 10000, 3000)
+    clive.update_live_state(
+        clive.ACTIVITY_DRILL, int(session["id"]),
+        _drill_live_state(
+            session, stage="rolling", question=_drill_live_channel_question(int(session["id"])),
+            include_question=False,
+            pick={"name": picked["name"], "reveal_at": time.time() + reveal_ms / 1000.0},
+        ),
     )
     return {
         "student": picked["name"],
@@ -636,6 +821,24 @@ async def judge(request: Request):
                             teacher_username=teacher)
         except Exception as e:
             logger.warning(f"[课堂抽问] 积分发放失败 {stu_username}: {e}")
+
+    # 学生端直播：把判定结果推出去；正确答案/解析只在老师提交了答案（大屏将自动公布）时下发。
+    live_q = _drill_live_channel_question(int(session["id"]))
+    answer_revealed = bool(live_q) and bool(student_answer) and result in ("correct", "incorrect")
+    clive.update_live_state(
+        clive.ACTIVITY_DRILL, int(session["id"]),
+        _drill_live_state(
+            session, stage="judged", question=live_q, include_question=False,
+            answer_revealed=answer_revealed,
+            result={
+                "student": student, "result": result,
+                "student_answer": student_answer, "points": points,
+                "created_at": _now(),
+                "correct_answer": question.get("answer") or "",
+                "explanation": question.get("explanation") or "",
+            },
+        ),
+    )
 
     scores = load_teacher_scores(teacher)
     return {

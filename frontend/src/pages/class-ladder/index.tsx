@@ -9,11 +9,12 @@
  * 规则与学生端「知识闯关」同口径；学生不使用自己的设备，本页只面向教师投屏。
  * 结构：hooks/ 状态与流程 · components/ 展示层 · theme.ts 皮肤局部主题。
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { App, ConfigProvider, Divider } from 'antd'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router-dom'
 import { useIsMobile } from '../../hooks/useIsMobile'
+import { useClassLiveWatch } from '../../hooks/useClassLiveWatch'
 import useNameSpeech from '../../hooks/useNameSpeech'
 import { getRun } from '../../api/classLadder'
 import type { LadderSession } from '../../api/classLadder'
@@ -57,16 +58,27 @@ const ClassLadder: React.FC = () => {
   const [recordsSessionId, setRecordsSessionId] = useState<number | null>(null)
   const [recordsRunId, setRecordsRunId] = useState<number | null>(null)
   const [soundOn, setSoundOn] = useState(() => localStorage.getItem(SOUND_PREF_KEY) !== '0')
+  // 进入页面/恢复旧场次都不算开始；只有教师显式“开始一场/重开一场/抽人开新局”才同步学生端
+  const [liveStarted, setLiveStarted] = useState(false)
+  const [liveScopeId, setLiveScopeId] = useState<number | string>('')
+  const markLiveStarted = useCallback(() => setLiveStarted(true), [])
+  // 场次 id 只在确实有场次时更新：结束本场后保留旧 id，避免 scopeKey 变化触发 stop 把 45 秒终场画面杀掉
+  useEffect(() => { if (session?.session_id) setLiveScopeId(session.session_id) }, [session?.session_id])
 
   // 换场/结束场次要清对局，但 run 在 setup 之后初始化 —— 用 ref 桥接
   const resetRunRef = useRef<() => void>(() => {})
 
   const setup = useLadderSetup({
     config, message, activeSkin, session, setSession,
-    onSessionReset: () => { setSetupOpen(true); resetRunRef.current() },
+    onSessionReset: () => { setSetupOpen(true); resetRunRef.current(); setLiveStarted(false) },
+    onSessionStarted: markLiveStarted,
     refreshBoard: board.refreshBoard,
     clearBoard: board.clearBoard,
   })
+  const live = useClassLiveWatch(
+    'ladder', session?.grade || setup.grade, session?.class || setup.cls,
+    { ready: Boolean(session), active: liveStarted, scopeKey: liveScopeId }
+  )
 
   // 语音念名（与点名/抽问同一份实现：失败只给一句人话 + 重试入口）
   const speech = useNameSpeech({
@@ -80,6 +92,7 @@ const ClassLadder: React.FC = () => {
     refreshBoard: board.refreshBoard,
     patchBoard: board.patchBoard,
     onRunStarted: () => setSetupOpen(false),
+    onActivityStarted: markLiveStarted,
   })
   useEffect(() => { resetRunRef.current = run.resetRun }, [run.resetRun])
 
@@ -144,6 +157,7 @@ const ClassLadder: React.FC = () => {
             onToggleSound={() => setSoundOn((v) => { localStorage.setItem(SOUND_PREF_KEY, v ? '0' : '1'); return !v })}
             setupOpen={setupOpen} onToggleSetup={() => setSetupOpen((v) => !v)}
             autoAdvance={run.autoAdvance} onToggleAutoAdvance={run.toggleAutoAdvance}
+            live={live}
           />
 
           {/* ── 主区：阶梯 / 舞台 / 红榜 ── */}

@@ -17,6 +17,9 @@ import { tidyMathText } from '../utils/reviewMath'
 import { downloadAuthedFile } from '../utils/downloadBlob'
 import { pollAiTaskWithProgress } from '../api/aiTask'
 import { generateReviewAi, getReview, getVariantCandidates, refreshReviewStats, reselectReview, updateReview } from '../api/reviews'
+import { finishReviewLive, syncReviewLive } from '../api/classroomLive'
+import ClassLiveWatchControl from '../components/ClassLiveWatchControl'
+import { useClassLiveWatch } from '../hooks/useClassLiveWatch'
 import { TYPE_LABELS as QUESTION_TYPE_LABELS } from '../constants/questionTypes'
 import './PaperReviewPresent.css'
 
@@ -111,6 +114,7 @@ export default function PaperReviewPresent() {
   const [review, setReview] = useState<any>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [liveEnded, setLiveEnded] = useState(false)
   const [current, setCurrent] = useState(0)
   const [showData, setShowData] = useState(false)
   const [showAnswer, setShowAnswer] = useState(false)
@@ -153,6 +157,15 @@ export default function PaperReviewPresent() {
   const snap = useMemo(() => item?.snapshot || {}, [item])
   const stats = item?.stats || {}
   const options = useMemo(() => optionEntries(snap), [snap])
+
+  // 学生端课堂实况：打开评讲大屏即视为开始；done 的旧评讲不自动开播
+  const liveReady = Boolean(
+    review?.id && review?.grade && review?.class_scope && review?.status !== 'done' && !liveEnded,
+  )
+  const live = useClassLiveWatch('review', review?.grade || '', review?.class_scope || '', {
+    ready: liveReady, active: liveReady, scopeKey: review?.id || '',
+  })
+  const stopLiveNow = live.stopNow
 
   const rememberNewly = useCallback((prev: any, fresh: any) => {
     const additions = diffEligible(prev, fresh)
@@ -199,7 +212,29 @@ export default function PaperReviewPresent() {
   }, [])
 
   useEffect(() => { setQuestionSeconds(0) }, [current])
+  useEffect(() => { setLiveEnded(false) }, [rid])
   useEffect(() => { setVariants([]); setShowVariant(false); setRevealedVariants({}) }, [current])
+
+  // 大屏本地揭示状态（看数据/答案/解析/变式/黑屏/已讲）同步到学生端只读频道
+  useEffect(() => {
+    if (!review?.id || !live.live) return
+    const payload = {
+      review_id: Number(review.id),
+      current,
+      show_data: showData,
+      show_answer: showAnswer,
+      show_explain: showExplain,
+      show_variant: showVariant,
+      blank,
+      revealed_variants: revealedVariants,
+      variants: showVariant ? variants.map((v: any) => ({
+        id: String(v.id || ''), type: v.type || '', knowledge_points: v.knowledge_points || '',
+        question_text: v.question_text || '', correct_answer: v.correct_answer || '',
+      })) : [],
+    }
+    void syncReviewLive(payload).catch(() => {})
+  }, [live.live, review, current, showData, showAnswer, showExplain, showVariant, blank,
+      revealedVariants, variants])
 
   useEffect(() => {
     const onFs = () => setBlank(false)
@@ -385,12 +420,15 @@ export default function PaperReviewPresent() {
     const remain = items.filter((x: any) => !x.taught_at && x.question_key !== item?.question_key).length
     setFinishUntaught(remain)
     if (item && !item.taught_at) await markTaught()
+    // 先锁定「本页评讲已结束」，避免收尾接口失败时心跳把旧评讲重新拉起来
+    setLiveEnded(true)
+    try { await finishReviewLive(review.id) } catch { await stopLiveNow() }
     try {
       const fresh = await updateReview(review.id, { status: 'done' })
       setReview(fresh)
     } catch { /* 状态保存失败不挡结束页 */ }
     setFinishOpen(true)
-  }, [review, item, items, markTaught])
+  }, [review, item, items, markTaught, stopLiveNow])
 
   const refreshData = useCallback(async () => {
     if (!review || refreshBusy) return
@@ -695,6 +733,12 @@ export default function PaperReviewPresent() {
           <Tag color="blue">{review.mode === 'full' ? t('present.modeFull') : t('present.modeQuick')}</Tag>
         </Space>
         <Space size={6} wrap>
+          <ClassLiveWatchControl
+            activity="review" compact live={live}
+            grade={review.grade || ''} cls={review.class_scope || ''}
+            ready={liveReady}
+            disabledHint={t('present.liveNeedClass')}
+          />
           <Tag className="pr-timer">{fmtTime(totalSeconds)}</Tag>
           <Tooltip title={t('present.overview')}>
             <Button size="small" className="pr-icon-btn" aria-label={t('present.overview')} icon={<BookOutlined />} onClick={() => setOverviewOpen(true)} />

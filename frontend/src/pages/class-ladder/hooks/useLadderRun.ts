@@ -5,6 +5,7 @@ import {
   openRun, answerRun, timeoutRun, useLifeline, getRunResult,
   getRun as getRunById, getCurrentRun,
 } from '../../../api/classLadder'
+import { advanceLadderLive } from '../../../api/classroomLive'
 import type { LadderRun as LadderRunT, LadderQuestion, LadderSession } from '../../../api/classLadder'
 import ladderSound from '../../../utils/ladderSound'
 import { AUTO_PREF_KEY, LF_I18N } from '../constants'
@@ -28,6 +29,8 @@ interface Args {
   patchBoard: (r: LadderRunT) => void
   /** 抽中人后收起开场设置行 */
   onRunStarted: () => void
+  /** 教师显式开新局/续旧局：学生端实况从此刻开始同步 */
+  onActivityStarted?: () => void
 }
 
 /**
@@ -36,7 +39,7 @@ interface Args {
  */
 export function useLadderRun(a: Args) {
   const { t } = useTranslation('classLadder')
-  const { session, message, modal, soundOn, refreshBoard, patchBoard, onRunStarted } = a
+  const { session, message, modal, soundOn, refreshBoard, patchBoard, onRunStarted, onActivityStarted } = a
   const { prepare: prepareSpeech, play: playSpeech, cancel: cancelSpeech, clearFailure: clearSpeechFailure } = a.speech
 
   const [run, setRun] = useState<LadderRunT | null>(null)
@@ -96,9 +99,18 @@ export function useLadderRun(a: Args) {
     onRunStarted()
   }, [onRunStarted])
 
+  // 手动推进/自动推进：清掉学生端的揭晓层，让学端立即追到当前关卡（而不是只等 reveal_ms 过期）
+  const clearLiveReveal = useCallback(() => {
+    if (!session) return
+    void advanceLadderLive(session.grade, session.class).catch(() => {})
+  }, [session])
+
   const advanceNow = useCallback(() => {
-    if (pendingRef.current) applyNext(pendingRef.current)
-  }, [applyNext])
+    if (pendingRef.current) {
+      clearLiveReveal()
+      applyNext(pendingRef.current)
+    }
+  }, [applyNext, clearLiveReveal])
 
   const toggleAutoAdvance = useCallback(() => {
     setAutoAdvance((v) => { localStorage.setItem(AUTO_PREF_KEY, v ? 'manual' : 'auto'); return !v })
@@ -135,6 +147,7 @@ export function useLadderRun(a: Args) {
       if (rollTimer.current) { clearInterval(rollTimer.current); rollTimer.current = null }
       setCovered({ done: Number(r.covered || 0), total: Number(r.total || 0) })
       applyActiveRun(r.run)
+      onActivityStarted?.()
       prepareSpeech(r.run.student)
       playSpeech(r.run.student)
       if (soundOn) ladderSound.start()
@@ -163,7 +176,7 @@ export function useLadderRun(a: Args) {
           onCancel: async () => {
             try {
               const { run: r } = await getRunById(d.run_id)
-              if (r) applyActiveRun(r)
+              if (r) { applyActiveRun(r); onActivityStarted?.() }
             } catch { message.error(t('drawFailed')) }
           },
         })
@@ -173,7 +186,7 @@ export function useLadderRun(a: Args) {
       }
     } finally { setBusy(false) }
   }, [session, refreshBoard, clearTimers, prepareSpeech, playSpeech, clearSpeechFailure,
-      soundOn, t, message, applyActiveRun, modal])
+      soundOn, t, message, applyActiveRun, modal, onActivityStarted])
 
   // ── 提交作答 ──
   const doSubmit = useCallback(async (skip = false) => {
@@ -183,9 +196,11 @@ export function useLadderRun(a: Args) {
     setBusy(true)
     const key = skip ? '' : optionKey(currentQ.options[selected as number] || '', selected as number, currentQ.type)
     try {
+      // 学端揭晓层停留：自动推进跟随 1.9s 手感；手动推进时一直保留到老师按下一关。
+      const revealMs = autoAdvance ? 2200 : 600000
       const res = skip
-        ? await answerRun(run.run_id, { level: currentQ.level, selected: '', time_spent: 0 })
-        : await answerRun(run.run_id, { level: currentQ.level, selected: key, time_spent: 0 })
+        ? await answerRun(run.run_id, { level: currentQ.level, selected: '', time_spent: 0, reveal_ms: revealMs })
+        : await answerRun(run.run_id, { level: currentQ.level, selected: key, time_spent: 0, reveal_ms: revealMs })
       setReveal({ correct: res.correct, answer: res.correct_answer, score: res.score_added })
       if (soundOn) {
         if (res.correct && res.run.status === 'win') ladderSound.settle()
@@ -195,7 +210,7 @@ export function useLadderRun(a: Args) {
       if (res.correct && res.run.status === 'playing') {
         patchBoard(res.run)
         // 自动推进（保留旧手感）或手动推进（教师讲解停留，N 键/「下一关」按钮）
-        if (autoAdvance) advanceTimer.current = window.setTimeout(() => applyNext(res.run), 1900)
+        if (autoAdvance) advanceTimer.current = window.setTimeout(() => { clearLiveReveal(); applyNext(res.run) }, 1900)
         else setPending(res.run)
       } else {
         setRun(res.run)
@@ -206,7 +221,7 @@ export function useLadderRun(a: Args) {
     } catch (e: any) {
       message.error(String(e?.response?.data?.detail || t('answerFailed')))
     } finally { setBusy(false) }
-  }, [run, currentQ, selected, busy, reveal, session, refreshBoard, soundOn, t, message, patchBoard, autoAdvance, applyNext])
+  }, [run, currentQ, selected, busy, reveal, session, refreshBoard, soundOn, t, message, patchBoard, autoAdvance, applyNext, clearLiveReveal])
 
   const doTimeout = useCallback(async () => {
     if (!run || !currentQ || reveal || busy) return

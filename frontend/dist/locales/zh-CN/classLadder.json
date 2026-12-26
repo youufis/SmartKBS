@@ -230,5 +230,6 @@
   "recordsBatchDeleteTitle": "删除所选的 {{count}} 场活动记录？",
   "recordsBatchDeleteText": "共 {{runs}} 局记录、{{pool}} 道题池题目，以及抽人台账里的对应行会一并删除。已发放的课堂积分不会被撤回。删除后无法恢复。",
   "recordsBatchDeleteDone": "已删除 {{count}} 场活动记录",
-  "recordsBatchDeleteFailed": "批量删除失败"
+  "recordsBatchDeleteFailed": "批量删除失败",
+  "liveNeedSession": "请先开始一场闯关"
 }

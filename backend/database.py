@@ -690,7 +690,38 @@ def init_db():
             except sqlite3.OperationalError:
                 pass
 
-                        # 三张抽人记录表原本只按姓名记账，同班同名会互相顶记录；统一补学号列，
+            # ── 课堂实况（学生端只读）· 直播频道 ──
+            # 只保存「是否向学生端推送」这一层薄状态：业务会话/成绩仍由各自原表负责。
+            # 学生端绝不按 class_drill_sessions.status='active' / ladder_runs.status='playing'
+            # 推断直播（历史脏状态太多），必须显式开播 + 心跳过期。
+            c.execute("""CREATE TABLE IF NOT EXISTS class_live_channels (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                activity TEXT NOT NULL,
+                session_id INTEGER NOT NULL,
+                teacher_username TEXT NOT NULL DEFAULT '',
+                grade TEXT NOT NULL DEFAULT '',
+                class_name TEXT NOT NULL DEFAULT '',
+                subject TEXT DEFAULT '',
+                topic TEXT DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'live',
+                seq INTEGER NOT NULL DEFAULT 0,
+                state_json TEXT NOT NULL DEFAULT '{}',
+                started_at REAL NOT NULL DEFAULT 0,
+                updated_at REAL NOT NULL DEFAULT 0,
+                expires_at REAL NOT NULL DEFAULT 0,
+                ended_at REAL,
+                UNIQUE(activity, session_id)
+            )""")
+            for _live_idx in (
+                "CREATE INDEX IF NOT EXISTS idx_clc_class ON class_live_channels(grade, class_name, status, expires_at)",
+                "CREATE INDEX IF NOT EXISTS idx_clc_teacher ON class_live_channels(activity, teacher_username, grade, class_name, status)",
+            ):
+                try:
+                    c.execute(_live_idx)
+                except sqlite3.OperationalError:
+                    pass
+
+            # 三张抽人记录表原本只按姓名记账，同班同名会互相顶记录；统一补学号列，
             # 存量由 scripts/backfill_pick_shared_state.py 回填。放在这几张表建好之后，
             # 否则新库首启会先 ALTER 一张还不存在的表。
             _ensure_column(c, "rollcall_history", "student_username", "TEXT DEFAULT ''")

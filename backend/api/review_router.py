@@ -39,6 +39,7 @@ from backend.prompts import apply_skills, build_ai_role
 from backend.prompts.review import PAPER_REVIEW_CARD_PROMPT
 from backend.question_labels import question_type_label
 from backend.question_search import query_bank_questions
+from backend import classroom_live as clive
 from backend.review_source import (
     SOURCE_LABELS,
     build_review_items,
@@ -184,6 +185,234 @@ def _save(row: dict[str, Any], *, items: list[dict[str, Any]] | None = None,
          values["meta_json"], values["summary_md"], values["started_at"], values["finished_at"],
          values["updated_at"], row["id"]),
     )
+
+
+# ── 学生端课堂实况（只读）· 教师评讲直播快照 ───────────────────────────────
+# 评讲大屏的本地揭示状态（看数据/公布答案/解析/变式/黑屏）由前端同步到频道；
+# 学生端频道payload由这里统一按白名单构造，没点“公布答案”时答案/解析绝不下发。
+
+_REVIEW_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def _review_opt_text(value: Any) -> str:
+    return re.sub(r"^[A-Za-z][.、．]\s*", "", str(value or "").strip())
+
+
+def _review_option_entries(snap: dict[str, Any]) -> list[dict[str, str]]:
+    raw = snap.get("options")
+    if isinstance(raw, dict):
+        return [{"key": str(k), "text": _review_opt_text(raw[k])}
+                for k in sorted(raw.keys(), key=lambda x: str(x))]
+    if isinstance(raw, list):
+        return [{"key": _REVIEW_LETTERS[i] if i < len(_REVIEW_LETTERS) else str(i + 1),
+                 "text": _review_opt_text(text)} for i, text in enumerate(raw)]
+    return []
+
+
+def _review_live_question(item: dict[str, Any]) -> dict[str, Any]:
+    snap = item.get("snapshot") if isinstance(item.get("snapshot"), dict) else {}
+    return {
+        "question_key": str(item.get("question_key") or ""),
+        "type": str(snap.get("type") or ""),
+        "text": str(snap.get("text") or ""),
+        "score": snap.get("score") if snap.get("score") is not None else 0,
+        "options": _review_option_entries(snap),
+        "knowledge_points": str(snap.get("knowledge_points") or ""),
+        "difficulty": str(snap.get("difficulty") or ""),
+        "svg_content": str(snap.get("svg_content") or ""),
+        "has_svg": int(snap.get("has_svg") or 0),
+        "media_files": snap.get("media_files") or "",
+        "media_placeholders": snap.get("media_placeholders") or "",
+    }
+
+
+def _review_live_data(stats: Any) -> dict[str, Any]:
+    st = stats if isinstance(stats, dict) else {}
+    option_stats = st.get("option_stats") if isinstance(st.get("option_stats"), dict) else {}
+    wrong_answers = []
+    for w in (st.get("wrong_answers") if isinstance(st.get("wrong_answers"), list) else [])[:6]:
+        if isinstance(w, dict):
+            wrong_answers.append({"answer": str(w.get("answer") or ""), "count": int(w.get("count") or 0)})
+    clusters = []
+    for c in (st.get("answer_clusters") if isinstance(st.get("answer_clusters"), list) else [])[:8]:
+        if isinstance(c, dict):
+            clusters.append({"answer": str(c.get("answer") or ""), "count": int(c.get("count") or 0)})
+    return {
+        "correct_rate": float(st.get("correct_rate") or 0),
+        "correct_count": int(st.get("correct_count") or 0),
+        "total_count": int(st.get("total_count") or 0),
+        "submitted_count": int(st.get("submitted_count") or 0),
+        "pending_count": int(st.get("pending_count") or 0),
+        "wrong_count": int(st.get("wrong_count") or 0),
+        "option_stats": {str(k): int(v or 0) for k, v in option_stats.items()},
+        "wrong_answers": wrong_answers,
+        "answer_clusters": clusters,
+    }
+
+
+def _review_live_explain(item: dict[str, Any]) -> dict[str, Any]:
+    snap = item.get("snapshot") if isinstance(item.get("snapshot"), dict) else {}
+    ai_raw = item.get("ai") if isinstance(item.get("ai"), dict) else {}
+    steps = ai_raw.get("teaching_steps") if isinstance(ai_raw.get("teaching_steps"), list) else []
+    boards = ai_raw.get("board_notes") if isinstance(ai_raw.get("board_notes"), list) else []
+    return {
+        "explanation": str(snap.get("explanation") or ""),
+        "ai": {
+            "diagnosis": str(ai_raw.get("diagnosis") or ""),
+            "teaching_steps": [str(x) for x in steps[:6] if str(x).strip()],
+            "key_question": str(ai_raw.get("key_question") or ""),
+            "board_notes": [str(x) for x in boards[:6] if str(x).strip()],
+        },
+        "teacher_note": str(item.get("teacher_note") or ""),
+    }
+
+
+def _review_live_variants(raw_variants: Any, revealed_map: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw_variants, list):
+        return []
+    revealed_map = revealed_map if isinstance(revealed_map, dict) else {}
+    out: list[dict[str, Any]] = []
+    for v in raw_variants[:8]:
+        if not isinstance(v, dict):
+            continue
+        vid = str(v.get("id") or "").strip()
+        if not vid:
+            continue
+        revealed = bool(revealed_map.get(vid))
+        row = {
+            "id": vid,
+            "type": str(v.get("type") or ""),
+            "knowledge_points": str(v.get("knowledge_points") or ""),
+            "question_text": str(v.get("question_text") or ""),
+            "revealed": revealed,
+        }
+        if revealed:
+            row["correct_answer"] = str(v.get("correct_answer") or "")
+        out.append(row)
+    return out
+
+
+def _build_review_live_state(
+    row: dict[str, Any], *, current: int = 0, show_data: bool = False,
+    show_answer: bool = False, show_explain: bool = False, show_variant: bool = False,
+    blank: bool = False, variants: Any = None, revealed_variants: Any = None,
+    ended: bool = False,
+) -> dict[str, Any]:
+    items = [x for x in _items(row) if x.get("included")]
+    total = len(items)
+    cur = max(0, min(int(current or 0), total - 1)) if total else 0
+    item = items[cur] if total else None
+    base: dict[str, Any] = {
+        "review_id": int(row.get("id") or 0),
+        "source_type": str(row.get("source_type") or ""),
+        "source_label": str(SOURCE_LABELS.get(row.get("source_type") or "", row.get("source_type") or "")),
+        "title": str(row.get("title") or ""),
+        "subject": str(row.get("subject") or ""),
+        "grade": str(row.get("grade") or ""),
+        "class_scope": str(row.get("class_scope") or ""),
+        "mode": str(row.get("mode") or "quick"),
+        "teacher_name": clive.display_name(row.get("teacher_username") or ""),
+        "current": cur,
+        "total": total,
+        "ended": bool(ended),
+        "blank": bool(blank),
+    }
+    if ended or blank or not item:
+        return {**base, "question": None, "taught": False, "show_data": False,
+                "show_answer": False, "show_explain": False, "show_variant": False,
+                "data": None, "answer": None, "explain": None, "variants": []}
+    snap = item.get("snapshot") if isinstance(item.get("snapshot"), dict) else {}
+    state: dict[str, Any] = {
+        **base,
+        "question": _review_live_question(item),
+        "taught": bool(item.get("taught_at")),
+        "show_data": bool(show_data),
+        "show_answer": bool(show_answer),
+        "show_explain": bool(show_explain),
+        "show_variant": bool(show_variant),
+        "data": None,
+        "answer": None,
+        "explain": None,
+        "variants": [],
+    }
+    if show_data:
+        state["data"] = _review_live_data(item.get("stats"))
+    if show_answer:
+        state["answer"] = str(snap.get("answer") or "")
+    if show_explain:
+        state["explain"] = _review_live_explain(item)
+    if show_variant:
+        state["variants"] = _review_live_variants(variants, revealed_variants)
+    return state
+
+
+def build_review_live_public_state(channel: dict[str, Any], raw: Any, now: float) -> dict[str, Any] | None:
+    """频道里存的已经是白名单结构；结束态冻结快照直接原样返回。"""
+    raw = raw if isinstance(raw, dict) else {}
+    if raw.get("frozen") and isinstance(raw.get("state"), dict):
+        return raw["state"]
+    return raw if raw.get("source_type") or raw.get("title") else None
+
+
+def classroom_live_start(review_id: int, user: dict[str, Any]) -> dict[str, Any] | None:
+    row = _row(int(review_id))
+    _assert_manage(row, user)
+    cls = str(row.get("class_scope") or "").strip()
+    if not cls:
+        raise HTTPException(status_code=400, detail="请先按班级开始评讲")
+    state = _build_review_live_state(row, current=0)
+    return clive.publish_channel(
+        clive.ACTIVITY_REVIEW, int(row["id"]),
+        teacher_username=str(row.get("teacher_username") or ""),
+        grade=str(row.get("grade") or ""), class_name=cls,
+        subject=str(row.get("subject") or ""), topic=str(row.get("title") or ""),
+        state=state,
+    )
+
+
+def classroom_live_sync(review_id: int, user: dict[str, Any], body: dict[str, Any]) -> bool:
+    row = _row(int(review_id))
+    _assert_manage(row, user)
+    if not str(row.get("class_scope") or "").strip():
+        return False
+    try:
+        current = int(body.get("current") or 0)
+    except (TypeError, ValueError):
+        current = 0
+    state = _build_review_live_state(
+        row, current=current,
+        show_data=bool(body.get("show_data")),
+        show_answer=bool(body.get("show_answer")),
+        show_explain=bool(body.get("show_explain")),
+        show_variant=bool(body.get("show_variant")),
+        blank=bool(body.get("blank")),
+        variants=body.get("variants"),
+        revealed_variants=body.get("revealed_variants"),
+    )
+    return bool(clive.update_live_state(clive.ACTIVITY_REVIEW, int(row["id"]), state))
+
+
+def classroom_live_finish(review_id: int, user: dict[str, Any]) -> bool:
+    row = _row(int(review_id))
+    _assert_manage(row, user)
+    ch = clive.get_channel(clive.ACTIVITY_REVIEW, int(row["id"]))
+    if not ch or ch.get("status") != clive.STATUS_LIVE:
+        return False
+    raw = clive.decode_json(ch.get("state_json"), {})
+    public = build_review_live_public_state(ch, raw, clive.now_ts()) or {}
+    final = {
+        k: public.get(k) for k in (
+            "review_id", "source_type", "source_label", "title", "subject", "grade",
+            "class_scope", "mode", "teacher_name", "current", "total",
+        )
+    }
+    final.update({
+        "ended": True, "blank": False, "question": None, "taught": False,
+        "show_data": False, "show_answer": False, "show_explain": False,
+        "show_variant": False, "data": None, "answer": None, "explain": None,
+        "variants": [],
+    })
+    return clive.finalize_channel(clive.ACTIVITY_REVIEW, int(row["id"]), final)
 
 
 # ── 权限 ──────────────────────────────────────────────────────────────────

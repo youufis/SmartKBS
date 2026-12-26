@@ -23,6 +23,8 @@ interface Args {
   setSession: (s: LadderSession | null) => void
   /** 重开/结束场次时清掉对局与结算（setupOpen 由容器复位） */
   onSessionReset: () => void
+  /** 教师显式点了「开始一场/重开一场」：学生端实况开始同步 */
+  onSessionStarted?: () => void
   refreshBoard: (g: string, c: string) => void
   clearBoard: () => void
 }
@@ -34,7 +36,8 @@ interface Args {
 export function useLadderSetup(a: Args) {
   const { t } = useTranslation('classLadder')
   const { subjects } = useSubjectOptions()
-  const { config, message, activeSkin, session, setSession, onSessionReset, refreshBoard, clearBoard } = a
+  const { config, message, activeSkin, session, setSession, onSessionReset, onSessionStarted,
+    refreshBoard, clearBoard } = a
 
   const [grades, setGrades] = useState<string[]>([])
   const [classes, setClasses] = useState<string[]>([])
@@ -154,13 +157,14 @@ export function useLadderSetup(a: Args) {
       setSession(s)
       clearBoard()
       onSessionReset()
+      onSessionStarted?.()
       message.success(t('sessionOpened'))
       await doBuildPool(s)
     } catch (e: any) {
       message.error(String(e?.response?.data?.detail || t('openFailed')), 6)
     } finally { setOpening(false) }
   }, [ready, grade, cls, subject, topic, topics, allowAi, safeMode, lifelinesSel, questionType, timeLimit, poolSize,
-      activeSkin, t, doBuildPool, message, setSession, clearBoard, onSessionReset])
+      activeSkin, t, doBuildPool, message, setSession, clearBoard, onSessionReset, onSessionStarted])
 
   const doEndSession = useCallback(async () => {
     try {

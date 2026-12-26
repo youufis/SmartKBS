@@ -19,6 +19,7 @@ const STUDENT_ALLOWED = [
   '/announcements',
   '/student-questions',
   '/quick-quiz',
+  '/class-live',          // 课堂实况：学生端只读观看抽问/闯关（手机也常用）
   // ── 第二批 A 档：补首页卡片已暴露的死胡同入口 ──
   '/task-todo',            // 首页「任务清单 N」徽标
   '/score',                // 首页「我的积分 / 称号」（学生侧为 RewardPage）

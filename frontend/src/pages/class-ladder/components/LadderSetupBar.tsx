@@ -3,6 +3,8 @@ import { DatabaseOutlined, RobotOutlined, RocketOutlined, SettingOutlined, Sound
 import { useTranslation } from 'react-i18next'
 import type { LadderConfig, LadderSession } from '../../../api/classLadder'
 import KnowledgePointSelect from '../../../components/KnowledgePointSelect'
+import ClassLiveWatchControl from '../../../components/ClassLiveWatchControl'
+import type { ClassLiveWatchApi } from '../../../hooks/useClassLiveWatch'
 import { message } from '../../../utils/feedback'
 import { LF_I18N } from '../constants'
 import type { LadderSetupApi } from '../hooks/useLadderSetup'
@@ -23,6 +25,7 @@ interface Props {
   onToggleSound: () => void
   setupOpen: boolean
   onToggleSetup: () => void
+  live: ClassLiveWatchApi
   autoAdvance?: boolean
   onToggleAutoAdvance?: () => void
 }
@@ -102,6 +105,15 @@ export default function LadderSetupBar(p: Props) {
         options={(config?.skins || []).map((s) => ({
           label: `${s.light ? '☀ ' : '🌙 '}${t(`skinNames.${s.value}`, { defaultValue: s.label })}`, value: s.value,
         }))} />
+
+      {/* 学生端只读观看：必须已开一场；结束时后端保留 45 秒终场画面，开关自动收回 */}
+      <ClassLiveWatchControl
+        activity="ladder" compact live={p.live}
+        grade={session?.grade || setup.grade}
+        cls={session?.class || setup.cls}
+        ready={Boolean(session)}
+        disabledHint={t('liveNeedSession')}
+      />
 
       {/* 一个声音总开关：音效（WebAudio 合成）与抽中念名一起控制 */}
       <Tooltip title={!p.soundAvailable ? t('soundDisabledByAdmin') : (p.soundOn ? t('soundOnHint') : t('soundOffHint'))}>

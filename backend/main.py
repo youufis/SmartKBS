@@ -655,6 +655,7 @@ from backend.api.rollcall_router import router as rollcall_router
 from backend.api.class_drill_router import router as class_drill_router
 
 from backend.api.class_ladder_router import router as class_ladder_router
+from backend.api.classroom_live_router import router as classroom_live_router
 
 from backend.api.downloads_router import router as downloads_router
 
@@ -665,6 +666,7 @@ app.include_router(rollcall_router, prefix="/api/rollcall", tags=["智能点名"
 app.include_router(class_drill_router, prefix="/api/class-drill", tags=["课堂抽问"])
 
 app.include_router(class_ladder_router, prefix="/api/class-ladder", tags=["课堂闯关"])
+app.include_router(classroom_live_router, prefix="/api/classroom-live", tags=["课堂实况"])
 
 app.include_router(downloads_router, prefix="/api/downloads", tags=["文件下载"])
 

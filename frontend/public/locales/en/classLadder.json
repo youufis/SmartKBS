@@ -230,5 +230,6 @@
   "recordsBatchDeleteTitle": "Delete the {{count}} selected session record(s)?",
   "recordsBatchDeleteText": "{{runs}} run(s), {{pool}} pooled question(s) and the matching ledger rows will be removed. Points already awarded are kept. This cannot be undone.",
   "recordsBatchDeleteDone": "Deleted {{count}} session record(s)",
-  "recordsBatchDeleteFailed": "Batch delete failed"
+  "recordsBatchDeleteFailed": "Batch delete failed",
+  "liveNeedSession": "Start a ladder session first"
 }

@@ -127,6 +127,7 @@ export async function drawDrillQuestion(payload: {
 export async function pickDrillStudent(
   grade: string,
   cls: string,
+  revealMs = 3000,
 ): Promise<{
   student: string
   /** 统一台账里这次抽人的行号：判定时带回，同名学生才不会回填错行 */
@@ -137,7 +138,7 @@ export async function pickDrillStudent(
   round_no?: number
   total: number
 }> {
-  const { data } = await apiClient.post('/api/class-drill/pick', { grade, class: cls })
+  const { data } = await apiClient.post('/api/class-drill/pick', { grade, class: cls, reveal_ms: revealMs })
   return data
 }
 

@@ -50,6 +50,7 @@ from backend.api.rollcall_router import (
 )
 # 抽人：算法 + 权重 + 本轮覆盖 + 台账都在这一处（点名/抽问/闯关共用）
 from backend import pick_engine
+from backend import classroom_live as clive
 # 题面归一化复用课堂抽问（题库/AI 两种形状统一成前端可渲染形状）
 from backend.api.class_drill_router import _normalize_client_question
 
@@ -805,6 +806,227 @@ def _run_public(run: dict, session: dict, *, with_question: bool = True) -> dict
     return out
 
 
+# ── 学生端课堂实况（只读）· 直播快照 ─────────────────────────────────────
+# 频道表只存 overlay（本关揭晓/结算），题面、倒计时、红榜每次从业务真源现算；
+# 这样锦囊、换关、刷新恢复都不会出现第二份会漂移的状态。
+
+def _ladder_live_session_info(session: dict) -> dict[str, Any]:
+    return {
+        "subject": str(session.get("subject") or ""),
+        "topic": str(session.get("topic") or ""),
+        "skin": str(session.get("skin") or ""),
+        "question_type": str(session.get("question_type") or "single"),
+        "time_limit_sec": _as_time_limit(session.get("time_limit_sec")),
+        "max_levels": MAX_LEVELS,
+        "safe_levels": list(SAFE_LEVELS),
+        "score_table": [
+            {"level": i, "score": _level_score(i), "safe": i in SAFE_LEVELS}
+            for i in range(1, MAX_LEVELS + 1)
+        ],
+        "lifeline_names": {
+            k: LIFELINE_NAMES.get(k, k) for k in _session_lifelines(session)
+        },
+        "teacher_name": clive.display_name(session.get("teacher_username") or ""),
+    }
+
+
+def _ladder_live_board(session_id: int) -> list[dict[str, Any]]:
+    rows = execute_query_dict(
+        "SELECT id, student_name, status, reached_level, correct_count, ladder_score "
+        "FROM class_ladder_runs WHERE session_id=? "
+        "ORDER BY ladder_score DESC, correct_count DESC, id ASC LIMIT 12",
+        (int(session_id),),
+    ) or []
+    return [
+        {
+            "rank": i + 1,
+            "student": str(r.get("student_name") or ""),
+            "status": str(r.get("status") or ""),
+            "reached_level": int(r.get("reached_level") or 0),
+            "correct_count": int(r.get("correct_count") or 0),
+            "score": int(r.get("ladder_score") or 0),
+        }
+        for i, r in enumerate(rows)
+    ]
+
+
+def _ladder_live_records(session_id: int) -> list[dict[str, Any]]:
+    rows = execute_query_dict(
+        "SELECT id, student_name, status, reached_level, ladder_score, created_at, ended_at "
+        "FROM class_ladder_runs WHERE session_id=? ORDER BY id DESC LIMIT 8",
+        (int(session_id),),
+    ) or []
+    return [
+        {
+            "student": str(r.get("student_name") or ""),
+            "status": str(r.get("status") or ""),
+            "reached_level": int(r.get("reached_level") or 0),
+            "score": int(r.get("ladder_score") or 0),
+            "created_at": str(r.get("created_at") or ""),
+        }
+        for r in rows
+    ]
+
+
+def _ladder_reveal_overlay(
+    run: dict, session: dict, *, level: int, selected: str, correct_answer: str,
+    correct: bool, score: int, timeout: bool, until: float | None,
+) -> dict[str, Any]:
+    snaps = _decode(run.get("questions"), [])
+    snap = next((s for s in snaps if int(s.get("level") or 0) == int(level)), {}) or {}
+    qpub = clive.sanitize_question({
+        "level": level,
+        "question_id": snap.get("question_id"),
+        "type": snap.get("question_type") or "single",
+        "question": snap.get("question_text") or "",
+        "options": snap.get("options") or [],
+        "source": snap.get("source") or "bank",
+        "svg_content": snap.get("svg_content") or "",
+        "has_svg": int(snap.get("has_svg") or 0),
+        "media_files": snap.get("media_files") or "",
+        "media_placeholders": snap.get("media_placeholders") or "",
+        "level": level,
+        "score": _level_score(level),
+        "difficulty": _difficulty_of_level(level),
+    }) or {}
+    qpub["explanation"] = str(snap.get("explanation") or "")
+    qpub["correct_answer"] = str(correct_answer or "")
+    run_status = str(run.get("status") or "playing")
+    finished = run_status != "playing"
+    answers = _decode(run.get("answers"), [])
+    running_score = sum(int(a.get("score") or 0) for a in answers if a.get("correct"))
+    return {
+        "run_id": int(run.get("id") or 0),
+        "student": str(run.get("student_name") or ""),
+        "level": int(level),
+        "correct": bool(correct),
+        "selected": "" if timeout else str(selected or ""),
+        "correct_answer": str(correct_answer or ""),
+        "score_added": int(score or 0),
+        "timeout": bool(timeout),
+        "finished": finished,
+        "run_status": run_status,
+        "reached_level": int(run.get("reached_level") or level),
+        "ladder_score": int(run.get("ladder_score") or 0) if finished else running_score,
+        "correct_count": int(run.get("correct_count") or 0),
+        "points_awarded": int(run.get("points_awarded") or 0) if finished else 0,
+        "next_level": (int(level) + 1) if not finished and int(level) < MAX_LEVELS else None,
+        "until": until,
+        "question": qpub,
+    }
+
+
+def _ladder_playing_view(playing: dict, session: dict) -> dict[str, Any]:
+    rp = _run_public(playing, session)
+    q = clive.sanitize_question(rp.get("question")) if rp.get("question") else None
+    return {
+        "student": str(rp.get("student") or ""),
+        "status": str(rp.get("status") or "playing"),
+        "reached_level": int(rp.get("reached_level") or 0),
+        "correct_count": int(rp.get("correct_count") or 0),
+        "ladder_score": int(rp.get("ladder_score") or 0),
+        "points_awarded": int(rp.get("points_awarded") or 0),
+        "lifelines_used": list(rp.get("lifelines_used") or []),
+        "current_level": int(rp.get("current_level") or 1),
+        "time_limit_sec": int(rp.get("time_limit_sec") or 0),
+        "remaining": rp.get("remaining"),
+        "question": q,
+    }
+
+
+def _build_ladder_live_state(session: dict, overlay: Any, now: float) -> dict[str, Any]:
+    base = {
+        **_ladder_live_session_info(session),
+        "board": _ladder_live_board(int(session["id"])),
+        "records": _ladder_live_records(int(session["id"])),
+    }
+    if isinstance(overlay, dict):
+        if overlay.get("finished"):
+            return {**base, "phase": "finished", "reveal": overlay, "run": None}
+        if float(overlay.get("until") or 0) > now:
+            return {**base, "phase": "revealed", "reveal": overlay, "run": None}
+    playing = execute_query_one(
+        "SELECT * FROM class_ladder_runs WHERE session_id=? AND status='playing' "
+        "ORDER BY id DESC LIMIT 1",
+        (int(session["id"]),),
+    )
+    if playing:
+        return {**base, "phase": "playing", "run": _ladder_playing_view(playing, session), "reveal": None}
+    return {**base, "phase": "idle", "run": None, "reveal": None}
+
+
+def build_ladder_live_public_state(channel: dict, raw: dict, now: float) -> dict[str, Any] | None:
+    """直播频道 → 学生端只读快照。结束态冻结快照直接原样返回。"""
+    raw = raw if isinstance(raw, dict) else {}
+    if raw.get("frozen") and isinstance(raw.get("state"), dict):
+        return raw["state"]
+    session = execute_query_one(
+        "SELECT * FROM class_ladder_sessions WHERE id=?",
+        (int(channel.get("session_id") or 0),),
+    )
+    if not session:
+        return None
+    return _build_ladder_live_state(session, raw.get("overlay"), now)
+
+
+def classroom_live_start(teacher: str, grade: str, cls: str) -> dict[str, Any] | None:
+    session = _load_active_session(teacher, grade, cls)
+    if not session:
+        raise HTTPException(status_code=404, detail="请先开始一场闯关")
+    return clive.publish_channel(
+        clive.ACTIVITY_LADDER, int(session["id"]),
+        teacher_username=teacher, grade=grade, class_name=cls,
+        subject=str(session.get("subject") or ""), topic=str(session.get("topic") or ""),
+        state={"overlay": None},
+    )
+
+
+def classroom_live_advance(teacher: str, grade: str, cls: str) -> bool:
+    """教师端推进到下一关/关闭结果层：清掉揭晓 overlay，让学端跟上当前题。"""
+    session = _load_active_session(teacher, grade, cls)
+    if not session:
+        return False
+    return bool(clive.update_live_state(clive.ACTIVITY_LADDER, int(session["id"]), {"overlay": None}))
+
+
+def _ladder_end_frozen_state(session: dict) -> dict[str, Any]:
+    """结束本场前冻结的画面：有最近一局就用它的结算；否则显示已结束待机。"""
+    ch = clive.get_channel(clive.ACTIVITY_LADDER, int(session["id"]))
+    overlay = None
+    if ch:
+        raw = clive.decode_json(ch.get("state_json"), {})
+        overlay = raw.get("overlay") if isinstance(raw, dict) else None
+    now = time.time()
+    state = _build_ladder_live_state(session, overlay, now)
+    if state.get("phase") == "playing":
+        # 老师中途结束场次：学生端不能继续显示在途题，直接给已结束卡片。
+        last = execute_query_one(
+            "SELECT * FROM class_ladder_runs WHERE session_id=? AND status IN ('win','lost','timeout') "
+            "ORDER BY id DESC LIMIT 1", (int(session["id"]),),
+        )
+        state = {**state, "phase": "ended", "run": None, "reveal": None}
+        if last and isinstance(overlay, dict) and int(overlay.get("run_id") or 0) == int(last.get("id") or 0):
+            state = {**state, "phase": "finished", "reveal": overlay}
+    elif state.get("phase") == "idle":
+        last = execute_query_one(
+            "SELECT * FROM class_ladder_runs WHERE session_id=? AND status IN ('win','lost','timeout') "
+            "ORDER BY id DESC LIMIT 1", (int(session["id"]),),
+        )
+        if last:
+            last_answers = _decode(last.get("answers"), [])
+            la = last_answers[-1] if last_answers else {}
+            lv = int(la.get("level") or last.get("reached_level") or 0)
+            fin = _ladder_reveal_overlay(
+                last, session, level=lv, selected=str(la.get("selected") or ""),
+                correct_answer=str(la.get("correct_answer") or ""),
+                correct=bool(la.get("correct")), score=int(la.get("score") or 0),
+                timeout=bool(la.get("timeout")), until=None,
+            )
+            state = {**state, "phase": "finished", "reveal": fin}
+    state = {**state, "ended": True}
+    return state
+
+
 async def _ai_lifeline(kind: str, snap: dict, username: str) -> dict:
     """连线 / 群策群力：复用 prompts/quest.py 的锦囊提示词。"""
     from backend.api.ai_service import call_ai_async
@@ -910,6 +1132,8 @@ async def open_session(request: Request):
     # 结束上一场（同一老师同一班级）
     old = _load_active_session(teacher, grade, cls)
     if old:
+        # 重开一场即旧场次下线：学生端不保留上一场直播（新场次也未自动开播）。
+        clive.stop_session_channel(clive.ACTIVITY_LADDER, int(old["id"]))
         execute_insert_update("UPDATE class_ladder_sessions SET status='ended', updated_at=? WHERE id=?",
                               (_now(), old["id"]))
 
@@ -963,6 +1187,9 @@ async def end_session(request: Request):
     session = _load_active_session(teacher, grade, cls)
     if not session:
         return {"success": True, "session": None}
+    # 若正在向学生端同步：冻结当前结果 45 秒给学生看完，再自动下线。
+    _final = _ladder_end_frozen_state(session)
+    clive.finalize_channel(clive.ACTIVITY_LADDER, int(session["id"]), _final)
     execute_insert_update("UPDATE class_ladder_sessions SET status='ended', updated_at=? WHERE id=?",
                           (_now(), session["id"]))
     return {"success": True, "session_id": session["id"]}
@@ -1239,6 +1466,8 @@ async def open_run(request: Request):
     )
     # 台账那行指回本局，点名管理的抽人记录能一键跳到关卡明细
     pick_engine.attach_ref(pick_id=picked["pick_id"], ref_table="class_ladder_runs", ref_id=int(run_id or 0))
+    # 新一局开始：清掉上一局的揭晓/结算 overlay；学端下一次轮询即可看到新选手与新题。
+    clive.update_live_state(clive.ACTIVITY_LADDER, int(session["id"]), {"overlay": None})
     run = _get_run(run_id) or {}
     return {"run": _run_public(run, session),
             "covered": picked["covered"], "round_no": picked["round_no"],
@@ -1322,6 +1551,16 @@ async def _apply_answer(run_id: int, user: dict, body: dict) -> dict:
         run["ended_at"] = _now()
         _settle_run(run, session)
     _save_run(run)
+
+    # 学生端直播：把本题揭晓推出去。答对且未结束 → overlay 只停留 reveal_ms；
+    # 答错/超时/通关 → finished，保留到老师开下一局或结束本场。
+    hold_ms = clive.clamp_int(body.get("reveal_ms"), 0, 600000, 2000)
+    overlay_until = (time.time() + hold_ms / 1000.0) if run.get("status") == "playing" else None
+    overlay = _ladder_reveal_overlay(
+        run, session, level=level, selected=selected, correct_answer=correct_answer,
+        correct=ok, score=score, timeout=is_timeout, until=overlay_until,
+    )
+    clive.update_live_state(clive.ACTIVITY_LADDER, int(session["id"]), {"overlay": overlay})
 
     return {
         "correct": ok,

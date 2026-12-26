@@ -34,6 +34,7 @@ import {
   QuestionCircleOutlined,
   ReadOutlined,
   CompassOutlined,
+  EyeOutlined,
 } from '@ant-design/icons'
 import { Outlet, useNavigate, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -110,6 +111,7 @@ function buildStudentMenu(t: (k: string) => string) {
       { key: '/discussion', icon: <TeamOutlined />, label: g('discussion') },
       { key: '/whiteboard', icon: <EditOutlined />, label: g('whiteboard') },
       { key: '/student-questions', icon: <MessageOutlined />, label: g('studentQuestions') },
+      { key: '/class-live', icon: <EyeOutlined />, label: g('classLive') },
     ]},
     { icon: <TrophyOutlined />, label: g('growth'), key: 'growth', children: [
       { key: '/score', icon: <StarOutlined />, label: g('score') },

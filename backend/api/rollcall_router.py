@@ -15,6 +15,7 @@ from backend.database import get_connection, execute_query, execute_query_dict, 
 from backend.logger import logger
 from backend.score_utils import teacher_score_key, load_teacher_scores, save_teacher_scores, load_students
 from backend import pick_engine
+from backend import classroom_live as clive
 from backend.permission_service import (
     get_teacher_grades,
     get_teacher_classes,
@@ -438,6 +439,121 @@ async def api_students(request: Request):
     return result
 
 
+# ── 学生端课堂实况（只读）· 智能点名直播快照 ─────────────────────────────
+# 智能点名没有会话表：频道用 teacher|grade|class 的稳定负数 id 标识；
+# 直播态只记录「正在抽人 / 抽中谁 / 判定结果」，历史仍以 rollcall_history 为准。
+
+def _rollcall_live_base(teacher: str, grade: str, cls: str, *, blank: bool = False) -> dict:
+    try:
+        students = _load_students(grade)
+        total = len([s for s in students if s.get("class") == cls])
+    except Exception:
+        total = 0
+    if blank:
+        return {
+            "subject": "", "topic": "",
+            "teacher_name": clive.display_name(teacher),
+            "stats": {"covered": 0, "total": total, "correct_count": 0},
+            "recent": [],
+        }
+    try:
+        est = pick_engine.stats(grade=grade, cls=cls)
+        covered = int(est.get("covered") or 0)
+    except Exception:
+        covered = 0
+    recent_rows = execute_query_dict(
+        "SELECT student_name, result, points, created_at FROM rollcall_history "
+        "WHERE teacher_username=? AND grade=? AND class_name=? ORDER BY id DESC LIMIT 8",
+        (teacher, grade, cls),
+    ) or []
+    recent = [{
+        "student_name": str(r.get("student_name") or ""),
+        "result": str(r.get("result") or ""),
+        "points": int(r.get("points") or 0),
+        "created_at": str(r.get("created_at") or ""),
+    } for r in recent_rows]
+    correct_rows = execute_query(
+        "SELECT COUNT(*) FROM rollcall_history WHERE teacher_username=? AND grade=? "
+        "AND class_name=? AND result='correct'", (teacher, grade, cls),
+    ) or []
+    correct_count = int((correct_rows[0][0] if correct_rows else 0) or 0)
+    return {
+        "subject": "", "topic": "",
+        "teacher_name": clive.display_name(teacher),
+        "stats": {"covered": covered, "total": total, "correct_count": correct_count},
+        "recent": recent,
+    }
+
+
+def _rollcall_live_state(teacher: str, grade: str, cls: str, *, stage: str,
+                         pick: dict | None = None, result: dict | None = None,
+                         blank: bool = False) -> dict:
+    return {
+        **_rollcall_live_base(teacher, grade, cls, blank=blank),
+        "stage": stage,
+        "pick": pick,
+        "result": result,
+    }
+
+
+def build_rollcall_live_public_state(raw: dict, now: float) -> dict:
+    """直播原始态 → 学生端白名单快照（抽人动画结束前不下发姓名）。"""
+    raw = raw if isinstance(raw, dict) else {}
+    stage = str(raw.get("stage") or "idle")
+    pick = raw.get("pick") if isinstance(raw.get("pick"), dict) else None
+    pick_out: dict | None = None
+    if stage == "rolling":
+        if pick and float(pick.get("reveal_at") or 0) > now:
+            pick_out = None
+        else:
+            stage = "picked"
+            pick_out = {"name": str(pick.get("name") or "")} if pick else None
+    elif stage == "picked" and pick:
+        pick_out = {"name": str(pick.get("name") or "")}
+
+    result_out = None
+    if stage == "result" and isinstance(raw.get("result"), dict):
+        r = raw["result"]
+        result_out = {
+            "student": str(r.get("student") or ""),
+            "result": str(r.get("result") or ""),
+            "points": int(r.get("points") or 0),
+            "created_at": str(r.get("created_at") or ""),
+        }
+    stats_raw = raw.get("stats") if isinstance(raw.get("stats"), dict) else {}
+    stats = {k: int(stats_raw.get(k) or 0) for k in ("covered", "total", "correct_count")}
+    recent = []
+    for r in (raw.get("recent") if isinstance(raw.get("recent"), list) else [])[:8]:
+        if not isinstance(r, dict):
+            continue
+        recent.append({
+            "student_name": str(r.get("student_name") or ""),
+            "result": str(r.get("result") or ""),
+            "points": int(r.get("points") or 0),
+            "created_at": str(r.get("created_at") or ""),
+        })
+    return {
+        "stage": stage,
+        "pick": pick_out,
+        "result": result_out,
+        "stats": stats,
+        "recent": recent,
+        "subject": str(raw.get("subject") or ""),
+        "topic": str(raw.get("topic") or ""),
+        "teacher_name": str(raw.get("teacher_name") or ""),
+    }
+
+
+def classroom_live_start(teacher: str, grade: str, cls: str) -> dict | None:
+    """教师活动真正开始（首次抽人前调用）：开一个空白直播频道，不复用旧历史画面。"""
+    sid = clive.rollcall_channel_id(teacher, grade, cls)
+    return clive.publish_channel(
+        clive.ACTIVITY_ROLLCALL, sid,
+        teacher_username=teacher, grade=grade, class_name=cls,
+        state=_rollcall_live_state(teacher, grade, cls, stage="idle", blank=True),
+    )
+
+
 async def api_pick(request: Request):
     user = get_current_user(request)          # R1: 点名操作必须登录
     body = await request.json()
@@ -469,6 +585,14 @@ async def api_pick(request: Request):
         (teacher, grade, cls),
     )
     history_count, covered_total = (int(hist_rows[0][0]), int(hist_rows[0][1])) if hist_rows else (0, 0)
+    reveal_ms = clive.clamp_int(body.get("reveal_ms"), 0, 15000, 5000)
+    clive.update_live_state(
+        clive.ACTIVITY_ROLLCALL, clive.rollcall_channel_id(teacher, grade, cls),
+        _rollcall_live_state(
+            teacher, grade, cls, stage="rolling",
+            pick={"name": picked["name"], "reveal_at": time.time() + reveal_ms / 1000.0},
+        ),
+    )
     return {
         "student": picked["name"],
         "student_username": picked["username"],
@@ -543,6 +667,14 @@ async def api_mark(request: Request):
     if mode == "duplicate":
         logger.info(f"[点名] 重复标记已忽略 {grade}/{cls} {student} -> {result} "
                     f"(pick#{pick_row})")
+        clive.update_live_state(
+            clive.ACTIVITY_ROLLCALL, clive.rollcall_channel_id(teacher, grade, cls),
+            _rollcall_live_state(
+                teacher, grade, cls, stage="result",
+                result={"student": student, "result": prev_result or result,
+                        "points": prev_points, "created_at": time.strftime("%Y-%m-%d %H:%M:%S")},
+            ),
+        )
         return {
             "success": True,
             "duplicate": True,
@@ -641,6 +773,15 @@ async def api_mark(request: Request):
                            teacher=teacher)
     except Exception as e:
         logger.warning(f"[点名] 抽人台账回填失败 {grade}/{cls}/{student}: {e}")
+
+    clive.update_live_state(
+        clive.ACTIVITY_ROLLCALL, clive.rollcall_channel_id(teacher, grade, cls),
+        _rollcall_live_state(
+            teacher, grade, cls, stage="result",
+            result={"student": student, "result": result, "points": new_pts,
+                    "created_at": time.strftime("%Y-%m-%d %H:%M:%S")},
+        ),
+    )
 
     scores = _load_scores(teacher)
     sk = _score_key(teacher, grade, cls, student)
@@ -1895,6 +2036,9 @@ def _reset_rollcall(teacher: str, grade: str, cls: str) -> int:
     _save_history(teacher, grade, cls, state)
     # 共用权重一起复位（否则点名重置了、抽问/闯关还记着旧权重）
     pick_engine.reset_class(grade=grade, cls=cls, teacher=teacher)
+    # 智能点名重置 = 本次点名结束：学生端直播频道立即下线
+    clive.stop_session_channel(
+        clive.ACTIVITY_ROLLCALL, clive.rollcall_channel_id(teacher, grade, cls))
     # 点名历史被清空，那它的抽人台账也要跟着清，否则「抽人记录」里留着查无此行的幽灵
     try:
         execute_insert_update(

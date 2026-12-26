@@ -145,7 +145,8 @@
     "untaughtWarn": "还有 {{n}} 道题未标记已讲，结束后仍可从结果页重新进入。",
     "barHint": "柱长按已判人数占比计算；多选题占比合计可超过 100%。",
     "showVariantAnswer": "显示答案",
-    "hideVariantAnswer": "隐藏答案"
+    "hideVariantAnswer": "隐藏答案",
+    "liveNeedClass": "请先按具体班级开始评讲，才能同步学生端"
   },
   "presenter": {
     "title": "评讲演讲者视图",

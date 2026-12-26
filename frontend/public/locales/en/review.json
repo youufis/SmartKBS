@@ -145,7 +145,8 @@
     "untaughtWarn": "{{n}} question(s) are not marked taught yet. You can reopen the review from the result page after finishing.",
     "barHint": "Bars show the share of graded students; multi-select shares may sum to over 100%.",
     "showVariantAnswer": "Show answer",
-    "hideVariantAnswer": "Hide answer"
+    "hideVariantAnswer": "Hide answer",
+    "liveNeedClass": "Start the review for a specific class to enable student view"
   },
   "presenter": {
     "title": "Review presenter view",
