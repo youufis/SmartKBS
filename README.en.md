@@ -304,8 +304,9 @@ AI-powered smart question management system supporting manual entry, AI generati
   - Upload entries: click / drag / Ctrl+V paste / right-click "Paste image", one or more at a time; per-batch count and long-edge limits come from system configuration; legacy inline images are visible and deletable, and deleting one removes its text references
   - Uploaded images are straightened from EXIF and compressed; the figure manager supports manual rotation and refreshes the cache
 - **📂 Question Bank Management**: filtering, search, edit, delete; sort by ID / difficulty / created; the list shows **subject** and **reference count** (how many exams or practices use it, visible before deleting; click the count to expand and jump to them); filters are written to the URL so refresh and sharing keep them; quality items in analytics (no explanation / no media / pending media) drill straight into the matching list; **multi-select bulk deletion** with the same rules as single delete (others' questions and ones in use are skipped with per-row reasons, 500 per call)
-- **🏷️ Tag maintenance**: filter by tag status to see only untagged questions (one definition across list, analytics and the header badge); dedupe and AI tagging live in the **Maintenance** menu
+- **🏷️ Tag maintenance**: filter by tag status to see only untagged questions (one definition across list, analytics and the header badge); dedupe, number stripping and AI tagging live in the **Maintenance** menu (teachers can tag their own questions)
 - **🧹 Duplicate cleanup**: preview before executing; each group keeps the **most complete** copy (media / explanation / knowledge points first) and lists which IDs are kept or removed
+- **🔢 Strip question numbers**: detects the leading question number copied from the source paper (digits / brackets / 第N题 / circled numbers / Q-prefixed) — preview, tick, then confirm; only your own questions by default (admins can widen to the whole bank); a backup is written before writing; importing never strips numbers, so review can still match the paper
 - **🗑 Recycle bin**: soft-deleted questions can be **restored** to the bank from the recycle-bin view (media folders and knowledge-point links come back with them), or **deleted permanently** (a preview lists what will be removed together and what cannot be removed) — the backlog count on the view switch updates immediately after deletion
 - **📐 Compact list & opening speed**: fixed table layout with a sticky header and measured column widths — the stem column takes the remaining space, server-side media thumbnails keep rows light, rows lose about 30% height; 20 rows per page by default (remembered), so the first screen and page changes stay light; expanded previews fill the available width
 - **🔄 AI Image Generation**: Automatically generates images for subjective question SVG/image placeholders
@@ -1386,6 +1387,7 @@ Current version **9.5.0**. Merged into an outline by feature; per-commit detail 
 - 🗣 **Roll-call speech**: more polyphonic surnames and name readings
 - 💻 **Desktop and export**: bundled Python runtime for code practice · Word export renders SVG in-house and restores native equations
 - 📚 **Scope and docs**: 56 feature areas · 100+ feature entries (same inventory as the Kai catalog)
+- 🧰 **Bank maintenance**: new "Strip numbers" (preview, tick, then remove leading question numbers from stems) · AI tagging open to teachers (own questions only)
 
 ### v7.x-v9.4.0
 

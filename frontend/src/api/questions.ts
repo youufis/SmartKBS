@@ -359,6 +359,46 @@ export async function dedupQuestions(confirm = false): Promise<DedupResult> {
   return data;
 }
 
+export interface StripNumberingCandidate {
+  id: number;
+  type?: string;
+  prefix: string;            // 命中的题号原文，如 "12."
+  kind?: string;             // num_dot | paren_num | di_n | circled | q_prefix | roman
+  number?: number | null;
+  confidence?: 'high' | 'low' | string;
+  suspect?: string;          // 非空 = 疑似解析/答案混入题干（预览标黄、不默认勾选）
+  before: string;
+  after: string;
+}
+
+export interface StripNumberingResult {
+  dry_run: boolean;
+  scanned?: number;          // 仅预览（dry_run）返回
+  total?: number;            // 仅预览（dry_run）返回
+  auto_count?: number;
+  truncated?: boolean;
+  candidates?: StripNumberingCandidate[];
+  updated?: number;
+  updated_ids?: number[];
+  skipped?: number;
+  skipped_owner?: number;
+  backup?: string;
+  message?: string;
+}
+
+/**
+ * 去题号：默认只预览（不写库）；confirm=true 时只处理传入的 ids（老师勾选后的那一批）。
+ * 入库链路不会自动去号 —— 老师审核题目还要靠题号对回原卷，这里只是手动清存量。
+ */
+export async function stripNumberingQuestions(payload: {
+  confirm?: boolean;
+  ids?: number[];
+  include_all_creators?: boolean;
+}): Promise<StripNumberingResult> {
+  const { data } = await apiClient.post('/api/questions/strip-numbering', payload);
+  return data;
+}
+
 export interface TagFillItem { id: number; tags: string[]; question?: string }
 
 export interface TagFillResult {
@@ -366,6 +406,7 @@ export interface TagFillResult {
   scanned: number;
   suggested: number;
   written?: number;
+  skipped_owner?: number;
   failed_batches?: number;
   items?: TagFillItem[];
   dropped?: number;

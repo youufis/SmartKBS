@@ -2447,6 +2447,160 @@ async def dedup_questions(req: DedupRequest | None = Body(default=None), request
     }
 
 
+# ── 去题号（题库治理：清存量；入库链路不自动剥 —— 老师审核题目还要靠题号对回原卷） ──
+
+class StripNumberingRequest(BaseModel):
+    """去题号请求：confirm=False 只预览；confirm=True 按前端勾选后的 ids 写入。"""
+    confirm: bool = False
+    ids: list[int] | None = None
+    include_all_creators: bool = False   # 管理员：把范围从「自己的题」扩到全库
+
+
+_STRIP_NUM_LIST_LIMIT = 200    # 预览最多回传多少条（防超大 JSON），total 仍是全量
+_STRIP_NUM_MAX_IDS = 5000      # 一次确认最多处理多少条
+
+
+def _write_numbering_backup(username: str, rows: list[dict[str, Any]]) -> str:
+    """去题号前留底：db_backups/numbering_<时间戳>.json（id + 去号前后原文）。
+
+    题号一旦去掉，想按题号对回原卷就没了依据；这份留底是回滚的唯一凭据，所以默认必写。
+    """
+    if not rows:
+        return ""
+    try:
+        from backend.config import DATA_DIR
+        backup_dir = DATA_DIR / "db_backups"
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        path = backup_dir / f"numbering_{stamp}.json"
+        path.write_text(json.dumps(
+            {"by": username, "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "items": rows},
+            ensure_ascii=False, indent=2), encoding="utf-8")
+        return str(path)
+    except Exception as e:   # 留底失败不能吞掉「已经改库」这个事实
+        logger.warning(f"[去题号] 留底文件写入失败（已改库，无备份）: {e}")
+        return ""
+
+
+@router.post("/strip-numbering", summary="去掉题干开头的题号前缀(默认仅预览)")
+async def strip_question_numbering(req: StripNumberingRequest | None = Body(default=None), request: Request = None):
+    """「题库治理 → 去题号」：剥掉题干开头抄自原卷的题号（"12. "、"第3题："、"②"…）。
+
+    - 默认只扫**当前教师自己**的 active 题目；管理员可勾 include_all_creators 扩到全库。
+    - confirm=False 只回候选清单（原题干 → 去号后题干 全程可见），不写库。
+    - confirm=True 只处理前端传回的 ids，且逐条现算一遍（防这两秒里老师刚改过题干）。
+    - 只动 question_text；explanation / correct_answer 行首编号是答题要点，不碰。
+    """
+    from backend.question_numbering import find_number_prefix, strip_number_prefix
+
+    req = req or StripNumberingRequest()
+    user = get_current_user(request)
+    username = user["username"]
+    role = user.get("role", 2)
+
+    if not can_manage_html_files(username):
+        raise HTTPException(status_code=403, detail="权限不足：需要教师或管理员权限")
+    if req.include_all_creators and role != 0:
+        raise HTTPException(status_code=403, detail="仅管理员可处理其他创建者的题目")
+    all_creators = role == 0 and bool(req.include_all_creators)
+
+    # ── 预览：只读 ──
+    if not req.confirm:
+        if all_creators:
+            rows = execute_query(
+                "SELECT id, type, question_text FROM question_bank WHERE status = 'active' ORDER BY id ASC")
+        else:
+            rows = execute_query(
+                "SELECT id, type, question_text FROM question_bank WHERE status = 'active' "
+                "AND creator_username = ? ORDER BY id ASC", (username,))
+        candidates: list[dict[str, Any]] = []
+        for r in rows:
+            text = r.get("question_text") or ""
+            m = find_number_prefix(text)
+            if not m:
+                continue
+            candidates.append({
+                "id": int(r["id"]),
+                "type": r.get("type") or "",
+                "prefix": m.raw,
+                "kind": m.kind,
+                "number": m.number,
+                "confidence": m.confidence,
+                "suspect": m.suspect,
+                "before": text,
+                "after": m.rest,
+            })
+        # 默认勾选的那些排前面：高置信且不是「解析混入题干」
+        candidates.sort(key=lambda c: (0 if (c["confidence"] == "high" and not c["suspect"]) else 1, c["id"]))
+        total = len(candidates)
+        auto_count = sum(1 for c in candidates if c["confidence"] == "high" and not c["suspect"])
+        msg = (f"扫描 {len(rows)} 道题，发现 {total} 道题干带题号，其中 {auto_count} 道可直接处理"
+               if total else f"扫描 {len(rows)} 道题，未发现题干带题号的试题")
+        return {
+            "dry_run": True,
+            "scanned": len(rows),
+            "total": total,
+            "auto_count": auto_count,
+            "truncated": total > _STRIP_NUM_LIST_LIMIT,
+            "candidates": candidates[:_STRIP_NUM_LIST_LIMIT],
+            "message": msg,
+        }
+
+    # ── 确认写入：只处理传进来的 ids ──
+    ids = list(dict.fromkeys(int(x) for x in (req.ids or [])))
+    if not ids:
+        raise HTTPException(status_code=400, detail="未选择任何题目")
+    if len(ids) > _STRIP_NUM_MAX_IDS:
+        raise HTTPException(status_code=400, detail=f"一次最多处理 {_STRIP_NUM_MAX_IDS} 道题")
+
+    ph = ",".join("?" for _ in ids)
+    rows_by_id = {int(r["id"]): r for r in execute_query(
+        f"SELECT id, creator_username, question_text FROM question_bank "
+        f"WHERE id IN ({ph}) AND status = 'active'", tuple(ids))}
+
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    updated_ids: list[int] = []
+    skipped = skipped_owner = 0
+    backup_rows: list[dict[str, Any]] = []
+    for qid in ids:
+        r = rows_by_id.get(qid)
+        if r is None:              # 不存在 / 已进回收站
+            skipped += 1
+            continue
+        if role != 0 and (r.get("creator_username") or "") != username:
+            skipped_owner += 1
+            continue
+        text = r.get("question_text") or ""
+        new_text, m = strip_number_prefix(text)
+        if m is None or new_text == text:   # 期间被改过 / 本来就没题号
+            skipped += 1
+            continue
+        execute_update(
+            "UPDATE question_bank SET question_text = ?, updated_at = ? WHERE id = ? AND status = 'active'",
+            (new_text, now, qid))
+        updated_ids.append(qid)
+        backup_rows.append({"id": qid, "prefix": m.raw, "before": text, "after": new_text})
+
+    backup = _write_numbering_backup(username, backup_rows)
+    parts = [f"已为 {len(updated_ids)} 道题去掉题号前缀"] if updated_ids else ["没有题目被修改"]
+    if skipped:
+        parts.append(f"{skipped} 道无变化或已不存在，已跳过")
+    if skipped_owner:
+        parts.append(f"{skipped_owner} 道不属于当前教师，已跳过")
+    msg = "，".join(parts)
+    logger.info(f"[去题号] by={username} updated={len(updated_ids)} skipped={skipped} "
+                f"skipped_owner={skipped_owner} ids={updated_ids[:50]} backup={backup}")
+    return {
+        "dry_run": False,
+        "updated": len(updated_ids),
+        "updated_ids": updated_ids,
+        "skipped": skipped,
+        "skipped_owner": skipped_owner,
+        "backup": backup,
+        "message": msg,
+    }
+
+
 class TagFillItemIn(BaseModel):
     id: int
     tags: list[str] = []
@@ -2460,19 +2614,24 @@ class TagFillRequest(BaseModel):
     items: list[TagFillItemIn] | None = None
 
 
-@router.post("/tag-fill", summary="[管理员] AI 补标无标签题目(默认预览)")
+@router.post("/tag-fill", summary="AI 补标无标签题目(默认预览；教师仅限自己的题)")
 async def tag_fill_questions(req: TagFillRequest | None = Body(default=None), request: Request = None):
     """给题库中没有知识点标签的题补 1~3 个教材知识点标签。
 
+    - 教师可用，但只扫/只写**自己创建**的题；管理员不限（全库）。
+      （与去重/去题号同一套权限口径：教师只能动自己的题。）
     - 默认 dry-run 只返回建议; confirm=true 才写库, 且只写当前仍无标签的题(不覆盖)。
     - 标签只能从教材知识点清单里选, 清单外的返回一律丢弃(防幻觉造词)。
     - 写入后自动重建 题目↔知识点 ID 映射, 选题引擎 T0 层立即受益。
     """
     req = req or TagFillRequest()
     user = get_current_user(request)
-    if user.get("role", 2) != 0:
-        raise HTTPException(status_code=403, detail="仅管理员可执行批量补标")
-    api_key, _ = get_api_keys(user["username"])
+    username = user["username"]
+    role = user.get("role", 2)
+    if not can_manage_html_files(username):
+        raise HTTPException(status_code=403, detail="权限不足：需要教师或管理员权限")
+    is_admin = role == 0
+    api_key, _ = get_api_keys(username)
     if not api_key:
         raise HTTPException(status_code=400, detail="未配置 API Key")
     from backend.database import execute_query as main_exec
@@ -2487,10 +2646,14 @@ async def tag_fill_questions(req: TagFillRequest | None = Body(default=None), re
     if not kp_names:
         raise HTTPException(status_code=400, detail="教材知识点库为空，没有可挑选的标签")
     limit = max(1, min(int(req.limit or 50), 200))
+    # 教师只扫自己创建的题；管理员扫全库
+    scope_sql = "" if is_admin else " AND creator_username = ?"
+    scope_params: tuple[Any, ...] = () if is_admin else (username,)
     rows = execute_query(
         "SELECT id, subject, question_text FROM question_bank"
         " WHERE status='active' AND (knowledge_points IS NULL OR TRIM(knowledge_points)='')"
-        " ORDER BY id LIMIT ?", (limit,)) or []
+        + scope_sql +
+        " ORDER BY id LIMIT ?", scope_params + (limit,)) or []
     if not rows:
         return {"dry_run": not req.confirm, "scanned": 0, "suggested": 0, "written": 0,
                 "message": "没有缺标签的题目"}
@@ -2525,6 +2688,8 @@ async def tag_fill_questions(req: TagFillRequest | None = Body(default=None), re
                 qid = int(it.get("id"))
             except (TypeError, ValueError):
                 continue
+            if qid not in qtext:      # 只认本轮真正发给 AI 的题：防模型编 id / 越权碰别人的题
+                continue
             tags = [str(x).strip() for x in (it.get("tags") or []) if str(x).strip() in allowed][:3]
             if tags:
                 q0 = qtext.get(qid, "")
@@ -2540,10 +2705,22 @@ async def tag_fill_questions(req: TagFillRequest | None = Body(default=None), re
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         written = 0
         dropped = 0
-        for it in req.items[:300]:
+        skipped_owner = 0
+        pending = req.items[:300]
+        # 教师只能写自己的题：把这批 id 的属主先查出来（管理员不限，不用查）
+        owners: dict[int, str] = {}
+        if pending and not is_admin:
+            _ids = [int(it.id) for it in pending]
+            _ph = ",".join("?" for _ in _ids)
+            owners = {int(r["id"]): (r.get("creator_username") or "") for r in execute_query(
+                f"SELECT id, creator_username FROM question_bank WHERE id IN ({_ph})", tuple(_ids))}
+        for it in pending:
             tags = [t.strip() for t in it.tags if t.strip() in allowed][:3]
             if not tags:
                 dropped += 1
+                continue
+            if not is_admin and owners.get(int(it.id), "") != username:
+                skipped_owner += 1
                 continue
             n = execute_update(
                 "UPDATE question_bank SET knowledge_points=?, updated_at=?"
@@ -2557,9 +2734,11 @@ async def tag_fill_questions(req: TagFillRequest | None = Body(default=None), re
             map_stat = rebuild_kp_map()
         except Exception as e:
             logger.warning(f"[tag-fill] 重建知识点映射失败: {e}")
-        logger.info(f"[tag-fill] {user['username']} 按编辑结果写入 {written} 题(跳过空/非法 {dropped})")
+        logger.info(f"[tag-fill] {username} 按编辑结果写入 {written} 题"
+                    f"(跳过空/非法 {dropped}, 非本人 {skipped_owner})")
         return {"dry_run": False, "scanned": len(rows), "suggested": len(req.items),
-                "written": written, "dropped": dropped, "kp_map": map_stat}
+                "written": written, "dropped": dropped, "skipped_owner": skipped_owner,
+                "kp_map": map_stat}
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     written = 0
     for s in suggestions:
@@ -2575,7 +2754,7 @@ async def tag_fill_questions(req: TagFillRequest | None = Body(default=None), re
         map_stat = rebuild_kp_map()
     except Exception as e:
         logger.warning(f"[tag-fill] 重建知识点映射失败: {e}")
-    logger.info(f"[tag-fill] {user['username']} 扫描 {len(rows)} 题, 建议 {len(suggestions)}, 写入 {written}")
+    logger.info(f"[tag-fill] {username} 扫描 {len(rows)} 题, 建议 {len(suggestions)}, 写入 {written}")
     return {"dry_run": False, "scanned": len(rows), "suggested": len(suggestions),
             "written": written, "failed_batches": errors, "kp_map": map_stat}
 

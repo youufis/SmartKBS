@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { Layout, Card, Table, Button, Modal, Form, Input, Select, Segmented, InputNumber, Tag, Space, Typography, Tooltip, Popconfirm, Popover, Row, Col, Divider, Empty, Tabs, Upload, DatePicker, Dropdown, Badge, theme, type MenuProps } from 'antd'
+import { Layout, Card, Table, Button, Modal, Form, Input, Select, Segmented, InputNumber, Tag, Space, Typography, Tooltip, Popconfirm, Popover, Row, Col, Divider, Empty, Tabs, Upload, DatePicker, Dropdown, Badge, Checkbox, theme, type MenuProps } from 'antd'
 import { message, modalApi } from '../utils/feedback'
 import {
   PlusOutlined, ReloadOutlined, EditOutlined, DeleteOutlined, ClearOutlined,
   LoadingOutlined, BookOutlined, FilterOutlined, FileTextOutlined, UploadOutlined, TagsOutlined,
   BarChartOutlined, ExclamationCircleOutlined, UndoOutlined,
-  PictureOutlined, UpOutlined, ToolOutlined, DownloadOutlined, SnippetsOutlined,
+  PictureOutlined, UpOutlined, ToolOutlined, DownloadOutlined, SnippetsOutlined, NumberOutlined,
 } from '@ant-design/icons'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import dayjs, { type Dayjs } from 'dayjs'
@@ -791,7 +791,73 @@ const QuestionBankPage: React.FC = () => {
     }
   }
 
-  // ── AI 补标（仅管理员；先预览建议，确认后才写入） ──
+  // ── 去题号（入库时不自动去号：老师审核还要靠题号对回原卷，这里只清存量） ──
+  // 默认只扫自己的题；先预览 → 逐条勾选 → 确认后才写库（和去重同一套两步式）
+  const [stripNumResult, setStripNumResult] = useState<questionsApi.StripNumberingResult | null>(null)
+  const [stripNumLoading, setStripNumLoading] = useState(false)
+  const [stripNumSelected, setStripNumSelected] = useState<number[]>([])
+  const [stripNumIncludeAll, setStripNumIncludeAll] = useState(false)
+
+  // 默认只勾「高置信 且 不是解析混入题干」的；低置信/存疑的要老师自己确认
+  const defaultStripNumSelection = (res: questionsApi.StripNumberingResult) =>
+    (res.candidates ?? [])
+      .filter((c) => c.confidence !== 'low' && !c.suspect)
+      .map((c) => c.id)
+
+  const loadStripNumberingPreview = async (includeAll: boolean) => {
+    setStripNumLoading(true)
+    try {
+      const res = await questionsApi.stripNumberingQuestions({
+        confirm: false, include_all_creators: includeAll,
+      })
+      setStripNumResult(res)
+      setStripNumSelected(defaultStripNumSelection(res))
+    } catch (e: any) {
+      message.error(t('stripNumberingFail') + ': ' + (e?.response?.data?.detail || e?.message || tc('failed')))
+    } finally {
+      setStripNumLoading(false)
+    }
+  }
+
+  const handleStripNumbering = async () => {
+    setStripNumIncludeAll(false)
+    await loadStripNumberingPreview(false)
+  }
+
+  const toggleStripNumIncludeAll = (checked: boolean) => {
+    setStripNumIncludeAll(checked)
+    void loadStripNumberingPreview(checked)
+  }
+
+  const runStripNumberingConfirm = async () => {
+    if (stripNumSelected.length === 0) {
+      message.info(t('stripNumNoSelection'))
+      return
+    }
+    setStripNumLoading(true)
+    try {
+      const res = await questionsApi.stripNumberingQuestions({ confirm: true, ids: stripNumSelected })
+      setStripNumResult(null)
+      const updated = res.updated ?? 0
+      if (updated > 0) {
+        const ownerSkip = (res.skipped_owner ?? 0) > 0
+          ? t('stripNumberingSkippedOwner', { count: res.skipped_owner ?? 0 })
+          : ''
+        message.success(t('stripNumberingDone', { count: updated }) + (ownerSkip ? '；' + ownerSkip : ''))
+        // 去掉「1. 」之后，带号与不带号的同题才会被去重归成一组
+        message.info(t('stripNumberingDedupHint'), 6)
+        loadQuestions()
+      } else {
+        message.info(res.message || t('stripNumberingDone', { count: 0 }))
+      }
+    } catch (e: any) {
+      message.error(t('stripNumberingFail') + ': ' + (e?.response?.data?.detail || e?.message || tc('failed')))
+    } finally {
+      setStripNumLoading(false)
+    }
+  }
+
+  // ── AI 补标（教师仅限自己的题、管理员全库；先预览建议，确认后才写入） ──
   const [tagFillResult, setTagFillResult] = useState<questionsApi.TagFillResult | null>(null)
   const [tagFillLoading, setTagFillLoading] = useState(false)
   // 可编辑的建议清单(预览返回后本地维护, 确认时回传后端二次校验)
@@ -1469,17 +1535,18 @@ const QuestionBankPage: React.FC = () => {
                 menu={{
                   items: [
                     { key: 'dedup', label: t('dedup'), icon: <ClearOutlined />, disabled: dedupLoading },
-                    ...(user?.role === 'admin'
-                      ? [{ key: 'tag', label: t('tagFill'), icon: <TagsOutlined />, disabled: tagFillLoading }]
-                      : []),
+                    { key: 'stripnum', label: t('stripNumbering'), icon: <NumberOutlined />, disabled: stripNumLoading },
+                    // AI 补标已开放给教师：后端按属主限权，教师只能补自己的题
+                    { key: 'tag', label: t('tagFill'), icon: <TagsOutlined />, disabled: tagFillLoading },
                   ],
                   onClick: ({ key }) => {
                     if (key === 'dedup') void handleDedup()
+                    else if (key === 'stripnum') void handleStripNumbering()
                     else if (key === 'tag') void handleTagFill()
                   },
                 }}
               >
-                <Button icon={<ToolOutlined />} loading={dedupLoading || tagFillLoading}>
+                <Button icon={<ToolOutlined />} loading={dedupLoading || tagFillLoading || stripNumLoading}>
                   {t('governance')}
                 </Button>
               </Dropdown>
@@ -2208,6 +2275,11 @@ const QuestionBankPage: React.FC = () => {
                 ? t('tagFillFound', { scanned: tagFillResult.scanned, suggested: tagFillResult.suggested })
                 : t('tagFillWritten', { count: tagFillResult.written ?? 0 })}
             </Typography.Paragraph>
+            {tagFillResult.dry_run && user?.role !== 'admin' && (
+              <div>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('tagFillScopeMine')}</Typography.Text>
+              </div>
+            )}
             {(tagFillResult.failed_batches ?? 0) > 0 && (
               <Tag color="orange">{t('tagFillFailed', { count: tagFillResult.failed_batches ?? 0 })}</Tag>
             )}
@@ -2319,6 +2391,122 @@ const QuestionBankPage: React.FC = () => {
           </div>
         )}
       </Modal>
+
+      {/* ── 去题号弹窗（预览 → 逐条勾选 → 确认写入） ── */}
+      <Modal
+        title={<Space><NumberOutlined />{t('stripNumberingTitle')}</Space>}
+        open={stripNumResult !== null}
+        onCancel={() => setStripNumResult(null)}
+        footer={
+          <Space>
+            <Button onClick={() => setStripNumResult(null)}>{t('close')}</Button>
+            {stripNumResult?.dry_run && (stripNumResult.total ?? 0) > 0 && (
+              <Button
+                type="primary"
+                loading={stripNumLoading}
+                disabled={stripNumSelected.length === 0}
+                onClick={runStripNumberingConfirm}
+              >
+                {t('stripNumberingRun', { count: stripNumSelected.length })}
+              </Button>
+            )}
+          </Space>
+        }
+        width={1000}
+      >
+        {stripNumResult && (
+          <div>
+            <Typography.Paragraph style={{ marginBottom: 6 }}>
+              {(stripNumResult.total ?? 0) > 0
+                ? t('stripNumberingFound', {
+                    scanned: stripNumResult.scanned,
+                    total: stripNumResult.total,
+                    auto: stripNumResult.auto_count ?? 0,
+                  })
+                : t('stripNumberingNone', { scanned: stripNumResult.scanned })}
+            </Typography.Paragraph>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('stripNumberingTip')}</Typography.Text>
+            {user?.role === 'admin' && (
+              <div style={{ marginTop: 8 }}>
+                <Checkbox
+                  checked={stripNumIncludeAll}
+                  disabled={stripNumLoading}
+                  onChange={(e) => toggleStripNumIncludeAll(e.target.checked)}
+                >
+                  {t('stripNumberingIncludeAll')}
+                </Checkbox>
+              </div>
+            )}
+            {(stripNumResult.candidates?.length ?? 0) > 0 && (
+              <Table
+                size="small"
+                rowKey="id"
+                style={{ marginTop: 8 }}
+                scroll={{ y: 360 }}
+                pagination={{ pageSize: 20, size: 'small', hideOnSinglePage: true }}
+                rowSelection={{
+                  selectedRowKeys: stripNumSelected,
+                  onChange: (keys) => setStripNumSelected(keys.map((k) => Number(k))),
+                }}
+                dataSource={stripNumResult.candidates}
+                columns={[
+                  { title: 'ID', dataIndex: 'id', width: 64 },
+                  {
+                    title: t('stripNumColPrefix'), dataIndex: 'prefix', width: 88,
+                    render: (p: string) => <Tag color="volcano" style={{ marginInlineEnd: 0 }}>{p}</Tag>,
+                  },
+                  {
+                    title: t('stripNumColType'), dataIndex: 'type', width: 84,
+                    render: (v: string) => TYPE_LABELS[v] ?? v,
+                  },
+                  {
+                    title: t('stripNumColBefore'), dataIndex: 'before',
+                    render: (s: string, row: questionsApi.StripNumberingCandidate) => {
+                      const p = row.prefix || ''
+                      const at = p ? s.indexOf(p) : -1
+                      if (at < 0) return <span style={{ whiteSpace: 'pre-wrap' }}>{s}</span>
+                      return (
+                        <span style={{ whiteSpace: 'pre-wrap' }}>
+                          {s.slice(0, at)}
+                          <span style={{ color: '#ff4d4f', textDecoration: 'line-through' }}>{p}</span>
+                          {s.slice(at + p.length)}
+                        </span>
+                      )
+                    },
+                  },
+                  {
+                    title: t('stripNumColAfter'), dataIndex: 'after',
+                    render: (s: string) => <span style={{ whiteSpace: 'pre-wrap' }}>{s}</span>,
+                  },
+                  {
+                    title: '', key: 'flag', width: 110,
+                    render: (_: unknown, row: questionsApi.StripNumberingCandidate) =>
+                      row.suspect
+                        ? (
+                          <Tooltip title={t('stripNumSuspectTip')}>
+                            <Tag color="orange" style={{ whiteSpace: 'normal' }}>{t('stripNumSuspect')}</Tag>
+                          </Tooltip>
+                        )
+                        : row.confidence === 'low'
+                          ? (
+                            <Tooltip title={t('stripNumLowTip')}>
+                              <Tag style={{ whiteSpace: 'normal' }}>{t('stripNumLowConf')}</Tag>
+                            </Tooltip>
+                          )
+                          : <Tag color="green">{t('stripNumAuto')}</Tag>,
+                  },
+                ]}
+              />
+            )}
+            {stripNumResult.truncated && (
+              <Typography.Text type="secondary">
+                {t('stripNumberingTruncated', { count: stripNumResult.candidates?.length ?? 0 })}
+              </Typography.Text>
+            )}
+          </div>
+        )}
+      </Modal>
+
     </Layout>
   )
 }
