@@ -4,11 +4,14 @@
 
 ## 处置结果（2026-11-28）
 
-- **5 个无注入点技能已归档并移出扫描目录** → `backend/skills_archive/`（缘由与恢复方式见该目录 README）：
+- **5 个无注入点技能已归档并移出扫描目录**（归档目录 `backend/skills_archive/` 已从仓库移除，git `ba6ec59d` 可恢复）：
   `daily-curator`、`code-reviewer`、`grading-essay`、`grading-short`、`precision-mode`。
   共同点：宿主链路均为 JSON 结构化输出（批改/出题/抢答/代码审查/精选卡片），按 S-GRADING 红线
   永不运行时注入；其方法论价值已由业务模板（`prompts/code_review.py`、`prompts/daily_discovery.py`、
   `ESSAY_GRADING_PROMPT`）或代码引擎（`grading_rules`）承载，无并入增量。
+  恢复某技能 = 取回 git `ba6ec59d` 中的归档文件（`git checkout ba6ec59d -- backend/skills_archive/`），
+  把文件挪回 `backend/skills/` 并删除 frontmatter 的 `status: archived` 行；仅挪回但不删 status 的，
+  引擎三层拦截（入口/解析/compose）仍保证其永不注入。
 - **场景映射补齐**：quiz/practice/wrong-book 排除 socratic-tutor（与 exam 既有口径一致），
   DEFAULT_CONFIG 与线上 system_config.json 双写对齐。
 - **companion 双注入修复**：唯一注入点收敛到 `_chat_event_generator`。

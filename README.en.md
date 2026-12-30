@@ -1300,7 +1300,7 @@ Centralized management of all system configuration parameters:
 
 Modular AI Skill Document System — each skill is defined via YAML + Markdown, automatically injected into AI calls by scene:
 
-- **🧩 16 Pre-installed Skills**: 8 core + 8 domain-specific (historical skills without call sites are archived under `skills_archive/` and never loaded)
+- **🧩 16 Pre-installed Skills**: 8 core + 8 domain-specific
 - **🎯 Scene Mapping Matrix**: tick which skills each scene injects; unwired scenes appear as regular rows with an inline reason (e.g. Learning Analytics: structure already carried by prompt templates)
 - **⚡ Three-Stage Quality Enhancement**: Deep Analysis → Structured Output → Self-Review; structured-output pipelines (question authoring / grading) never receive skill injection
 - **📋 Visual Management**: search, filter by type, pagination, toggle all on/off, usage stats (counted per actual injection)
@@ -1584,7 +1584,6 @@ SmartKBS/
 │   │   └── *_router.py           # exams / bank / interaction / analytics / whiteboard …
 │   ├── prompts/                  # prompt templates grouped by scene
 │   ├── skills/                   # 16 skills: 8 core + 8 domain (*.skill.md)
-│   ├── skills_archive/           # archived skills (no call sites; never loaded or injected, kept as design history)
 │   ├── locales/                  # backend messages zh-CN / en
 │   └── migrations/               # database migrations
 ├── frontend/                     # React + Vite + TypeScript frontend
