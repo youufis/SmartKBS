@@ -174,19 +174,32 @@ async def test_connection(request: Request):
         with httpx.Client(timeout=20.0) as c:
             caps = c.get(url + "/api/generate-classroom/capabilities",
                          headers={"Authorization": f"Bearer {key}"})
-            stages = c.get(url + "/api/stages", headers={"Authorization": f"Bearer {key}"})
+            # 云端课程库：旧 GET /api/stages 已被上游撤掉，改走 Runtime 契约 GET /api/v1/courses
+            stages = c.get(url + "/api/v1/courses?limit=500",
+                           headers={"Authorization": f"Bearer {key}"})
     except httpx.RequestError:
         return {"ok": False, "kind": "network", "message": "无法连接 open.maic.chat，请检查网络出网策略"}
     if caps.status_code == 401 or stages.status_code == 401:
         return {"ok": False, "kind": "auth", "message": "访问码无效：请到 open.maic.chat「访问码设置」重新生成"}
+
+    def _body(resp):
+        """错误文案只认 JSON 里的 message；网页/纯文本原样交给 _classify，由它决定不回显。"""
+        try:
+            return resp.json()
+        except Exception:
+            return resp.text
+
     if caps.status_code >= 400:
-        kind, msg, _ = client._classify(caps.status_code, caps.text)
+        kind, msg, _ = client._classify(caps.status_code, _body(caps))
         return {"ok": False, "kind": kind, "message": msg}
-    owner = "已确认绑定账号" if stages.status_code == 200 else "账号可见性待确认"
-    n = len((stages.json() or {}).get("stages", [])) if stages.status_code == 200 else 0
+    sbody = _body(stages)
+    if stages.status_code >= 400 or not isinstance(sbody, dict):
+        kind, msg, _ = client._classify(stages.status_code, sbody)
+        return {"ok": False, "kind": kind, "message": f"访问码有效，但云端课程库读取失败：{msg}"}
+    n = len(sbody.get("courses") or [])
     _probe_cache.update(ts=time.time(), data=None, error=None)  # 使旧缓存作废
     return {"ok": True, "kind": "ok",
-            "message": f"连接成功，{owner}（云端课程库 {n} 节）",
+            "message": f"连接成功，已确认绑定账号（云端课程库 {n} 节）",
             "trimmed_hint": hint if temp_key else None}
 
 
@@ -434,7 +447,7 @@ async def delete_classroom(row_id: str, request: Request, purge_local: bool = Tr
             await asyncio.to_thread(client.delete_stage, row["stage_id"])
             cloud_note = "cloud_deleted"
         except client.MaicError as e:
-            if e.kind not in ("not_found",):
+            if e.kind != client.KIND_NOT_FOUND:
                 raise HTTPException(status_code=502, detail=f"云端删除失败：{e.message}（本地未删除，可稍后重试）")
             cloud_note = "cloud_already_gone"
     db.update_row(row_id, status="deleted")
@@ -556,7 +569,7 @@ async def run_archive(row_id: str, request: Request):
     return {"status": "ok", "classroom": service.public_row(db.get_row(row_id))}
 
 
-# ── 附件素材（云端 /api/materials，最多 5 个，文档/图片/音视频）──
+# ── 附件素材（云端 /api/v1/materials：注册→分片→完成，最多 5 个，文档/图片/音视频）──
 
 _MAT_DEFAULTS = {
     "maxCount": 5,
@@ -825,8 +838,8 @@ async def export_archive(row_id: str, request: Request, fmt: str = "html", disp:
 
 # ── 导入云端已生成的课程（在 open.maic.chat 里做的课，本地没有记录）──
 #
-# 云端 GET /api/stages 会把该访问码可见的课程全列出来（含 workspace 建的），
-# 每条带 id / name / sceneCount / updatedAt / isOwner；再拿 id 走 get_stage + manifest + scenes
+# 云端 GET /api/v1/courses 会把该访问码可见的课程全列出来（含 workspace 建的），
+# 每条带 id / name / sceneCount / updatedAt / owned；再拿 id 走 get_stage + manifest + scenes
 # 就能把正文整份回收进 openmaic_assets，导入后与"本页生成的课堂"同权同能
 # （打开课堂、阅读视图、导出教案、登记到我的资源、绑定知识点）。不消耗生成额度。
 
@@ -863,7 +876,10 @@ async def list_cloud_stages(request: Request):
     user = _user(request)
     _need_editor(user)
     _guard_enabled()
-    stages = await asyncio.to_thread(client.list_stages)
+    try:
+        stages = await asyncio.to_thread(client.list_stages)
+    except client.MaicError as e:
+        raise HTTPException(status_code=502, detail=f"读取云端课程库失败：{e.message}")
     local = await asyncio.to_thread(db.all_stage_ids)
     by_stage = {str(r.get("stage_id") or ""): r for r in local if r.get("stage_id")}
     out = []
@@ -913,6 +929,8 @@ async def import_cloud_stage(request: Request):
     try:
         stage = await asyncio.to_thread(client.get_stage, sid)
     except client.MaicError as e:
+        if e.kind == client.KIND_NOT_FOUND:
+            raise HTTPException(status_code=404, detail="云端没有这门课，或当前访问码看不到它")
         raise HTTPException(status_code=502, detail=f"云端读不到这门课：{e.message}")
     info = (stage or {}).get("stage") or {}
     if not info:

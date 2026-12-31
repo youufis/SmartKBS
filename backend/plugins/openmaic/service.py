@@ -189,8 +189,9 @@ async def _dispatch_queued() -> None:
                                         kb_bridge.with_directive(row["requirement"], kb_id),
                                         material_ids)
         except client.MaicError as e:
-            if e.kind in (client.KIND_AUTH, client.KIND_CONFIG):
-                _set(row, last_error=e.message)     # 需要人介入：停在队列里，明确原因
+            if e.kind in (client.KIND_AUTH, client.KIND_CONFIG, client.KIND_UPSTREAM):
+                # 需要人介入（码失效 / 云端模型没配 / 云端接口已变更）：停在队列里，明确原因
+                _set(row, last_error=e.message)
                 logger.error(f"[openmaic] 提交被拒 {row['id']}: {e.kind} {e.message}")
                 break
             if e.kind == client.KIND_QUOTA:
@@ -536,7 +537,7 @@ def unpublish(row_id: str) -> None:
     logger.info(f"[openmaic] 已取消发布 {row_id}")
 
 
-# ── viewCount 云端对账回流（GET /api/stages → 本地记录；轮询器每 15 分钟顺带跑）──
+# ── viewCount 云端对账回流（GET /api/v1/courses → 本地记录；轮询器每 15 分钟顺带跑）──
 
 _last_reconcile_ts: float = 0.0
 RECONCILE_INTERVAL = 900  # 秒
@@ -595,7 +596,9 @@ def reconcile_view_counts(force: bool = False) -> dict:
                 fields.update(view_count=0, viewer_count=0)
         if cloud_ok and r.get("stage_id") and r["stage_id"] in cloud:
             stg = cloud[r["stage_id"]]
-            fields["cloud_view_count"] = int(stg.get("viewCount") or 0)
+            # 新契约（/api/v1/courses）不再给云端浏览量：没这个字段就不动旧值，别把参考数清零
+            if "viewCount" in stg:
+                fields["cloud_view_count"] = int(stg.get("viewCount") or 0)
             cname = str(stg.get("name") or "").strip()
             if cname and cname != str(r.get("title") or ""):
                 fields["title"] = cname

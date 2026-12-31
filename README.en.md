@@ -1388,6 +1388,7 @@ Current version **9.5.0**. Merged into an outline by feature; per-commit detail 
 - 💻 **Desktop and export**: bundled Python runtime for code practice · Word export renders SVG in-house and restores native equations
 - 📚 **Scope and docs**: 56 feature areas · 100+ feature entries (same inventory as the Kai catalog)
 - 🧰 **Bank maintenance**: new "Strip numbers" (preview, tick, then remove leading question numbers from stems) · AI tagging open to teachers (own questions only)
+- 🛠️ **Interactive classroom**: adapted to the upgraded OpenMAIC cloud API (course library · archive · material upload · cloud delete · retry) · a web page from the cloud now shows a readable notice instead of raw HTML
 
 ### v7.x-v9.4.0
 
