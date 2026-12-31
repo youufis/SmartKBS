@@ -5,6 +5,7 @@
 """
 import json
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -3395,34 +3396,123 @@ def init_db():
 
 _wal_ready_paths: set[str] = set()
 
+# ── 连接复用（线程本地长连接） ──────────────────────────────────────────────
+# 旧实现：每次 execute_* 都 sqlite3.connect + PRAGMA + close。实测新连接「第一次真正
+# 访问文件」要 5–7 ms（Windows 上尤其明显），一个请求 3–8 次 DB 往返就是 20–50 ms，
+# 而且这些时间全花在事件循环线程上（单进程单循环 → 全站排队）。
+# 新实现：每个线程持有一条长连接（sqlite3 连接必须同线程使用，天然匹配线程本地），
+# 复用时同一查询 ~0.01 ms。语义保持与旧版一致：
+#   · 退出时若还有未提交事务 → rollback（旧版 close 就是回滚未提交数据）并 warn；
+#   · 嵌套调用（with 块内再调 execute_*）仍开一次性新连接，避免「内层提交/回滚把
+#     外层事务带走」这类语义变化；
+#   · row_factory 用前保存、用后还原（execute_query_dict 会临时改成 sqlite3.Row）。
+# 备份/替换 DB 文件前要释放连接时调 close_thread_connections()。
+_db_tls = threading.local()
+
+
+def _open_sqlite(path: str):
+    """新开一条连接并做一次性 PRAGMA 设置（WAL 是库级持久设置，进程内只设一次）。"""
+    conn = sqlite3.connect(path, timeout=30)
+    if path not in _wal_ready_paths:
+        conn.execute("PRAGMA journal_mode=WAL")
+        _wal_ready_paths.add(path)
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA busy_timeout=30000")
+    return conn
+
+
+def _thread_db_state() -> dict:
+    st = getattr(_db_tls, "state", None)
+    if st is None:
+        st = {"conn": None, "path": "", "depth": 0}
+        _db_tls.state = st
+    return st
+
+
+def close_thread_connections() -> None:
+    """关闭【本线程】持有的长连接（备份 / 升级替换 DB 文件前调用）。
+
+    只影响调用它的那个线程；其它线程的连接随线程结束被回收（threading.local 清空 →
+    连接对象引用计数归零 → sqlite 自动 close）。
+    """
+    st = getattr(_db_tls, "state", None)
+    if not st or st.get("conn") is None:
+        return
+    conn = st["conn"]
+    try:
+        if conn.in_transaction:
+            conn.rollback()
+        try:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except sqlite3.Error:
+            pass
+        conn.close()
+    except Exception:
+        pass
+    st["conn"] = None
+    st["path"] = ""
+
 
 @contextmanager
 def get_connection():
-    """获取数据库连接的上下文管理器
+    """获取数据库连接的上下文管理器（线程本地长连接复用）。
+
     使用方式:
         with get_connection() as conn:
             c = conn.cursor()
             c.execute(...)
     已启用 WAL 模式和 30 秒超时，支持并发读写。
     """
-    conn = None
+    path = str(DB_PATH)
+    st = _thread_db_state()
+    if st["depth"] > 0:
+        # 嵌套调用：保持旧语义 —— 独立的一次性新连接、独立事务
+        conn = _open_sqlite(path)
+        try:
+            yield conn
+        except sqlite3.Error as e:
+            logger.error(f"数据库操作失败: {e}")
+            raise
+        finally:
+            conn.close()
+        return
+
+    if st["conn"] is not None and st["path"] != path:
+        # DB_PATH 被换过（测试 / 迁移 monkeypatch）：丢掉旧连接，按新路径重建
+        try:
+            if st["conn"].in_transaction:
+                st["conn"].rollback()
+            st["conn"].close()
+        except sqlite3.Error:
+            pass
+        st["conn"] = None
+        st["path"] = ""
+
+    conn = st["conn"]
+    if conn is None:
+        conn = _open_sqlite(path)
+        st["conn"] = conn
+        st["path"] = path
+    saved_factory = conn.row_factory
+    st["depth"] = 1
     try:
-        conn = sqlite3.connect(str(DB_PATH), timeout=30, check_same_thread=False)
-        # journal_mode 是数据库级持久设置：每个新连接都再写一次会反复抢写锁，
-        # 并发请求下反而把读请求串行化。进程内首个连接设置一次即可。
-        _db_key = str(DB_PATH)
-        if _db_key not in _wal_ready_paths:
-            conn.execute("PRAGMA journal_mode=WAL")
-            _wal_ready_paths.add(_db_key)
-        conn.execute("PRAGMA synchronous=NORMAL")
-        conn.execute("PRAGMA busy_timeout=30000")
         yield conn
     except sqlite3.Error as e:
+        if conn.in_transaction:
+            conn.rollback()
         logger.error(f"数据库操作失败: {e}")
         raise
+    except BaseException:
+        if conn.in_transaction:
+            conn.rollback()
+        raise
     finally:
-        if conn:
-            conn.close()
+        st["depth"] = 0
+        conn.row_factory = saved_factory
+        if conn.in_transaction:
+            # 旧版：连接 close → 未提交事务被回滚。这里显式回滚，避免脏事务带到下一次请求。
+            conn.rollback()
+            logger.warning("[db] get_connection 退出时仍有未提交事务，已回滚（调用方漏 commit？）")
 
 
 def execute_query(sql: str, params: tuple[Any, ...] = ()):
@@ -3469,13 +3559,7 @@ def get_transaction():
     退出时自动提交，异常时自动回滚
     适用于批量导入等需要多次操作统一提交的场景
     """
-    conn = sqlite3.connect(str(DB_PATH), timeout=30)
-    _db_key = str(DB_PATH)
-    if _db_key not in _wal_ready_paths:
-        conn.execute("PRAGMA journal_mode=WAL")
-        _wal_ready_paths.add(_db_key)
-    conn.execute("PRAGMA synchronous=NORMAL")
-    conn.execute("PRAGMA busy_timeout=30000")
+    conn = _open_sqlite(str(DB_PATH))
     try:
         yield conn
         conn.commit()

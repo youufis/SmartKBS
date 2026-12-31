@@ -700,9 +700,10 @@ async def get_exam(exam_id: int, request: Request):
                 q["options"] = None
         else:
             q["options"] = None
-        # 学生不返回正确答案
+        # 学生不返回正确答案与解析（解析里通常直接写着「X 项正确」= 答案；2026-12-31 审查补漏）
         if role == 2:
             q.pop("correct_answer", None)
+            q.pop("explanation", None)
 
     if role == 2:
         questions = _ordered_for_student(questions, exam, username)
@@ -1685,7 +1686,7 @@ def _normalize_client_attempt(attempt):
 
 
 @router.post("/{exam_id}/start")
-async def start_exam(exam_id: int, request: Request):
+def start_exam(exam_id: int, request: Request):
     """学生开始考试（创建答题记录）"""
     user = get_current_user(request)
     username = user["username"]
@@ -1815,7 +1816,7 @@ _DRAFT_MAX_BYTES = 200_000  # 草稿 JSON 上限 200KB
 
 
 @router.post("/{exam_id}/save")
-async def save_exam_draft(exam_id: int, req: ExamDraftSave, request: Request):
+def save_exam_draft(exam_id: int, req: ExamDraftSave, request: Request):
     """答题中途保存草稿：刷新、误关、断网后不再整卷重做。
 
     只允许本人、只允许 in_progress、只允许在个人时限内；
@@ -2075,6 +2076,27 @@ def _claim_settlement(attempt_id: Any) -> bool:
     return bool(changed)
 
 
+
+def _settle_exam_after_submit(username: str, exam_id: int, exam_title: str, attempt: dict,
+                              exam: dict | None = None) -> None:
+    """B1: 交卷后的结算重活（参与分 / 通知 / 错题本 / 等级积分 / 学伴推送）在后台线程跑。
+
+    与改前同步版本做的事完全一致，只是不在请求线程上；幂等由 _settle_exam_attempt
+    内部的 _claim_settlement(attempt_id) 保证（抢到 settled_at 才发，重复调用不重发）。
+    exam 传的是交卷那一瞬间读到的 exam 快照（与改前同步版本传入的同一个对象），
+    这样后台也按"交卷时"的标题/及格线/教师结算，不受交卷后教师改卷的影响。
+    """
+    try:
+        from backend.reward_engine import award_participation
+        award_participation(username, "exam", str(exam_id), exam_title)
+    except Exception as rw_err:
+        logger.warning(f"考试参与积分发放失败 (user={username}, exam_id={exam_id}): {rw_err}")
+    try:
+        _settle_exam_attempt(attempt, exam)
+    except Exception as st_err:
+        logger.warning(f"考试结算失败 (user={username}, exam_id={exam_id}): {st_err}")
+        logger.warning(traceback.format_exc())
+
 def _settle_exam_attempt(attempt: dict, exam: dict | None = None) -> dict:
     """一份考试答卷判分完毕后的收尾：成绩通知 + 教师通知 + 错题本 + 等级积分 + 学伴推送
 
@@ -2269,7 +2291,7 @@ def _exam_nokey_entry(q: dict[str, Any], mode: str, student_answer: str) -> dict
 
 
 @router.post("/{exam_id}/submit")
-async def submit_exam(exam_id: int, req: ExamSubmit, request: Request):
+def submit_exam(exam_id: int, req: ExamSubmit, request: Request):
     """学生提交答案并自动批改（支持简答题 AI 语义批改 + 主观题/作文 AI 多维评分）"""
     user = get_current_user(request)
     username = user["username"]
@@ -2501,23 +2523,30 @@ async def submit_exam(exam_id: int, req: ExamSubmit, request: Request):
     # ── 判分后续动作：S-GRADING(P2) ──
     # 参与分与成绩无关，当场发；成绩通知/教师通知/错题本/等级积分/学伴推送
     # 都必须等主观题判完，否则发出去的就是"只含客观分的临时成绩"。
-    try:
-        from backend.reward_engine import award_participation
-        award_participation(username, "exam", str(exam_id), exam["title"])
-    except Exception as rw_err:
-        logger.warning(f"考试参与积分发放失败 (user={username}, exam_id={exam_id}): {rw_err}")
-
     if not pending_ai:
+        # B1: 结算异步化 —— 上面判分 + 写 attempt（score 已落库）已完成，学生立刻拿到分数；
+        # 参与分 / 通知×2 / 错题本 / 等级积分 / 学伴推送 丢后台线程（spawn_bg），响应先回。
+        # 幂等：_settle_exam_attempt 内部 _claim_settlement 抢占 settled_at，重复调用只生效一次；
+        # 内容的等价性：_settle_exam_after_submit 逐行照搬改前同步版本。
         try:
-            _settle_exam_attempt({
-                "id": attempt_id, "exam_id": exam_id, "student_username": username,
-                "score": earned_score, "total_score": total_score,
-                "answers": json.dumps(graded_answers, ensure_ascii=False),
-            }, exam)
+            spawn_bg(
+                _settle_exam_after_submit, username, exam_id, exam["title"],
+                {"id": attempt_id, "exam_id": exam_id, "student_username": username,
+                 "score": earned_score, "total_score": total_score,
+                 "answers": json.dumps(graded_answers, ensure_ascii=False)},
+                exam,
+                name=f"exam-settle-{attempt_id}",
+            )
         except Exception as st_err:
-            logger.warning(f"考试结算失败 (user={username}, exam_id={exam_id}): {st_err}")
+            logger.warning(f"考试结算调度失败 (user={username}, exam_id={exam_id}): {st_err}")
             logger.warning(traceback.format_exc())
     else:
+        # 有主观题待后台批改：参与分照旧当场发（与改前一致），其余留给后台批改器结算
+        try:
+            from backend.reward_engine import award_participation
+            award_participation(username, "exam", str(exam_id), exam["title"])
+        except Exception as rw_err:
+            logger.warning(f"考试参与积分发放失败 (user={username}, exam_id={exam_id}): {rw_err}")
         logger.info(f"考试 {exam_id} 答卷 {attempt_id} 已提交, {pending_ai} 道主观题转入后台批改队列")
 
     result = {
@@ -2958,7 +2987,7 @@ async def get_my_attempt_detail(exam_id: int, attempt_id: int, request: Request)
 
 
 @router.get("/attempt/{attempt_id}/grading-status", summary="批改进度轮询（不含题目与参考答案）")
-async def get_attempt_grading_status(attempt_id: int, request: Request):
+def get_attempt_grading_status(attempt_id: int, request: Request):
     """S-GRADING(P2): 前端在主观题后台批改期间轮询这个轻量接口拿最终分数。
 
     刻意不下发题面/参考答案：考试可能设置「不立即公布结果」，
@@ -3060,7 +3089,7 @@ async def get_my_results(request: Request):
 
 
 @router.get("/{exam_id}/results")
-async def get_exam_results(exam_id: int, request: Request):
+def get_exam_results(exam_id: int, request: Request):
     """获取考试成绩统计（教师/管理员）"""
     user = get_current_user(request)
     username = user["username"]

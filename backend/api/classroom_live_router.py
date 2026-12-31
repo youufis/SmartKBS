@@ -108,7 +108,7 @@ def _decorate_channel(row: dict[str, Any], now: float) -> dict[str, Any] | None:
 
 
 @router.get("/state", summary="学生端课堂实况（只读快照）")
-async def live_state(request: Request):
+def live_state(request: Request):
     user = get_current_user(request)
     now = time.time()
     scope = _viewer_scope(request, user)

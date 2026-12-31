@@ -8,6 +8,8 @@
 - 学生 (role=2): 查自身 grade_id/class_id 与教师匹配
 """
 import sqlite3
+import threading
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Any, Optional
 
@@ -16,6 +18,25 @@ from backend.logger import logger
 from backend.school_year import (expected_school_year_by_date, label_of, read_data_school_year,
                                  target_school_year, write_data_school_year)
 from backend.auth import ROLE_ADMIN, ROLE_TEACHER, ROLE_STUDENT
+
+
+# ── 请求级可见性 memo（A3）──────────────────────────────────────────────────
+# 列表接口（测验列表 / 练习列表）对同一批 creator 逐行调 check_activity_visibility，
+# 每次内部要走 is_admin → 查 users → can_access_class（多次查询）。实测 20.5ms/次 × 22 行。
+# 这里给「一次请求内」加个可选 memo：with visibility_memo_scope(): 期间的
+# is_student_in_teacher_scope / can_access_class 结果按 key 复用；**退出 with 即丢弃**
+# （不做跨请求缓存 → 权限变更立即生效，不存在陈旧窗口）。不进入 with 时行为与原先完全一致。
+_vis_memo_tls = threading.local()
+
+
+@contextmanager
+def visibility_memo_scope():
+    prev = getattr(_vis_memo_tls, "memo", None)
+    _vis_memo_tls.memo = {}
+    try:
+        yield
+    finally:
+        _vis_memo_tls.memo = prev
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -376,33 +397,51 @@ def can_access_grade(username: str, grade_id: int) -> bool:
 def can_access_class(username: str, grade_id: int, class_id: int) -> bool:
     """用户是否有权限访问该班级"""
     from backend.auth import is_admin
+    memo = getattr(_vis_memo_tls, "memo", None)
+    mkey = ("access", username, grade_id, class_id)
+    if memo is not None and mkey in memo:
+        return memo[mkey]
     if is_admin(username):
-        return True
-    rows = execute_query(
-        "SELECT 1 FROM teacher_assignments WHERE teacher_username=? AND grade_id=? AND class_id=?",
-        (username, grade_id, class_id),
-    )
-    if rows:
-        return True
-    rows = execute_query(
-        "SELECT 1 FROM teacher_assignments WHERE teacher_username=? AND grade_id=? AND class_id IS NULL",
-        (username, grade_id),
-    )
-    return len(rows) > 0
+        result = True
+    else:
+        rows = execute_query(
+            "SELECT 1 FROM teacher_assignments WHERE teacher_username=? AND grade_id=? AND class_id=?",
+            (username, grade_id, class_id),
+        )
+        if rows:
+            result = True
+        else:
+            rows = execute_query(
+                "SELECT 1 FROM teacher_assignments WHERE teacher_username=? AND grade_id=? AND class_id IS NULL",
+                (username, grade_id),
+            )
+            result = len(rows) > 0
+    if memo is not None:
+        memo[mkey] = result
+    return result
 
 
 def is_student_in_teacher_scope(student_username: str, teacher_username: str) -> bool:
     """判断学生是否在教师的管辖范围内"""
     from backend.auth import is_admin
+    memo = getattr(_vis_memo_tls, "memo", None)
+    mkey = ("scope", student_username, teacher_username)
+    if memo is not None and mkey in memo:
+        return memo[mkey]
     if is_admin(teacher_username):
-        return True
-    student = execute_query_dict(
-        "SELECT grade_id, class_id FROM users WHERE username=?", (student_username,)
-    )
-    if not student or not student[0].get("grade_id"):
-        return False
-    s = student[0]
-    return can_access_class(teacher_username, s["grade_id"], s.get("class_id") or 0)
+        result = True
+    else:
+        student = execute_query_dict(
+            "SELECT grade_id, class_id FROM users WHERE username=?", (student_username,)
+        )
+        if not student or not student[0].get("grade_id"):
+            result = False
+        else:
+            s = student[0]
+            result = can_access_class(teacher_username, s["grade_id"], s.get("class_id") or 0)
+    if memo is not None:
+        memo[mkey] = result
+    return result
 
 
 def get_students_in_scope(username: str, grade_id: int | None = None, class_id: int | None = None) -> list[dict[str, Any]]:

@@ -14,6 +14,7 @@ from datetime import datetime
 from typing import Optional, Any
 
 from fastapi import APIRouter, HTTPException, Request, Query
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from backend.api.dependencies import get_current_user
@@ -1621,13 +1622,16 @@ async def review_practice_attempt(req: PracticeReviewRequest, request: Request):
 async def list_my_practices(request: Request):
     """[学生] 查看分配给自己的练习任务"""
     user = get_current_user(request)
-    username = user["username"]
-    role = user.get("role", 2)
-
-    if role != 2:
+    if user.get("role", 2) != 2:
         # 教师/管理员查看自己布置的练习
         return await list_teacher_sessions(request)
+    # A2: 学生分支全是同步 SQLite 调用 —— 丢 anyio 线程池，别占事件循环（响应逐字段不变）
+    return await run_in_threadpool(_list_student_practices, user)
 
+
+def _list_student_practices(user: dict[str, Any]) -> dict[str, Any]:
+    """[学生] 练习列表的同步实现（只由 list_my_practices 丢线程池调用）。"""
+    username = user["username"]
     grade, cls = _student_scope(username)
 
     # P9: 可见性只由 target_* 决定。旧实现额外要求"发布者必须是本班教师或管理员",
@@ -1666,7 +1670,10 @@ async def list_my_practices(request: Request):
         (username, username, username, f'%"{username}"%', grade, f"%{grade}%"),
     )
     # 精确判定(班级归一化 + 定向名单成员), SQL 只做粗筛
-    visible = [r for r in rows if _session_visible_to_student(r, username, grade, cls)]
+    # A3: 请求级 memo —— 同一 creator 的管辖范围只判一次（退出 with 即丢）
+    from backend.permission_service import visibility_memo_scope
+    with visibility_memo_scope():
+        visible = [r for r in rows if _session_visible_to_student(r, username, grade, cls)]
     creator_map = _user_info_map({r["creator_username"] for r in visible if r.get("creator_username")})
 
     result = []
@@ -1759,7 +1766,7 @@ async def get_my_practice(session_id: int, request: Request):
 
 
 @router.post("/my-sessions/{session_id}/submit")
-async def submit_practice(session_id: int, req: PracticeSubmitRequest, request: Request):
+def submit_practice(session_id: int, req: PracticeSubmitRequest, request: Request):
     """[学生] 提交练习答案"""
     user = get_current_user(request)
     username = user["username"]
@@ -1907,15 +1914,19 @@ async def submit_practice(session_id: int, req: PracticeSubmitRequest, request: 
 
     # ── 结算：参与分与成绩无关, 当场发; 错题本与等级积分等判分完整再结算 ──
     if not pending_ai:
-        # W7: 练习错题不再漏记（含主观题的答卷由后台批改器调用同一套结算）
+        # B1: 结算异步化 —— 判分 + 写 practice_attempts 已完成，学生立刻拿到分数；
+        # 错题本 / 等级积分 / 参与分 走后台线程（_spawn_bg）。_settle_practice_attempt 与
+        # reward_engine 的 award_* 均自带幂等（upsert / INSERT OR IGNORE + 去重），可安全重入。
+        sess_title = sess.get("title", "") or f"练习#{session_id}"
         try:
-            _settle_practice_attempt({
-                "session_id": session_id, "student_username": username,
-                "answers": json.dumps(graded, ensure_ascii=False),
-                "score": earned, "total_score": total,
-            })
+            _spawn_bg(_settle_practice_after_submit, username, session_id, sess_title,
+                      {"session_id": session_id, "student_username": username,
+                       "answers": json.dumps(graded, ensure_ascii=False),
+                       "score": earned, "total_score": total},
+                      name=f"practice-settle-{session_id}-{username}")
         except Exception as wb_err:
-            logger.warning(f"练习结算失败 (user={username}, session={session_id}): {wb_err}")
+            logger.warning(f"练习结算调度失败 (user={username}, session={session_id}): {wb_err}")
+            logger.warning(traceback.format_exc())
     else:
         # 主观题还挂在后台批改队列里：先把已判完的客观题记进错题本。
         # 否则批改器一旦没跑（或跑得很慢），这份答卷的错题在错题本里会一直不出现。
@@ -1925,13 +1936,12 @@ async def submit_practice(session_id: int, req: PracticeSubmitRequest, request: 
         except Exception as wb_err:
             logger.warning(f"练习错题预记失败 (user={username}, session={session_id}): {wb_err}")
             logger.warning(traceback.format_exc())
-
-    try:
-        from backend.reward_engine import award_participation
-        sess_title = sess.get("title", "") or f"练习#{session_id}"
-        award_participation(username, "practice", str(session_id), sess_title)
-    except Exception as rw_err:
-        logger.warning(f"练习参与积分发放失败 (user={username}, session_id={session_id}): {rw_err}")
+        try:
+            from backend.reward_engine import award_participation
+            sess_title = sess.get("title", "") or f"练习#{session_id}"
+            award_participation(username, "practice", str(session_id), sess_title)
+        except Exception as rw_err:
+            logger.warning(f"练习参与积分发放失败 (user={username}, session_id={session_id}): {rw_err}")
 
     logger.info(f"学生 {username} 提交练习 {session_id}: {earned}/{total}")
     return {
@@ -2086,6 +2096,20 @@ def _settle_practice_wrong_book(username: str, sid: Any, graded: dict[str, Any],
 # 批改器本轮刚判完的题号（attempt_id -> keys）：finalize 只补记这批，避免与提交时重复
 _PRACTICE_JUST_GRADED: dict[int, set[str]] = {}
 
+
+
+def _settle_practice_after_submit(username: str, session_id: int, sess_title: str, attempt: dict) -> None:
+    """B1: 练习提交后的结算重活（错题本 / 等级积分 / 参与分）在后台线程跑（逐行照搬改前同步版本）。"""
+    try:
+        _settle_practice_attempt(attempt)
+    except Exception as wb_err:
+        logger.warning(f"练习结算失败 (user={username}, session={session_id}): {wb_err}")
+        logger.warning(traceback.format_exc())
+    try:
+        from backend.reward_engine import award_participation
+        award_participation(username, "practice", str(session_id), sess_title)
+    except Exception as rw_err:
+        logger.warning(f"练习参与积分发放失败 (user={username}, session_id={session_id}): {rw_err}")
 
 def _settle_practice_attempt(attempt: dict[str, Any],
                              wrong_only_keys: set[str] | None = None) -> dict[str, Any]:

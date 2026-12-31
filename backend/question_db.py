@@ -3,6 +3,7 @@
 独立于 smartkb.db，使用单独的 questions.db 文件
 """
 import sqlite3
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -552,31 +553,96 @@ def init_question_db():
 
 _wal_ready_paths: set[str] = set()
 
+# ── 连接复用（线程本地长连接）——与 backend/database.py 同一套做法 ──────────────
+# 每次 execute_* 新开连接实测 4.7–6.9 ms（新连接首次触文件 5–7 ms），复用后 ~0.01 ms。
+# 语义与旧版一致：退出时有未提交事务 → rollback；嵌套调用仍开一次性新连接；
+# 本库连接固定 row_factory=sqlite3.Row（旧版每次连接都设）。
+_qdb_tls = threading.local()
+
+
+def _open_sqlite(path: str):
+    conn = sqlite3.connect(path, timeout=30)
+    conn.row_factory = sqlite3.Row  # 支持按列名访问
+    if path not in _wal_ready_paths:
+        conn.execute("PRAGMA journal_mode=WAL")
+        _wal_ready_paths.add(path)
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA busy_timeout=30000")
+    return conn
+
+
+def _thread_db_state() -> dict:
+    st = getattr(_qdb_tls, "state", None)
+    if st is None:
+        st = {"conn": None, "path": "", "depth": 0}
+        _qdb_tls.state = st
+    return st
+
+
+def close_thread_connections() -> None:
+    """关闭【本线程】持有的长连接（备份 / 升级替换 DB 文件前调用）。"""
+    st = getattr(_qdb_tls, "state", None)
+    if not st or st.get("conn") is None:
+        return
+    conn = st["conn"]
+    try:
+        if conn.in_transaction:
+            conn.rollback()
+        try:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except sqlite3.Error:
+            pass
+        conn.close()
+    except Exception:
+        pass
+    st["conn"] = None
+    st["path"] = ""
+
 
 @contextmanager
 def get_connection():
-    """获取试题库数据库连接的上下文管理器
+    """获取试题库数据库连接的上下文管理器（线程本地长连接复用）。
     已启用 WAL 模式和 30 秒超时，支持并发读写。
     """
-    conn = None
+    path = str(DB_PATH)
+    st = _thread_db_state()
+
+    if st["depth"] > 0 or (st["conn"] is not None and st["path"] != path):
+        # 嵌套调用 / DB_PATH 变化：一次性新连接（旧语义）
+        conn = _open_sqlite(path)
+        try:
+            yield conn
+        except sqlite3.Error as e:
+            logger.error(f"试题库数据库操作失败: {e}")
+            raise
+        finally:
+            conn.close()
+        return
+
+    conn = st["conn"]
+    if conn is None:
+        conn = _open_sqlite(path)
+        st["conn"] = conn
+        st["path"] = path
+    saved_factory = conn.row_factory
+    st["depth"] = 1
     try:
-        conn = sqlite3.connect(str(DB_PATH), timeout=30, check_same_thread=False)
-        conn.row_factory = sqlite3.Row  # 支持按列名访问
-        # journal_mode 是数据库级持久设置：每个新连接都再写一次会反复抢写锁，
-        # 并发请求下反而把读请求串行化。进程内首个连接设置一次即可。
-        _db_key = str(DB_PATH)
-        if _db_key not in _wal_ready_paths:
-            conn.execute("PRAGMA journal_mode=WAL")
-            _wal_ready_paths.add(_db_key)
-        conn.execute("PRAGMA synchronous=NORMAL")
-        conn.execute("PRAGMA busy_timeout=30000")
         yield conn
     except sqlite3.Error as e:
+        if conn.in_transaction:
+            conn.rollback()
         logger.error(f"试题库数据库操作失败: {e}")
         raise
+    except BaseException:
+        if conn.in_transaction:
+            conn.rollback()
+        raise
     finally:
-        if conn:
-            conn.close()
+        st["depth"] = 0
+        conn.row_factory = saved_factory
+        if conn.in_transaction:
+            conn.rollback()
+            logger.warning("[question_db] get_connection 退出时仍有未提交事务，已回滚（调用方漏 commit？）")
 
 
 def execute_query(sql: str, params: tuple[Any, ...] = ()):

@@ -211,6 +211,109 @@ def register_middleware(app: FastAPI):
     app.add_middleware(AuthMiddleware)
     # 放最外层：401/403、静态文件、SPA 外壳都能戴帽
     app.add_middleware(SecurityHeadersMiddleware)
+    # 纯观测（慢请求 / 事件循环滞后）：放最外层，耗时含全部中间件与路由；不改响应
+    app.add_middleware(SlowRequestLogMiddleware)
+
+
+# ── 慢请求 / 事件循环滞后观测（纯观测，不改任何响应）────────────────────────────
+#
+# 2026-12-31 延迟诊断结论：单进程单事件循环被同步 SQLite 调用占满。现场最缺的是「谁在堵」。
+# 这里只做两件事，不写库、不改响应体、不缓冲 body：
+#   1) 慢请求：[进入 → 响应头发出] 耗时 ≥ SMARTKB_SLOW_REQUEST_MS（默认 100ms）记一条 [slow]；
+#   2) 事件循环滞后：每 500ms 测一次调度延迟，≥ SMARTKB_LOOP_LAG_WARN_MS（默认 50ms）记 [loop-lag]。
+# 写成纯 ASGI（不用 BaseHTTPMiddleware），不额外包一层，SSE/流式不受影响。
+import os as _os
+import time as _time
+import asyncio as _asyncio
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        raw = _os.environ.get(name, "")
+        return float(raw) if str(raw).strip() else float(default)
+    except (TypeError, ValueError):
+        return float(default)
+
+
+_SLOW_REQUEST_MS = _env_float("SMARTKB_SLOW_REQUEST_MS", 100.0)
+_LOOP_LAG_WARN_MS = _env_float("SMARTKB_LOOP_LAG_WARN_MS", 50.0)
+_LOOP_LAG_INTERVAL = 0.5
+_loop_lag_task = None
+
+
+async def _loop_lag_monitor() -> None:
+    loop = _asyncio.get_running_loop()
+    while True:
+        t0 = loop.time()
+        await _asyncio.sleep(_LOOP_LAG_INTERVAL)
+        lag_ms = (loop.time() - t0 - _LOOP_LAG_INTERVAL) * 1000.0
+        if lag_ms >= _LOOP_LAG_WARN_MS:
+            logger.warning(f"[loop-lag] {lag_ms:.0f}ms（事件循环被阻塞；阈值 {_LOOP_LAG_WARN_MS:.0f}ms）")
+
+
+_THREAD_LIMITER_TARGET = 64
+_thread_limiter_raised = False
+
+
+def _raise_default_thread_limiter() -> None:
+    """anyio 默认可占位 40：热点路由改为 run_in_threadpool 后需要更大余量（64）。
+
+    必须在运行中的事件循环里取 limiter，所以放到首个请求时做一次（幂等）。
+    """
+    global _thread_limiter_raised
+    if _thread_limiter_raised:
+        return
+    _thread_limiter_raised = True
+    try:
+        from anyio.to_thread import current_default_thread_limiter
+        lim = current_default_thread_limiter()
+        if lim.total_tokens < _THREAD_LIMITER_TARGET:
+            lim.total_tokens = _THREAD_LIMITER_TARGET
+    except Exception as exc:      # 取不到就保持默认（40），不影响功能
+        logger.debug(f"[threadpool] 调整默认线程池上限失败(忽略): {exc}")
+
+
+def _ensure_loop_lag_monitor() -> None:
+    """首个 HTTP 请求到达时起一个 loop-lag 观测协程（不依赖 main.py 的 lifespan 改动）。"""
+    global _loop_lag_task
+    _raise_default_thread_limiter()
+    task = _loop_lag_task
+    if task is not None and not task.done():
+        return
+    try:
+        loop = _asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    _loop_lag_task = loop.create_task(_loop_lag_monitor())
+
+
+class SlowRequestLogMiddleware:
+    """纯 ASGI 慢请求计时：只统计到「响应头发出」为止，超阈值打一条 [slow] 日志。"""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        _ensure_loop_lag_monitor()
+        t0 = _time.perf_counter()
+        done = False
+
+        async def _send(message: Message) -> None:
+            nonlocal done
+            if not done and message.get("type") == "http.response.start":
+                done = True
+                ms = (_time.perf_counter() - t0) * 1000.0
+                if ms >= _SLOW_REQUEST_MS:
+                    logger.warning(
+                        f"[slow] {scope.get('method', '')} {scope.get('path', '')} "
+                        f"-> {message.get('status', 0)} {ms:.0f}ms"
+                    )
+            await send(message)
+
+        await self.app(scope, receive, _send)
 
 
 # ── SSE 与"压不动"的响应必须跳过 GZip ──────────────────────────────────────

@@ -18,6 +18,7 @@ from fastapi import APIRouter, HTTPException, Request, Query, WebSocket, WebSock
 from pydantic import BaseModel, Field
 
 from backend.api.dependencies import get_current_user
+from backend.async_utils import spawn_bg as _spawn_bg
 from backend.text_utils import clip
 from backend.database import (
     execute_query, execute_insert_update, execute_batch, execute_query_dict,
@@ -48,7 +49,7 @@ from backend.api.ai_service import call_ai_async
 from backend.utils import extract_json_from_text
 from backend.question_db import execute_update as qb_execute_update
 from backend.config import MEDIA_ROOT
-from backend.permission_service import get_user_grade_class, check_activity_visibility
+from backend.permission_service import (get_user_grade_class, check_activity_visibility, visibility_memo_scope)
 from backend.question_ws import ADMIN_ROOM, class_room, question_ws
 
 router = APIRouter()
@@ -1063,7 +1064,7 @@ async def update_question(question_id: int, req: QuestionUpdate, request: Reques
 
 
 @router.get("/quizzes", summary="获取随堂测验列表")
-async def list_quizzes(
+def list_quizzes(
     request: Request,
     status: str = Query("", description="筛选状态"),
     sort: str = Query("latest", description="latest=创建时间倒序, custom=教师手动调整的顺序"),
@@ -1123,18 +1124,20 @@ async def list_quizzes(
             tuple(params),
         )
         rows = []
-        for r in all_rows:
-            if check_activity_visibility(
-                student_username=username,
-                student_grade=s_grade,
-                student_class=s_class,
-                creator_username=r[1],
-                target_scope=r[8] if len(r) > 8 else "teacher_classes",
-                target_grade=r[9] if len(r) > 9 else "",
-                target_class=r[10] if len(r) > 10 else "",
-                target_users=r[11] if len(r) > 11 else "",
-            ):
-                rows.append(r)
+        # A3: 请求级 memo —— 同一 creator 的管辖范围/班级权限只判一次（退出 with 即丢）
+        with visibility_memo_scope():
+            for r in all_rows:
+                if check_activity_visibility(
+                    student_username=username,
+                    student_grade=s_grade,
+                    student_class=s_class,
+                    creator_username=r[1],
+                    target_scope=r[8] if len(r) > 8 else "teacher_classes",
+                    target_grade=r[9] if len(r) > 9 else "",
+                    target_class=r[10] if len(r) > 10 else "",
+                    target_users=r[11] if len(r) > 11 else "",
+                ):
+                    rows.append(r)
         # 内存分页
         offset_idx = (page - 1) * page_size
         rows = rows[offset_idx:offset_idx + page_size]
@@ -1204,6 +1207,19 @@ async def list_quizzes(
         for q in missing:
             q["subject"] = fallback.get(q["id"], "")
 
+    # 安全热修（2026-12-31 审查发现）：学生列表原先会把每道题的 answer / explanation 一起下发
+    # （答题界面只用 question / options / type / svg 渲染，用不到它们；正确答案在提交后由
+    #  /quizzes/{id}/answer 与 /my-result 返回）。这里只对学生剥掉，教师/管理员分支保持原样
+    #  （测验编辑、QuizManager 导入要用）。必须放在 _quiz_subjects 之后：老卷的学科反查要用题里的题库 id。
+    if role == 2:
+        for q in quizzes:
+            _qs = q.get("questions")
+            if isinstance(_qs, list):
+                for _item in _qs:
+                    if isinstance(_item, dict):
+                        _item.pop("answer", None)
+                        _item.pop("explanation", None)
+
     return {"quizzes": quizzes}
 
 
@@ -1230,7 +1246,7 @@ async def reorder_quizzes(req: ReorderIdsRequest, request: Request):
 
 
 @router.post("/quizzes/{quiz_id}/answer", summary="提交测验答案")
-async def submit_quiz_answer(quiz_id: int, req: QuizAnswerSubmit, request: Request):
+def submit_quiz_answer(quiz_id: int, req: QuizAnswerSubmit, request: Request):
     """学生提交随堂测验答案"""
     user = get_current_user(request)
     username = user["username"]
@@ -1365,20 +1381,23 @@ async def submit_quiz_answer(quiz_id: int, req: QuizAnswerSubmit, request: Reque
     # ── 积分奖励 ──
     # 参与分与成绩无关，当场发；等级分必须等判分完整，否则按"只含客观分"的临时成绩发档。
     quiz_title = quiz_row.get("title") or f"测验#{quiz_id}"
-    try:
-        from backend.reward_engine import award_participation
-        award_participation(username, "quiz", str(quiz_id), quiz_title)
-    except Exception as e:
-        logger.warning(f"测验参与积分发放失败 (user={username}, quiz_id={quiz_id}): {e}")
-        logger.warning(traceback.format_exc())
-
     if not pending_ai:
+        # B1: 结算异步化 —— 判分 + 写 interaction_quiz_answers 已完成，学生立刻拿到分数；
+        # 参与分 + 等级积分 走后台线程（award_* 自带幂等：INSERT OR IGNORE + 守卫）。
         try:
-            _settle_quiz_answer({"id": row_id, "quiz_id": quiz_id, "student_username": username,
-                                 "score": earned}, quiz_title, q_total)
+            _spawn_bg(_settle_quiz_after_submit, username, quiz_id, quiz_title, q_total,
+                      {"id": row_id, "quiz_id": quiz_id, "student_username": username, "score": earned},
+                      name=f"quiz-settle-{row_id}")
         except Exception as e:
-            logger.warning(f"测验结算失败 (user={username}, quiz_id={quiz_id}): {e}")
+            logger.warning(f"测验结算调度失败 (user={username}, quiz_id={quiz_id}): {e}")
+            logger.warning(traceback.format_exc())
     else:
+        try:
+            from backend.reward_engine import award_participation
+            award_participation(username, "quiz", str(quiz_id), quiz_title)
+        except Exception as e:
+            logger.warning(f"测验参与积分发放失败 (user={username}, quiz_id={quiz_id}): {e}")
+            logger.warning(traceback.format_exc())
         logger.info(f"测验 {quiz_id} 答卷 {row_id} 已提交，{pending_ai} 道主观题转入后台批改队列")
 
     return {
@@ -1390,6 +1409,20 @@ async def submit_quiz_answer(quiz_id: int, req: QuizAnswerSubmit, request: Reque
         "pending_ai": pending_ai,
     }
 
+
+
+def _settle_quiz_after_submit(username: str, quiz_id: int, quiz_title: str, q_total: float, row: dict) -> None:
+    """B1: 测验提交后的结算（参与分 + 等级积分）在后台线程跑（逐行照搬改前同步版本）。"""
+    try:
+        from backend.reward_engine import award_participation
+        award_participation(username, "quiz", str(quiz_id), quiz_title)
+    except Exception as e:
+        logger.warning(f"测验参与积分发放失败 (user={username}, quiz_id={quiz_id}): {e}")
+        logger.warning(traceback.format_exc())
+    try:
+        _settle_quiz_answer(row, quiz_title, q_total)
+    except Exception as e:
+        logger.warning(f"测验结算失败 (user={username}, quiz_id={quiz_id}): {e}")
 
 def _settle_quiz_answer(row: dict, quiz_title: str = "", q_total: float = 0) -> dict:
     """一份测验答卷判分完整后的收尾：按最终得分率发等级积分(参与分提交时已发)。
