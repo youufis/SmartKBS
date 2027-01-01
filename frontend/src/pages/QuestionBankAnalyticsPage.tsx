@@ -84,7 +84,8 @@ const QuestionBankAnalyticsPage: React.FC = () => {
     try {
       setData(await questionsApi.getQuestionAnalytics(params))
     } catch (e: any) {
-      const detail = e?.response?.data?.detail
+      // 422 的原始校验数组已被 client.ts 拦截器压成字符串，要判结构走 detail_raw（没有就退回 detail）
+      const detail = e?.response?.data?.detail_raw ?? e?.response?.data?.detail
       const legacyRoute = Array.isArray(detail)
         && detail.some((x: any) => Array.isArray(x?.loc) && x.loc.includes('question_id'))
       const msg = e?.response?.status === 404 || legacyRoute

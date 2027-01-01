@@ -6,7 +6,8 @@ export type ActivityType = 'exam' | 'practice' | 'quick_quiz' | 'task' | 'quiz' 
 
 /** 活动信息 */
 export interface ActivityItem {
-  id: number;
+  /** 对话作业(task) 的 id 是字符串（创建者_标题_时间戳_随机），其余类型是整数 */
+  id: number | string;
   title: string;
   status: string;
   activity_type: ActivityType;
@@ -67,7 +68,7 @@ export interface ActivityStatistics {
 /** 活动详情（含完成状态） */
 export interface ActivityStatusDetail {
   activity: {
-    id: number;
+    id: number | string;
     title: string;
     type: ActivityType;
     type_label: string;
@@ -118,7 +119,7 @@ export async function listActivities(params?: {
 /** 获取活动完成状态详情 */
 export async function getActivityStatus(
   activityType: ActivityType,
-  activityId: number,
+  activityId: number | string,
   params?: {
     grade_id?: number;
     class_id?: number;

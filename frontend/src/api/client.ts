@@ -131,6 +131,34 @@ apiClient.interceptors.request.use(
   (error: AxiosError) => Promise.reject(error)
 );
 
+/**
+ * FastAPI 请求校验失败（422）的 detail 是「对象数组」：`[{type, loc, msg, input}]`。
+ * 各页面统一用 `message.error(err.response.data.detail)` 弹提示，而 antd message 会把
+ * 内容当 React 子节点渲染 —— 对象数组直接触发 React #31「Objects are not valid as a
+ * React child」，异常冒到全局 ErrorBoundary，整页白屏（活动监控 → 对话作业「查看完成情况」
+ * 被 422 打崩就是这么来的）。
+ * 这里统一压成一句可读文本写回 detail；原始数组另存 detail_raw，少数需要结构化判断的调用读它。
+ */
+function normalizeValidationDetail(error: AxiosError): void {
+  const data = error.response?.data as { detail?: unknown; detail_raw?: unknown } | undefined;
+  if (!data || typeof data !== 'object' || !Array.isArray(data.detail)) return;
+  const raw: unknown[] = data.detail;
+  data.detail_raw = raw;
+  const text = raw
+    .map((item) => {
+      if (typeof item === 'string') return item;
+      const it = item as { loc?: unknown; msg?: unknown } | null;
+      const loc = Array.isArray(it?.loc)
+        ? it.loc.filter((seg) => seg !== 'body' && seg !== 'query' && seg !== 'path').join('.')
+        : '';
+      const msg = typeof it?.msg === 'string' ? it.msg : JSON.stringify(item);
+      return loc ? `${loc}: ${msg}` : msg;
+    })
+    .filter(Boolean)
+    .join('；');
+  data.detail = text || '请求参数不合法';
+}
+
 // 响应拦截器：滑动续期收新令牌；401 一律"停轮询 + 清凭证 + 广播跳登录"
 apiClient.interceptors.response.use(
   (response: AxiosResponse) => {
@@ -139,6 +167,7 @@ apiClient.interceptors.response.use(
   },
   (error: AxiosError) => {
     adoptRenewedToken(error.response);
+    normalizeValidationDetail(error);
     if (error.response?.status === 401) {
       handleUnauthorized(error);
     }

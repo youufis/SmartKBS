@@ -257,7 +257,8 @@ const ActivityMonitorPage: React.FC = () => {
       setStatusDetail(res);
       setStatusPage(p);
     } catch (err: any) {
-      message.error(err?.response?.data?.detail || t('activityMonitor.loadStatusFailed'));
+      // detail 已被 client.ts 的拦截器归一成字符串；这里再 String() 一道，杜绝把对象交给 React 渲染
+      message.error(String(err?.response?.data?.detail || t('activityMonitor.loadStatusFailed')));
     } finally {
       setStatusLoading(false);
     }

@@ -1393,6 +1393,8 @@ Current version **9.5.0**. Merged into an outline by feature; per-commit detail 
 - 🔐 **Answer protection**: the student quiz list and the exam detail no longer return reference answers or explanations
 - ⚡ **Responsiveness (cont.)**: login check, morning push, dashboard and guide heavy endpoints moved off the event loop · slower polling on home and OpenMAIC pages · OpenMAIC cloud probe cached 300 s with single-flight and refresh throttle · guide index warm-up at startup
 - 🔎 **Slow-request logs**: now include client IP / UA / referer / query string
+- 🩹 **Activity monitor**: completion detail for dialogue homework works again · task ids are looked up as text (all ten activity types unified)
+- 🧯 **Error messages**: validation failures (422) are turned into readable text · a toast no longer white-screens the page
 
 ### v7.x-v9.4.0
 

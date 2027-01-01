@@ -430,7 +430,9 @@ def _activity_roster(
 
 def _get_students_with_completion(
     activity_type: str,
-    activity_id: int,
+    # 不全是整数：tasks.id 是 TEXT（形如 youufis_标题_时间戳_随机）。整型主键对字符串绑定
+    # 仍按列亲和性命中，所以这里与 _lookup_activity 一样用 Any，不要收紧成 int。
+    activity_id: Any,
     grade_id: Optional[int] = None,
     class_id: Optional[int] = None,
     teacher_username: str = "",
@@ -778,7 +780,7 @@ def list_teacher_activities(
         teacher_rows = db_execute("SELECT username FROM users WHERE role IN (0, 1)")
         creators = [r[0] for r in teacher_rows if r and r[0]]
         all_activities = _get_teacher_activities(username, creators=creators, admin_view=True)
-        seen: set[tuple[str, int]] = set()
+        seen: set[tuple[str, Any]] = set()
         deduped = []
         for act in all_activities:
             key = (act["activity_type"], act["id"])
@@ -852,7 +854,7 @@ def _unregistered_type(activity_type: str):
     return None, None
 
 
-def _lookup_activity(activity_type: str, activity_id: int, username: str):
+def _lookup_activity(activity_type: str, activity_id: Any, username: str):
     """
     根据类型查找活动记录，返回 (record_dict, db_source)
     db_source: 'qdb' 表示 questions.db, 'db' 表示 smartkb.db
@@ -933,7 +935,11 @@ def _lookup_activity(activity_type: str, activity_id: int, username: str):
 @router.get("/activity-monitor/activities/{activity_type}/{activity_id}/status")
 def get_activity_completion_status(
     activity_type: str,
-    activity_id: int,
+    # 必须是 str：10 类活动里只有「对话作业(task)」的主键不是整数（tasks.id 是 TEXT，形如
+    # youufis_个人学习计划书_1798614089_f64b7db6）。写成 int 时 FastAPI 解析失败直接 422，
+    # 前端又把 422 的 detail（对象数组）交给 message.error → React #31 整页崩。
+    # 其余 9 类整型主键在 sqlite 里对字符串绑定仍按列亲和性匹配，故 str 通吃（已逐类实测）。
+    activity_id: str,
     request: Request,
     grade_id: int = Query(None, description="年级ID"),
     class_id: int = Query(None, description="班级ID"),
@@ -1433,7 +1439,7 @@ def _build_supervision_snapshot(user: Dict[str, Any], grade_id: Optional[int],
         creators = [r[0] for r in db_execute("SELECT username FROM users WHERE role IN (0,1)")]
         creators = [c for c in creators if c]
         acts = _get_teacher_activities(username, creators=creators, admin_view=True)
-        seen: set[tuple[str, int]] = set()
+        seen: set[tuple[str, Any]] = set()
         deduped = []
         for a in acts:
             key = (str(a.get("activity_type") or ""), str(a.get("id") or ""))
