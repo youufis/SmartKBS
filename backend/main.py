@@ -184,6 +184,14 @@ async def lifespan(app: FastAPI):
         pass
 
     try:
+        # 小K 向导索引预热：首次 get_index() 要建全量索引（实测 1.3s，曾把事件循环冻住 1.16s）
+        import threading as _threading
+        from backend.guide_index import get_index as _guide_get_index
+        _threading.Thread(target=_guide_get_index, daemon=True, name="guide-warmup").start()
+    except Exception as _e:
+        print(f"[main] 向导索引预热跳过: {_e}")
+
+    try:
         # 本地知识库：出厂默认关；只有开启时才建库/起 worker（关闭态零副作用）
         from backend import local_kb
         local_kb.start()

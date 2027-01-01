@@ -1391,6 +1391,8 @@ Current version **9.5.0**. Merged into an outline by feature; per-commit detail 
 - 🛠️ **Interactive classroom**: adapted to the upgraded OpenMAIC cloud API (course library · archive · material upload · cloud delete · retry) · a web page from the cloud now shows a readable notice instead of raw HTML
 - ⚡ **Responsiveness**: database connection reuse · per-request dedupe of visibility checks · hot exam / practice / quiz endpoints moved off the event loop · settlement after submission runs in the background · slow-request and event-loop-lag logging
 - 🔐 **Answer protection**: the student quiz list and the exam detail no longer return reference answers or explanations
+- ⚡ **Responsiveness (cont.)**: login check, morning push, dashboard and guide heavy endpoints moved off the event loop · slower polling on home and OpenMAIC pages · OpenMAIC cloud probe cached 300 s with single-flight and refresh throttle · guide index warm-up at startup
+- 🔎 **Slow-request logs**: now include client IP / UA / referer / query string
 
 ### v7.x-v9.4.0
 

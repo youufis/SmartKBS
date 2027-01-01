@@ -139,7 +139,8 @@ export default function OpenMaicPage() {
   useEffect(() => {
     refresh()
     const active = rows.some(r => r.status === 'queued' || r.status === 'running')
-    const tm = setInterval(refresh, active ? 5000 : 20000)
+    // 空闲时 20s → 60s：该页 refresh 每次打 status + list 两个请求（常驻标签页 3 次/分 → 1 次/分）
+    const tm = setInterval(refresh, active ? 5000 : 60000)
     return () => clearInterval(tm)
   }, [refresh, listPage, listStatus, rows.map(r => r.status).join(',')])
 

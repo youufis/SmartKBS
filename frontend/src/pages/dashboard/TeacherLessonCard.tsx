@@ -26,7 +26,7 @@ const TeacherLessonCard: React.FC = () => {
   }, [])
 
   useEffect(() => { void load() }, [load])
-  useAutoRefresh(load, 30_000)
+  useAutoRefresh(load, 180_000)   // P1: 30s → 180s（有 useLessonLive WS 兜底）
   useLessonLive(() => { void load() })
 
   // 卡片常驻，但只列"正在上"的课：未开始 / 已下课 / 已结课都不占位

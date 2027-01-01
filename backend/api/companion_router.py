@@ -446,7 +446,7 @@ async def batch_delete_pushes(request: Request):
 
 
 @router.post("/companion/push/check-morning", summary="检查并发送早安推送")
-async def check_morning_push(request: Request):
+def check_morning_push(request: Request):
     """登录时调用：检查是否需要发送早安推送"""
     user = get_current_user(request)
     username = user["username"]

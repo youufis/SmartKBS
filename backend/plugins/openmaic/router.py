@@ -28,6 +28,12 @@ logger = logging.getLogger("smartkbs.plugins.openmaic")
 router = APIRouter()
 
 _probe_cache: dict = {"ts": 0.0, "data": None, "error": None}
+# 云探测缓存 120s → 300s：有客户端每 3 分钟打一次 /status，每次都触发 1-7s 的云探测；
+# 「刷新状态」按钮走 refresh=true 仍可立刻探。并发同到用单飞锁只探一次；两个探测并发跑（原串行最坏 7.3s）。
+_PROBE_TTL_SEC = 300
+_probe_lock = asyncio.Lock()
+# refresh=true 的最小间隔：刚探过（成功或失败都算）10s 内的 repeat refresh 直接读缓存
+_REFRESH_MIN_INTERVAL_SEC = 10
 
 
 def _user(request: Request) -> dict:
@@ -125,26 +131,48 @@ async def get_status(request: Request, refresh: bool = False):
         out["caps"] = None
         out["cloud_stages"] = None
         return out
-    data = _probe_cache.get("data")
-    stale = (time.time() - _probe_cache.get("ts", 0)) > 120
-    if refresh or data is None or stale:
-        err = None
-        try:
-            caps = await asyncio.to_thread(client.capabilities)
-            stages = await asyncio.to_thread(client.list_stages)
-            data = {"caps": caps.get("capabilities"), "cloud_stages": len(stages),
-                    "material_formats": [f.get("id") for f in
-                                         (caps.get("materials") or {}).get("formats", [])]}
-        except client.MaicError as e:
-            data, err = None, {"kind": e.kind, "message": e.message}
-        except Exception as e:
-            data, err = None, {"kind": "network", "message": f"探测失败：{e}"}
-        _probe_cache.update(ts=time.time(), data=data, error=err)
+    def _need_probe(do_refresh: bool) -> bool:
+        """要不要探：refresh / 无缓存 / 过期，且距上次探测 ≥ _REFRESH_MIN_INTERVAL_SEC（防 refresh 刷爆）。"""
+        if (time.time() - _probe_cache.get("ts", 0)) < _REFRESH_MIN_INTERVAL_SEC:
+            return False
+        data = _probe_cache.get("data")
+        stale = (time.time() - _probe_cache.get("ts", 0)) > _PROBE_TTL_SEC
+        return bool(do_refresh or data is None or stale)
+
+    if _need_probe(refresh):
+        async with _probe_lock:                      # 单飞：并发同到只探一次（等锁后直接读新缓存）
+            if _need_probe(refresh):
+                err = None
+                try:
+                    caps, stages = await asyncio.gather(     # 两路探测并发（原串行）
+                        asyncio.to_thread(client.capabilities),
+                        asyncio.to_thread(client.list_stages),
+                    )
+                    data = {"caps": caps.get("capabilities"), "cloud_stages": len(stages),
+                            "material_formats": [f.get("id") for f in
+                                                 (caps.get("materials") or {}).get("formats", [])]}
+                except client.MaicError as e:
+                    data, err = None, {"kind": e.kind, "message": e.message}
+                except Exception as e:
+                    data, err = None, {"kind": "network", "message": f"探测失败：{e}"}
+                _probe_cache.update(ts=time.time(), data=data, error=err)
     out["kb"] = await asyncio.to_thread(kb_bridge.runtime_status)
     out["reachable"] = _probe_cache["data"] is not None
     out["probe_error"] = _probe_cache["error"]
     out.update(_probe_cache["data"] or {})
     return out
+
+
+def _test_probe_sync(url: str, key: str):
+    """管理员「测试连接」的云探测（同步 httpx）。由 test_connection 丢线程池执行。"""
+    import httpx
+    with httpx.Client(timeout=20.0) as c:
+        caps = c.get(url + "/api/generate-classroom/capabilities",
+                     headers={"Authorization": f"Bearer {key}"})
+        # 云端课程库：旧 GET /api/stages 已被上游撤掉，改走 Runtime 契约 GET /api/v1/courses
+        stages = c.get(url + "/api/v1/courses?limit=500",
+                       headers={"Authorization": f"Bearer {key}"})
+    return caps, stages
 
 
 @router.post("/test")
@@ -171,12 +199,9 @@ async def test_connection(request: Request):
         return {"ok": False, "kind": "format", "message": "尚未填写访问码"}
     url = cfg.base_url()
     try:
-        with httpx.Client(timeout=20.0) as c:
-            caps = c.get(url + "/api/generate-classroom/capabilities",
-                         headers={"Authorization": f"Bearer {key}"})
-            # 云端课程库：旧 GET /api/stages 已被上游撤掉，改走 Runtime 契约 GET /api/v1/courses
-            stages = c.get(url + "/api/v1/courses?limit=500",
-                           headers={"Authorization": f"Bearer {key}"})
+        # P0: 同步 httpx 探测丢线程池 —— 原先在 async 路由里直调，点一次「测试连接」会把事件循环按住 ~0.6s
+        # （2027-01-01 审查发现：loop-lag 422ms ↔ /api/openmaic/test 595ms）
+        caps, stages = await asyncio.to_thread(_test_probe_sync, url, key)
     except httpx.RequestError:
         return {"ok": False, "kind": "network", "message": "无法连接 open.maic.chat，请检查网络出网策略"}
     if caps.status_code == 401 or stages.status_code == 401:
@@ -197,7 +222,9 @@ async def test_connection(request: Request):
         kind, msg, _ = client._classify(stages.status_code, sbody)
         return {"ok": False, "kind": kind, "message": f"访问码有效，但云端课程库读取失败：{msg}"}
     n = len(sbody.get("courses") or [])
-    _probe_cache.update(ts=time.time(), data=None, error=None)  # 使旧缓存作废
+    # 使旧缓存作废：ts 归零（不是置为 now）—— 否则会被 10s refresh 节流挡住，测试成功紧接着的
+    # getStatus 反而读到「无数据」显示成云端不可达（审查发现）
+    _probe_cache.update(ts=0.0, data=None, error=None)
     return {"ok": True, "kind": "ok",
             "message": f"连接成功，已确认绑定账号（云端课程库 {n} 节）",
             "trimmed_hint": hint if temp_key else None}
@@ -206,7 +233,7 @@ async def test_connection(request: Request):
 # ── 课堂任务 CRUD ──
 
 @router.get("/classrooms")
-async def list_classrooms(request: Request, page: int = 1, page_size: int = 10,
+def list_classrooms(request: Request, page: int = 1, page_size: int = 10,
                           status: str = ""):
     user = _user(request)
     _need_editor(user)

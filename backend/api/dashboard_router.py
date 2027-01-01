@@ -361,7 +361,7 @@ def _compute_streak_days(username: str) -> int:
 
 
 @router.get("/summary", summary="获取仪表盘概览数据")
-async def dashboard_summary(request: Request):
+def dashboard_summary(request: Request):
     """根据用户角色返回聚合的仪表盘数据"""
     user = get_current_user(request)
     username = user["username"]
@@ -1062,7 +1062,7 @@ async def dashboard_summary(request: Request):
 
 
 @router.get("/learning-trend", summary="首页学习/活动按日趋势")
-async def learning_trend(request: Request, days: int = Query(7, ge=3, le=30)):
+def learning_trend(request: Request, days: int = Query(7, ge=3, le=30)):
     """真实按日聚合的学习趋势。
     学生: 本人积分流水 + AI 对话次数; 教师/管理员: 任教范围内(管理员全站)学生行为。"""
     user = get_current_user(request)
@@ -1162,7 +1162,7 @@ async def learning_trend(request: Request, days: int = Query(7, ge=3, le=30)):
 
 
 @router.get("/teacher-todo", summary="教师/管理员行动项聚合与班级一周之星")
-async def teacher_todo(request: Request):
+def teacher_todo(request: Request):
     user = get_current_user(request)
     username = user["username"]
     role = user.get("role", 2)
@@ -1386,7 +1386,7 @@ async def teacher_todo(request: Request):
 
 
 @router.get("/recent-activity", summary="获取最近活动动态")
-async def recent_activity(request: Request):
+def recent_activity(request: Request):
     """返回系统最近活动的时间线(30 秒缓存, 与 summary 同策略)"""
     user = get_current_user(request)
     username = user["username"]
@@ -2178,7 +2178,7 @@ def _recent_done(username: str, days: int = 30, limit: int = 30) -> list[dict[st
 
 
 @router.get("/task-todo", summary="获取学生任务清单（待办聚合）")
-async def get_task_todo(request: Request):
+def get_task_todo(request: Request):
     """聚合所有待办事项，按类型分组排序返回"""
     user = get_current_user(request)
     username = user["username"]

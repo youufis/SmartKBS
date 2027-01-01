@@ -53,7 +53,7 @@ const LessonEntryCard: React.FC = () => {
   }, [])
 
   useEffect(() => { void load(true) }, [load])
-  useAutoRefresh(() => { void load(false) }, 20_000)
+  useAutoRefresh(() => { void load(false) }, 120_000)   // P1: 20s → 120s（有 useLessonLive WS 兜底）
   useLessonLive(() => { void load(true) })
 
   const shown = lists.slice(0, MAX_ROWS)

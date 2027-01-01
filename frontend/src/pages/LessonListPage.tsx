@@ -274,7 +274,7 @@ const LessonListPage: React.FC = () => {
         setLastUpdated(new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }))
       }
     } catch { /* 静默 */ }
-  }, 20_000)
+  }, 120_000)   // P1: 20s → 120s（有 useLessonLive WS 兜底）
   useLessonLive(() => load(true))
 
   // 从 HTML 新标签页返回 / 完成心跳后，主动刷新清单（BroadcastChannel 即时，focus 兜底）

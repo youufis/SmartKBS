@@ -135,7 +135,7 @@ class FeedbackBody(BaseModel):
 
 
 @router.get("/status", summary="向导开关与索引状态")
-async def guide_status(request: Request):
+def guide_status(request: Request):
     user = get_current_user(request)
     idx = get_index()
     return {
@@ -149,7 +149,7 @@ async def guide_status(request: Request):
 
 
 @router.get("/catalog", summary="按角色获取功能目录")
-async def guide_catalog(request: Request):
+def guide_catalog(request: Request):
     user = get_current_user(request)
     if not _enabled():
         raise HTTPException(status_code=404, detail="平台向导未启用")
@@ -157,7 +157,7 @@ async def guide_catalog(request: Request):
 
 
 @router.get("/suggest", summary="输入联想（本地检索，不写事件）")
-async def guide_suggest(request: Request, q: str = Query(..., min_length=1, max_length=100)):
+def guide_suggest(request: Request, q: str = Query(..., min_length=1, max_length=100)):
     user = get_current_user(request)
     if not _enabled():
         raise HTTPException(status_code=404, detail="平台向导未启用")
@@ -174,7 +174,7 @@ async def guide_suggest(request: Request, q: str = Query(..., min_length=1, max_
 
 
 @router.get("/suggestions", summary="按角色/当前页给热门问题与本页入口")
-async def guide_suggestions(request: Request, path: str = ""):
+def guide_suggestions(request: Request, path: str = ""):
     user = get_current_user(request)
     if not _enabled():
         raise HTTPException(status_code=404, detail="平台向导未启用")
@@ -182,7 +182,7 @@ async def guide_suggestions(request: Request, path: str = ""):
 
 
 @router.post("/ask", summary="平台使用问答（本地检索，零 token）")
-async def guide_ask(body: AskBody, request: Request):
+def guide_ask(body: AskBody, request: Request):
     user = get_current_user(request)
     if not _enabled():
         raise HTTPException(status_code=404, detail="平台向导未启用")
@@ -209,7 +209,7 @@ async def guide_ask(body: AskBody, request: Request):
 
 
 @router.post("/feedback", summary="向导点击/反馈埋点")
-async def guide_feedback(body: FeedbackBody, request: Request):
+def guide_feedback(body: FeedbackBody, request: Request):
     user = get_current_user(request)
     _event(
         str(user.get("username") or ""), role_name(user.get("role")), body.event or "feedback",
@@ -221,7 +221,7 @@ async def guide_feedback(body: FeedbackBody, request: Request):
 
 
 @router.get("/admin/unanswered", summary="未命中的问题（内容运营用）")
-async def guide_unanswered(request: Request, days: int = Query(7, ge=1, le=90),
+def guide_unanswered(request: Request, days: int = Query(7, ge=1, le=90),
                            limit: int = Query(50, ge=1, le=200)):
     user = get_current_user(request)
     if role_name(user.get("role")) != "admin":

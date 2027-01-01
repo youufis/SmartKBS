@@ -24,7 +24,7 @@ _BOOT_ID = ""
 
 
 @router.get("/info", summary="实例身份标识（免鉴权，供桌面壳校验连的是不是自己拉起的后端）")
-async def system_info(verify: str = ""):
+def system_info(verify: str = ""):
     """只回答"我是谁、什么版本、哪种部署"，不含路径、密钥与任何用户数据。
 
     为什么需要：桌面版 Electron 的"等后端就绪"是轮询 :8086 通不通。上一次没退干净的

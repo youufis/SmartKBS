@@ -4,6 +4,7 @@
 """
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from backend.database import execute_query, execute_insert_update
@@ -80,7 +81,8 @@ async def login(req: LoginRequest, fastapi_request: Request):
     username, hashed_password, class_val, name_val, gender_val, role_val, grade_val = rows[0]
 
     # 验证密码
-    if not check_password(password, hashed_password):
+    # P0: bcrypt 校验 ~0.5-0.7s（实测 login 550-716ms / loop-lag 520-625ms）→ 放线程池，别占事件循环
+    if not await run_in_threadpool(check_password, password, hashed_password):
         record_login_failure(fastapi_request, username)
         raise HTTPException(status_code=401, detail=T('messages.error.password_error', lang))
 
@@ -359,7 +361,7 @@ async def security_status(request: Request):
 
 
 @router.put("/security-question")
-async def set_security(req: SetSecurityRequest, request: Request):
+def set_security(req: SetSecurityRequest, request: Request):
     """设置或修改双密保问题（需登录，需选2个不同的问题）"""
     user = request.state.user
     if not user:
@@ -381,7 +383,7 @@ async def set_security(req: SetSecurityRequest, request: Request):
 
 
 @router.post("/verify-security")
-async def verify_security(req: VerifySecurityRequest, request: Request):
+def verify_security(req: VerifySecurityRequest, request: Request):
     """验证指定索引的密保答案（公开接口，带频率限制）"""
     username = req.username.strip()
     lang = resolve_lang_from_request(request)
@@ -417,7 +419,7 @@ async def verify_security(req: VerifySecurityRequest, request: Request):
 
 
 @router.post("/reset-password-by-security")
-async def reset_password_by_security(req: ResetPasswordBySecurityRequest, request: Request):
+def reset_password_by_security(req: ResetPasswordBySecurityRequest, request: Request):
     """通过双密保答案重置密码（公开接口，需同时验证两个答案）"""
     username = req.username.strip()
     lang = resolve_lang_from_request(request)

@@ -19,10 +19,11 @@ export default function OpenmaicEngineStatus() {
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<{ ok: boolean; msg: string } | null>(null)
 
-  const load = async () => {
-    try { setSt(await openmaicApi.getStatus(true)) } catch { setSt(null) }
+  // P1: 挂载时读缓存（getStatus(false)）；只有「刷新状态」按钮才带 refresh=true 强制云探测
+  const load = async (refresh = false) => {
+    try { setSt(await openmaicApi.getStatus(refresh)) } catch { setSt(null) }
   }
-  useEffect(() => { load() }, [])
+  useEffect(() => { void load(false) }, [])
 
   const test = async () => {
     setBusy(true); setResult(null)
@@ -65,7 +66,7 @@ export default function OpenmaicEngineStatus() {
         {result && (
           <Tag color={result.ok ? 'green' : 'red'} style={{ marginInlineEnd: 0, maxWidth: 380 }}>{result.msg}</Tag>
         )}
-        <Button size="small" icon={<ReloadOutlined />} onClick={load}>{t('recheck', '刷新状态')}</Button>
+        <Button size="small" icon={<ReloadOutlined />} onClick={() => { void load(true) }}>{t('recheck', '刷新状态')}</Button>
         <Button size="small" type="primary" ghost icon={<LinkOutlined />} loading={busy} onClick={test}>
           {t('testBtn', '测试连接')}
         </Button>

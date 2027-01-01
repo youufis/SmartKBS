@@ -1543,7 +1543,7 @@ async def _broadcast_live(list_id: str, stage_id: int = 0, version: int = 0, eve
 # ── 教师端 ──
 
 @router.get("/manage", summary="我的清单（active/draft/history）")
-async def manage_lists(request: Request, progress: int = 0):
+def manage_lists(request: Request, progress: int = 0):
     """progress=1 时顺带算"授课中"清单的完成人数（首页卡专用，最多 3 条，60 秒缓存）。"""
     user = get_current_user(request)
     if not _can_manage(user):

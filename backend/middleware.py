@@ -307,9 +307,18 @@ class SlowRequestLogMiddleware:
                 done = True
                 ms = (_time.perf_counter() - t0) * 1000.0
                 if ms >= _SLOW_REQUEST_MS:
+                    _ua = _ref = ""
+                    for _k, _v in (scope.get("headers") or ()):
+                        if _k == b"user-agent":
+                            _ua = _v.decode("latin-1", "replace")[:80]
+                        elif _k == b"referer":
+                            _ref = _v.decode("latin-1", "replace")[:120]
+                    _cip = (scope.get("client") or ("", 0))[0] or ""
+                    _qs = (scope.get("query_string") or b"").decode("latin-1", "replace")[:80]
                     logger.warning(
                         f"[slow] {scope.get('method', '')} {scope.get('path', '')} "
-                        f"-> {message.get('status', 0)} {ms:.0f}ms"
+                        f"-> {message.get('status', 0)} {ms:.0f}ms ip={_cip} ua={_ua or '-'} "
+                        f"q={_qs or '-'} ref={_ref or '-'}"
                     )
             await send(message)
 
