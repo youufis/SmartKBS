@@ -1395,6 +1395,7 @@ Current version **9.5.0**. Merged into an outline by feature; per-commit detail 
 - 🔎 **Slow-request logs**: now include client IP / UA / referer / query string
 - 🩹 **Activity monitor**: completion detail for dialogue homework works again · task ids are looked up as text (all ten activity types unified)
 - 🧯 **Error messages**: validation failures (422) are turned into readable text · a toast no longer white-screens the page
+- 🎛️ **Activity monitor**: unified grade / class dropdowns in the completion dialog (all ten activity types) · apply inside the dialog only, list filters stay untouched · totals, completion rate and average score follow the selection · empty-scope state shown
 
 ### v7.x-v9.4.0
 

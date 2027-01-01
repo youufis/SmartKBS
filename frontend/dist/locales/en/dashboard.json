@@ -266,6 +266,7 @@
       }
     },
     "studentSearchPh": "Search student name / ID / class",
+    "emptyScope": "No students to complete in the current filter",
     "reset": {
       "button": "Reset data",
       "title": "Reset activity data",

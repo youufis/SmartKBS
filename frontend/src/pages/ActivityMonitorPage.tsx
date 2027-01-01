@@ -126,6 +126,10 @@ const ActivityMonitorPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<'all' | 'completed' | 'incomplete'>('all');
   const [statusPage, setStatusPage] = useState(1);
   const [studentKeyword, setStudentKeyword] = useState('');
+  // 弹窗内独立的年级/班级筛选（undefined=全部）：打开时以页面筛选为初值，弹窗内改动不回写页面。
+  // 统计（应完成/已完成/完成率/平均分）由后端按「查看者权限 ∩ 活动对象范围 ∩ 这份筛选」重算。
+  const [statusGradeId, setStatusGradeId] = useState<number | undefined>();
+  const [statusClassId, setStatusClassId] = useState<number | undefined>();
 
   // ── AI 督导简报 ──
   const [aiOpen, setAiOpen] = useState(false);
@@ -264,40 +268,53 @@ const ActivityMonitorPage: React.FC = () => {
     }
   };
 
-  // ── 选择活动：按当前的年级/班级范围直接出结果（都不选就是全部班级）──
+  // ── 选择活动：弹窗筛选以页面筛选为初值（都不选 = 全部年级/全部班级）；
+  //    状态、页码、学生关键字一起归零，不带上一个活动的残留 ──
   const handleViewStatus = (activity: ActivityItem) => {
     setSelectedActivity(activity);
     setStatusDetail(null);
     setStatusPage(1);
     setStatusFilter('all');
-    loadStatusData(activity, selectedGradeId, selectedClassId);
+    setStudentKeyword('');
+    setStatusGradeId(selectedGradeId);
+    setStatusClassId(selectedClassId);
+    loadStatusData(activity, selectedGradeId, selectedClassId, 'all', 1, '');
   };
 
-  // ── 切换年级 ──
+  // ── 页面级：切换年级（只影响背后的列表；弹窗内的年级/班级另有一套）──
   const handleGradeChange = (gradeId: number | undefined) => {
     setSelectedGradeId(gradeId);
     setSelectedClassId(undefined);
-    setStatusDetail(null);
     setPage(1);          // 换范围后列表的完成口径也变了，回到第 1 页
-    // 已经打开了某个活动的完成情况时，跟着换范围重新统计
-    if (selectedActivity) loadStatusData(selectedActivity, gradeId, undefined);
   };
 
-  // ── 切换班级 ──
+  // ── 页面级：切换班级 ──
   const handleClassChange = (classId: number | undefined) => {
     setSelectedClassId(classId);
-    setStatusDetail(null);
     setPage(1);
-    if (selectedActivity) loadStatusData(selectedActivity, selectedGradeId, classId);
   };
 
+  // ── 弹窗内：切换年级/班级（只刷新弹窗的统计与名单，不动背后列表）──
+  const reloadStatusScope = (gradeId: number | undefined, classId: number | undefined) => {
+    if (!selectedActivity) return;
+    setStatusGradeId(gradeId);
+    setStatusClassId(classId);
+    setStatusPage(1);
+    loadStatusData(selectedActivity, gradeId, classId, statusFilter, 1, studentKeyword);
+  };
+  const handleStatusGradeChange = (gradeId: number | undefined) => {
+    reloadStatusScope(gradeId, undefined);     // 换年级必清班级：班级选项跟着年级走
+  };
+  const handleStatusClassChange = (classId: number | undefined) => {
+    reloadStatusScope(statusGradeId, classId);
+  };
 
   // ── 切换状态筛选 ──
   const handleStatusFilterChange = async (newFilter: 'all' | 'completed' | 'incomplete') => {
     if (!selectedActivity) return;
     setStatusFilter(newFilter);
     setStatusPage(1);
-    loadStatusData(selectedActivity, selectedGradeId, selectedClassId, newFilter, 1);
+    loadStatusData(selectedActivity, statusGradeId, statusClassId, newFilter, 1);
   };
 
   const closeStatus = () => { setSelectedActivity(null); setStatusDetail(null); };
@@ -380,10 +397,18 @@ const ActivityMonitorPage: React.FC = () => {
       }))
     : [];
 
-  // 完成情况当前的统计范围：页面筛选（班级 → 年级）→ 活动自己的对象范围 → 兜底。
-  // "应完成人数"按 活动范围 ∩ 查看者权限 ∩ 页面筛选 计算，所以标签也要跟着活动走。
-  const scopeGradeName = gradeClasses.find(g => g.grade_id === selectedGradeId)?.grade_name || '';
-  const scopeClassName = classOptions.find(c => c.value === selectedClassId)?.label || '';
+  // 弹窗内的班级选项：跟弹窗自己选的年级级联（与页面筛选同款：没选年级不能选班）
+  const statusClassOptions = statusGradeId
+    ? (gradeClasses.find(g => g.grade_id === statusGradeId)?.classes || []).map(c => ({
+        value: c.class_id,
+        label: c.display_name,
+      }))
+    : [];
+
+  // 完成情况当前的统计范围：弹窗筛选（班级 → 年级）→ 活动自己的对象范围 → 兜底。
+  // "应完成人数"按 活动范围 ∩ 查看者权限 ∩ 弹窗筛选 计算，所以标签也要跟着筛选走。
+  const scopeGradeName = gradeClasses.find(g => g.grade_id === statusGradeId)?.grade_name || '';
+  const scopeClassName = statusClassOptions.find(c => c.value === statusClassId)?.label || '';
   const actScope = statusDetail?.activity;
   const actScopeText = actScope
     ? (actScope.target_scope === 'individual'
@@ -594,12 +619,21 @@ const ActivityMonitorPage: React.FC = () => {
                   <Statistic title={t('activityMonitor.stats.incomplete')} value={statusDetail.statistics.incomplete_count} suffix={t('activityMonitor.stats.personSuffix')} styles={{ content: { color: '#f5222d' } }} />
                 </Col>
                 <Col xs={12} sm={8} md={4}>
-                  <Statistic title={t('activityMonitor.stats.completionRate')} value={statusDetail.statistics.completion_rate} suffix="%" precision={1} />
+                  {/* 名册为空（筛选范围与活动对象范围不相交）时比率/均分没有意义：显示 "-" 而不是 0.0% */}
+                  {statusDetail.statistics.total_students === 0 ? (
+                    <Statistic title={t('activityMonitor.stats.completionRate')} value="-" />
+                  ) : (
+                    <Statistic title={t('activityMonitor.stats.completionRate')} value={statusDetail.statistics.completion_rate} suffix="%" precision={1} />
+                  )}
                 </Col>
                 <Col xs={12} sm={8} md={4}>
                   {/* 满分跟着活动走：随堂测验的老卷满分等于题数，"平均分 2.0"不写满分没人看得懂 */}
-                  <Statistic title={t('activityMonitor.stats.avgScore')} value={statusDetail.statistics.avg_score} precision={1}
-                    suffix={statusDetail.activity.total_score ? `/ ${statusDetail.activity.total_score}` : undefined} />
+                  {statusDetail.statistics.total_students === 0 ? (
+                    <Statistic title={t('activityMonitor.stats.avgScore')} value="-" />
+                  ) : (
+                    <Statistic title={t('activityMonitor.stats.avgScore')} value={statusDetail.statistics.avg_score} precision={1}
+                      suffix={statusDetail.activity.total_score ? `/ ${statusDetail.activity.total_score}` : undefined} />
+                  )}
                 </Col>
               </Row>
 
@@ -616,6 +650,30 @@ const ActivityMonitorPage: React.FC = () => {
                   <Radio.Button value="completed"><CheckCircleOutlined /> {t('activityMonitor.completed')}</Radio.Button>
                   <Radio.Button value="incomplete"><CloseCircleOutlined /> {t('activityMonitor.incomplete')}</Radio.Button>
                 </Radio.Group>
+                {/* 弹窗自带的年级 / 班级筛选：10 类活动统一；改完只刷新本弹窗，不动背后的列表 */}
+                <Select
+                  allowClear
+                  size="small"
+                  showSearch
+                  optionFilterProp="label"
+                  style={{ width: 112 }}
+                  placeholder={t('common:rosterAllGrades')}
+                  value={statusGradeId}
+                  onChange={handleStatusGradeChange}
+                  options={gradeOptions}
+                />
+                <Select
+                  allowClear
+                  size="small"
+                  showSearch
+                  optionFilterProp="label"
+                  style={{ width: 132 }}
+                  placeholder={t('common:rosterAllClasses')}
+                  value={statusClassId}
+                  onChange={handleStatusClassChange}
+                  options={statusClassOptions}
+                  disabled={!statusGradeId}
+                />
                 <Input allowClear size="small" style={{ width: 220 }}
                   placeholder={t('activityMonitor.studentSearchPh')}
                   value={studentKeyword}
@@ -623,7 +681,7 @@ const ActivityMonitorPage: React.FC = () => {
                     const v = e.target.value
                     setStudentKeyword(v)
                     if (selectedActivity) {
-                      loadStatusData(selectedActivity, selectedGradeId, selectedClassId, statusFilter, 1, v)
+                      loadStatusData(selectedActivity, statusGradeId, statusClassId, statusFilter, 1, v)
                     }
                   }} />
               </Space>
@@ -634,6 +692,7 @@ const ActivityMonitorPage: React.FC = () => {
                 columns={studentColumns}
                 rowKey="username"
                 size="small"
+                locale={statusDetail.statistics.total_students === 0 ? { emptyText: t('activityMonitor.emptyScope') } : undefined}
                 pagination={{
                   current: statusDetail.page,
                   pageSize: statusDetail.page_size,
@@ -643,7 +702,7 @@ const ActivityMonitorPage: React.FC = () => {
                   onChange: (p) => {
                     setStatusPage(p);
                     if (selectedActivity) {
-                      loadStatusData(selectedActivity, selectedGradeId, selectedClassId, statusFilter, p);
+                      loadStatusData(selectedActivity, statusGradeId, statusClassId, statusFilter, p);
                     }
                   },
                 }}

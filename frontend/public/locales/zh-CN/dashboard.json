@@ -266,6 +266,7 @@
       }
     },
     "studentSearchPh": "搜索学生姓名 / 学号 / 班级",
+    "emptyScope": "当前筛选范围内没有应完成学生",
     "reset": {
       "button": "重置数据",
       "title": "重置活动数据",
