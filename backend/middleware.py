@@ -237,6 +237,9 @@ def _env_float(name: str, default: float) -> float:
 
 _SLOW_REQUEST_MS = _env_float("SMARTKB_SLOW_REQUEST_MS", 100.0)
 _LOOP_LAG_WARN_MS = _env_float("SMARTKB_LOOP_LAG_WARN_MS", 50.0)
+#: 这些路径前缀的慢请求不记 [slow]：外部部署节点的上报/心跳（config-sync）天然要等 geo 等外部查询
+#: （实测 ~0.7s，天天刷屏，且不是本站的问题）。2027-01-01 按用户要求静音。
+_SLOW_REQUEST_SKIP_PREFIXES = ("/api/config-sync/",)
 _LOOP_LAG_INTERVAL = 0.5
 _loop_lag_task = None
 
@@ -306,7 +309,8 @@ class SlowRequestLogMiddleware:
             if not done and message.get("type") == "http.response.start":
                 done = True
                 ms = (_time.perf_counter() - t0) * 1000.0
-                if ms >= _SLOW_REQUEST_MS:
+                _path = scope.get("path", "")
+                if ms >= _SLOW_REQUEST_MS and not _path.startswith(_SLOW_REQUEST_SKIP_PREFIXES):
                     _ua = _ref = ""
                     for _k, _v in (scope.get("headers") or ()):
                         if _k == b"user-agent":
