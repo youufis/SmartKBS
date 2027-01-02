@@ -140,6 +140,27 @@ def _is_manager(user: dict[str, Any]) -> bool:
     return _role(user) in (0, 1)
 
 
+def _code_runner_enabled() -> bool:
+    """代码运行沙箱总闸：默认关闭（config_router.DEFAULT_CONFIG["CODE_RUNNER_ENABLED"]）。
+
+    2027-01-02 安全响应：`code_runner` 只是「教学级沙箱」（AST/正则黑名单 + 临时目录 + 超时/并发闸），
+    挡不住 asyncio 子进程、pathlib/_io 读文件、require('child_'+'process') 之类的绕过；
+    任何已登录账号（含学生）都能拿它当宿主机 RCE。默认关闭，管理员显式开启才放行。
+    """
+    from backend.api.config_router import get_config_value
+    return bool(get_config_value("CODE_RUNNER_ENABLED", False))
+
+
+def _ensure_code_runner_enabled() -> None:
+    """总闸没开时，一切会执行学生代码的入口一律 403（文案里带上配置键名，方便管理员照着手动开）。"""
+    if not _code_runner_enabled():
+        raise HTTPException(
+            status_code=403,
+            detail="代码运行沙箱未启用：该功能会在服务器本机执行学生提交的代码，属高风险功能，默认关闭。"
+                   "如确需使用代码练习，请管理员在系统配置中显式开启 CODE_RUNNER_ENABLED（system_config.json）。",
+        )
+
+
 def _ensure_manager(user: dict[str, Any], problem: dict[str, Any]) -> None:
     """管理员可管全部；教师只能管自己创建的题。"""
     role = _role(user)
@@ -302,6 +323,7 @@ def _spawn_grade(submission_id: int, username: str, problem_id: int) -> None:
 @router.post("/code/run", summary="运行代码（不评分）")
 async def run_code(req: CodeRunRequest, request: Request):
     user = get_current_user(request)
+    _ensure_code_runner_enabled()
     username = user["username"]
     _rate_check("run", username)
 
@@ -345,6 +367,7 @@ async def run_code(req: CodeRunRequest, request: Request):
 @router.post("/code/submit", summary="提交代码评分")
 async def submit_code(req: CodeSubmitRequest, request: Request):
     user = get_current_user(request)
+    _ensure_code_runner_enabled()
     username = user["username"]
     _rate_check("submit", username)
 
@@ -539,7 +562,8 @@ async def get_code_review(submission_id: int, request: Request):
 
 @router.get("/code/languages", summary="获取支持的语言列表")
 async def get_languages():
-    return {"languages": get_supported_languages()}
+    # runner_enabled：代码运行沙箱总闸（默认关，见 config_router.CODE_RUNNER_ENABLED）
+    return {"languages": get_supported_languages(), "runner_enabled": _code_runner_enabled()}
 
 
 def _visible_problem_rows(user: dict[str, Any], where: str, params: list[Any]) -> list[dict[str, Any]]:
@@ -887,6 +911,7 @@ async def regrade_problem(problem_id: int, request: Request):
     user = get_current_user(request)
     problem = _load_problem(problem_id)
     _ensure_manager(user, problem)
+    _ensure_code_runner_enabled()
     subs = q_query(
         "SELECT id, student_username FROM code_submissions WHERE problem_id=? AND is_best=1",
         (problem_id,),
@@ -974,6 +999,7 @@ async def validate_draft(req: ValidateDraftRequest, request: Request):
     user = get_current_user(request)
     if not _is_manager(user):
         raise HTTPException(status_code=403, detail="权限不足")
+    _ensure_code_runner_enabled()
     _rate_check("run", user["username"])
     if not req.source_code.strip():
         raise HTTPException(status_code=400, detail="参考解不能为空")
@@ -999,6 +1025,7 @@ async def validate_solution(problem_id: int, req: ValidateSolutionRequest, reque
     user = get_current_user(request)
     problem = _load_problem(problem_id)
     _ensure_manager(user, problem)
+    _ensure_code_runner_enabled()
     _rate_check("run", user["username"])
     if not req.source_code.strip():
         raise HTTPException(status_code=400, detail="参考解不能为空")

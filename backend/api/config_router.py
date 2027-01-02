@@ -454,6 +454,14 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # ── AI 自动联网问答：总闸默认开启；关闭 = 请求零变化（零足迹）──
     # 生效链路：提示词判定需要联网 → DashScope 原生 SSE 强制检索 → 引用来源随 references 事件回传
     "AI_WEB_SEARCH_ENABLED": True,
+    # ── 代码练习 · 代码运行沙箱总闸（backend/code_runner.py · api/code_router.py）──
+    # 2027-01-02 安全响应（Kashish Kanojia 报告，CVSS 8.8）：code_runner 只是「教学级沙箱」——
+    # Python AST 黑名单 + JS 正则黑名单 + 临时目录 + 超时/并发闸，挡不住 asyncio 子进程、
+    # pathlib/_io 读文件、require('child_'+'process') 之类的绕过：任何已登录账号（含学生）
+    # 都能在宿主机上执行任意代码 / 读任意文件（数据库、system_config.json 里的 API Key）。
+    # 所以默认关闭：/api/code/run、/api/code/submit、/api/code/validate*、重新判分统一 403。
+    # 确需启用代码练习的部署由管理员显式改为 true（自担风险；强隔离方案见 SECURITY.md 第 3 节）。
+    "CODE_RUNNER_ENABLED": False,
 }
 
 
@@ -919,6 +927,7 @@ _BOOL_KEYS = {
     "HOMEWORK_AUTO_GRADE_ENABLED",
     "OLLAMA_FALLBACK_TO_CLOUD",
     "USER_IMPORT_PWD_DEDUP",
+    "CODE_RUNNER_ENABLED",
 }
 _STR_LIMITS: dict[str, int] = {
     "OPENMAIC_API_KEY": 200, "OPENMAIC_BASE_URL": 300, "OPENMAIC_KB_MATERIAL_ORDER": 8,

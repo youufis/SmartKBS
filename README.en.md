@@ -679,10 +679,12 @@ Online programming practice and auto-grading system:
   - Per-test case output comparison
   - Supports Python
   - Timeout control (10 seconds)
-- **🔒 Security Sandbox**:
+- **🔒 Security Sandbox (teaching-grade)**:
   - Dangerous module blacklist
   - Dangerous function interception
   - Temporary directory isolation
+
+> ⚠️ **Code execution is off by default (since 2027-01-02)**: `/api/code/run`, `/api/code/submit` and friends run student-submitted code **on the server host**. The isolation that ships today is a teaching-grade static blacklist plus a temp directory and timeout/concurrency gates — **not an OS-level sandbox and not a security boundary** (the static checks can be bypassed, so a logged-in account could run arbitrary code / read arbitrary files on the host). The master switch `CODE_RUNNER_ENABLED` defaults to `false` and those endpoints return 403. If you really need code practice, an administrator must explicitly set it to `true` in `system_config.json` (or via `PUT /api/config`) and accept the risk; for public-facing or untrusted-student deployments, put OS-level isolation in place first (low-privilege account, container, …, see `SECURITY.md` §3).
 
 > 🔎 **Desktop edition note**: the desktop build bundles an isolated Python 3.11 runtime (standard library only, shipped with the installer), so Run and Submit for grading work out of the box; JavaScript needs Node.js on the host (both work in a source deployment).
 

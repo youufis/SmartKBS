@@ -2892,6 +2892,14 @@ async def get_my_attempt_detail(exam_id: int, attempt_id: int, request: Request)
         if not _exam_row or not _can_manage_exam(username, _exam_row):
             raise HTTPException(status_code=403, detail="无权查看该考试的答题详情")
 
+    # 2027-01-02 安全补漏（riki13371337 报告的「考试解析泄漏」旁路）：
+    # 学生只能看【已交卷】答卷的详情。此前这里不校验 attempt 状态 —— 学生 start 拿到
+    # attempt_id 后（status='in_progress'）调本接口，就能拿到全卷 correct_answer + explanation，
+    # 等于绕开 get_exam 里「学生不下发答案与解析」的脱敏，考试进行中照样泄题。
+    # grading（AI 批改中）前端本来就不给入口，这里一并拒掉；教师/管理员不受影响。
+    if role == 2 and attempt.get("status") != "submitted":
+        raise HTTPException(status_code=403, detail="答卷尚未提交，暂不能查看答题详情")
+
     # 解析答案
     answers = attempt.get("answers")
     if isinstance(answers, str):

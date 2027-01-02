@@ -110,6 +110,31 @@ PYTHON_EXE: str | None = _resolve_python_exe()
 PYTHON_AVAILABLE: bool = PYTHON_EXE is not None
 
 
+def code_runner_enabled() -> bool:
+    """代码运行沙箱总闸（默认关闭）。
+
+    2027-01-02 安全响应：本模块只是「教学级沙箱」—— AST / 正则黑名单 + 临时目录 + 超时/并发闸，
+    不是 OS 级隔离；静态检查可以被绕过（asyncio 子进程、pathlib/_io 读文件、
+    require('child_'+'process') …）。因此默认关闭，由管理员在 system_config.json 里显式开启
+    CODE_RUNNER_ENABLED 才真正执行学生代码；读不到配置（导入失败等）一律按关闭处理。
+    """
+    try:
+        from backend.api.config_router import get_config_value
+        return bool(get_config_value("CODE_RUNNER_ENABLED", False))
+    except Exception:
+        return False
+
+
+def _disabled_result() -> dict[str, Any]:
+    msg = ("代码运行沙箱未启用：该功能会在服务器本机执行学生提交的代码，属高风险功能，默认关闭。"
+           "如确需使用代码练习，请管理员在系统配置中显式开启 CODE_RUNNER_ENABLED（system_config.json）。")
+    return {
+        "stdout": "", "stderr": msg, "exit_code": 1, "execution_time": 0,
+        "error": msg, "error_kind": "security",
+        "stdout_truncated": False, "stderr_truncated": False,
+    }
+
+
 # ── AST 静态安全检查 ──
 
 def _safety_check_python(source_code: str) -> tuple[bool, str, str]:
@@ -442,6 +467,8 @@ async def run_python(
     Returns:
         {"stdout", "stderr", "exit_code", "execution_time", "error", "error_kind", ...}
     """
+    if not code_runner_enabled():
+        return _disabled_result()
     if not PYTHON_AVAILABLE:
         msg = "当前环境没有可用的 Python 解释器（桌面版未内置或文件缺失），暂不支持运行 Python 代码；请重新安装桌面版，或改用源码部署版本"
         return {
@@ -502,6 +529,8 @@ async def run_javascript(
     max_output_chars: int = MAX_OUTPUT_CHARS,
 ) -> dict[str, Any]:
     """执行 JavaScript 代码（需要服务端安装 Node.js）"""
+    if not code_runner_enabled():
+        return _disabled_result()
     if not NODE_AVAILABLE:
         return {
             "stdout": "", "stderr": "", "exit_code": 1, "execution_time": 0,
