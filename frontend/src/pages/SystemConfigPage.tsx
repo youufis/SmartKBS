@@ -712,6 +712,8 @@ const GLOBAL_CONFIG_FIELDS: ConfigField[] = [
   // 批量导入用户提速（api/users_router.py _pwd_dedup_enabled）：相同初始密码复用哈希的开关，
   // 改它需要懂 bcrypt 加盐与耗时口径，默认收在高级参数里
   { key: 'USER_IMPORT_PWD_DEDUP', labelKey: 'field_USER_IMPORT_PWD_DEDUP', descKey: 'field_USER_IMPORT_PWD_DEDUP_desc', longDescKey: 'field_USER_IMPORT_PWD_DEDUP_tip', type: 'boolean', group: 'guard', required: false },
+  // 代码练习 · 代码运行沙箱总闸（2027-01-02 安全响应）：默认关；开 = 在服务器本机执行学生提交的代码，属高危
+  { key: 'CODE_RUNNER_ENABLED', labelKey: 'field_CODE_RUNNER_ENABLED', descKey: 'field_CODE_RUNNER_ENABLED_desc', longDescKey: 'field_CODE_RUNNER_ENABLED_tip', type: 'boolean', group: 'guard', level: 'basic', required: false, danger: true },
   // ══ 日志与归档（backend/logger.py SizeRotatingHandler；保存即热生效，无需重启）══
   { key: 'LOG_ROTATION_MODE', labelKey: 'field_LOG_ROTATION_MODE', descKey: 'field_LOG_ROTATION_MODE_desc', longDescKey: 'field_LOG_ROTATION_MODE_tip', type: 'radio', group: 'logs', level: 'basic', options: LOG_ROTATION_OPTIONS },
   { key: 'LOG_KEEP_DAYS', labelKey: 'field_LOG_KEEP_DAYS', descKey: 'field_LOG_KEEP_DAYS_desc', type: 'number', group: 'logs', level: 'basic', unitKey: 'unitDay' },
