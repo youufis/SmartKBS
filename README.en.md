@@ -1413,6 +1413,8 @@ Current version **9.5.0**. Merged into an outline by feature; per-commit detail 
 - 🧭 **XiaoK guide & manual**: guides and manual synced for companion settings / goals / push / teaching assistant / templates / delivery · golden set and eval expanded
 - ⚙️ **Config & budgets**: per-scene memory idle TTL (companion / assistant) · review card and AI drafting added to AI output budgets · assistant preference keys added to the config form
 - 🌐 **Localization**: new companion, companion-settings and teaching-assistant UI strings in Chinese and English
+- 🛡 **Code-runner sandbox**: code practice now runs inside OS-level isolation (Windows AppContainer · Linux bubblewrap) · requests are refused while the sandbox is not ready, with no switch · Python only (JavaScript runner removed)
+- 🔐 **Answer protection**: an answer sheet's details are only visible once submitted · closes the pre-submission explanation leak
 
 ### v7.x-v9.4.0
 
