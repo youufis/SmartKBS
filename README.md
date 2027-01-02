@@ -1827,6 +1827,6 @@ Copyright © 2026 youufis (UNET)
 - 📧 **联系：** [youufis@sina.com](mailto:youufis@sina.com)
 - 📄 **许可证：** [AGPL-3.0](LICENSE)
 - 🙏 **致谢：** [THU-MAIC OpenMAIC](https://github.com/THU-MAIC/OpenMAIC)（清华大学，MIT，互动课堂云端引擎）与 [tldraw](https://tldraw.dev)（白板引擎，按其许可集成）
-- 🛡 **安全致谢：** 感谢 Siwen Jin、Jiahao Zeng、Yanwei Sun、Zifeng Kang（北京邮电大学 / BUPT）私下披露 Word 导出链路的复杂度问题；感谢 Kashish Kanojia (cyberfascinate, https://github.com/cyberfascinate) 披露代码运行沙箱的绕过（RCE）问题；感谢 riki13371337 披露考试详情解析泄漏问题（详见 [SECURITY.md](SECURITY.md)）
+- 🛡 **安全致谢：** 感谢 Siwen Jin、Jiahao Zeng、Yanwei Sun、Zifeng Kang（北京邮电大学 / BUPT）私下披露 Word 导出链路的复杂度问题；感谢 Kashish Kanojia (cyberfascinate)（GitHub: https://github.com/cyberfascinate · LinkedIn: https://www.linkedin.com/in/cyberfascinate）披露代码运行沙箱的绕过（RCE）问题；感谢 riki13371337 披露考试详情解析泄漏问题（详见 [SECURITY.md](SECURITY.md)）
 
 项目由个人独立开发维护，迭代以真实课堂反馈为驱动 —— 版本节奏、功能取舍、乃至「按需调用不烧钱」这类设计，都来自一线使用中的问题。遇到 bug 或有想加的功能，欢迎开 Issue 或邮件联系。
