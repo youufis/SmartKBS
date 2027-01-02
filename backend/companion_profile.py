@@ -17,7 +17,39 @@ DEFAULT_CONFIG = {
     "companion_name": "小智",
     "avatar_style": "default",
     "wakeup_time": "08:00",
+    # 分类型推送开关（B6）：空 = 全开；{"morning":bool,"reminder":bool,"achievement":bool}
+    "push_prefs": "",
 }
+
+# 推送开关的默认值（键 = 设置页三个开关）
+PUSH_PREF_KEYS = ("morning", "reminder", "achievement")
+# 推送类型 → 开关分组
+PUSH_TYPE_TO_PREF = {
+    "morning": "morning",
+    "reminder": "reminder",
+    "achievement": "achievement",
+    "milestone": "achievement",
+    "encourage": "achievement",
+}
+
+
+def parse_push_prefs(raw) -> dict[str, bool]:
+    """把库里存的 JSON 串（或 dict）归一成 {morning, reminder, achievement} 布尔表"""
+    import json as _json
+    data = raw
+    if isinstance(raw, str):
+        try:
+            data = _json.loads(raw) if raw.strip() else {}
+        except Exception:
+            data = {}
+    if not isinstance(data, dict):
+        data = {}
+    return {k: bool(data.get(k, True)) for k in PUSH_PREF_KEYS}
+
+
+def dump_push_prefs(prefs) -> str:
+    import json as _json
+    return _json.dumps(parse_push_prefs(prefs), ensure_ascii=False)
 
 
 def _now() -> str:
@@ -25,9 +57,15 @@ def _now() -> str:
 
 
 def get_config(username: str) -> dict[str, Any]:
-    """获取学生的学伴配置，不存在则创建默认配置"""
+    """获取学生的学伴配置；没有记录时返回默认值（**只读，不写库**）。
+
+    旧实现在 GET 里 INSERT OR IGNORE —— 结果教师/管理员调一次 GET 也会多出一行
+    ai_companion_config（76 行里 4 个非学生），纯读接口不应产生副作用。
+    默认行由 update_config 负责落库（INSERT OR IGNORE + UPDATE）。
+    """
     rows = execute_query(
-        "SELECT enabled, personality, companion_name, avatar_style, wakeup_time, created_at, updated_at "
+        "SELECT enabled, personality, companion_name, avatar_style, wakeup_time, created_at, updated_at, "
+        "       IFNULL(push_prefs, '') "
         "FROM ai_companion_config WHERE username=?",
         (username,),
     )
@@ -44,19 +82,12 @@ def get_config(username: str) -> dict[str, Any]:
             "wakeup_time": str(row[4] or "08:00"),
             "created_at": str(row[5] or ""),
             "updated_at": str(row[6] or ""),
+            "push_prefs": parse_push_prefs(row[7]),
         }
-    # 创建默认配置
-    now = _now()
-    execute_insert_update(
-        "INSERT OR IGNORE INTO ai_companion_config (username, enabled, personality, companion_name, avatar_style, wakeup_time, created_at, updated_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (username, DEFAULT_CONFIG["enabled"], DEFAULT_CONFIG["personality"],
-         DEFAULT_CONFIG["companion_name"], DEFAULT_CONFIG["avatar_style"],
-         DEFAULT_CONFIG["wakeup_time"], now, now),
-    )
     cfg = dict(DEFAULT_CONFIG)
     cfg["personality_label"] = _get_personality_label(cfg["personality"])
-    return {"username": username, **cfg, "created_at": now, "updated_at": now}
+    cfg["push_prefs"] = parse_push_prefs(cfg["push_prefs"])
+    return {"username": username, **cfg, "created_at": "", "updated_at": ""}
 
 
 def _get_personality_label(personality: str) -> str:
@@ -67,11 +98,14 @@ def _get_personality_label(personality: str) -> str:
 
 def update_config(username: str, cfg: dict[str, Any]) -> dict[str, Any]:
     """更新学伴配置，只更新提供的字段"""
-    allowed_keys = {"enabled", "personality", "companion_name", "avatar_style", "wakeup_time"}
+    allowed_keys = {"enabled", "personality", "companion_name", "avatar_style", "wakeup_time", "push_prefs"}
     now = _now()
 
-    # 先确保配置存在
-    get_config(username)
+    # 先确保配置行存在（唯一写入口；默认值走表默认约束）
+    execute_insert_update(
+        "INSERT OR IGNORE INTO ai_companion_config (username, created_at, updated_at) VALUES (?, ?, ?)",
+        (username, now, now),
+    )
 
     fields = []
     values = []
@@ -79,6 +113,8 @@ def update_config(username: str, cfg: dict[str, Any]) -> dict[str, Any]:
         if key in allowed_keys:
             if key == "enabled":
                 value = 1 if value else 0
+            elif key == "push_prefs":
+                value = dump_push_prefs(value)
             fields.append(f"{key}=?")
             values.append(value)
 
@@ -117,3 +153,14 @@ def is_enabled(username: str) -> bool:
     """学伴是否启用"""
     cfg = get_config(username)
     return bool(cfg.get("enabled", True))
+
+
+def is_push_enabled(username: str, push_type: str) -> bool:
+    """该学生是否开启了这一类推送（读库失败一律按开着处理，不因配置读不到而丢推送）"""
+    try:
+        group = PUSH_TYPE_TO_PREF.get(str(push_type or ""), "achievement")
+        cfg = get_config(username)
+        prefs = cfg.get("push_prefs") or {}
+        return bool(prefs.get(group, True))
+    except Exception:
+        return True

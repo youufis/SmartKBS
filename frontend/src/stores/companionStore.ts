@@ -1,7 +1,8 @@
 /** 学伴状态管理 (Zustand) */
 import { create } from 'zustand';
+import i18n from '../i18n';
 import apiClient from '../api/client';
-import type { CompanionConfig, CompanionProfile, PushMessage } from '../api/companion';
+import type { CompanionConfig, CompanionGoal, CompanionProfile, PushMessage } from '../api/companion';
 import * as companionApi from '../api/companion';
 import * as historyApi from '../api/history';
 import { fileUploadCache } from './chatStore';
@@ -21,7 +22,7 @@ async function uploadFiles(filePaths: string[]): Promise<UploadBatch> {
     const fileObj = fileUploadCache.get(fp);
     const name = fileObj?.name || fp;
     if (!fileObj) {
-      failed.push({ name, detail: '附件已失效，请重新选择' });
+      failed.push({ name, detail: i18n.t('chat:companionAttachmentExpired') });
       continue;
     }
     try {
@@ -31,9 +32,9 @@ async function uploadFiles(filePaths: string[]): Promise<UploadBatch> {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
       if (data.path) uploaded.push({ path: data.path, name });
-      else failed.push({ name, detail: '服务端未返回文件路径' });
+      else failed.push({ name, detail: i18n.t('chat:companionUploadNoPath') });
     } catch (e: any) {
-      failed.push({ name, detail: e?.response?.data?.detail || e?.message || '上传失败' });
+      failed.push({ name, detail: e?.response?.data?.detail || e?.message || i18n.t('chat:uploadFailed') });
     }
   }
   return { uploaded, failed };
@@ -75,6 +76,12 @@ interface CompanionStore {
   // 对话
   companionMessages: { role: 'user' | 'assistant'; content: string; attachments?: ChatAttachment[]; references?: KbReference[] }[];
   isStreaming: boolean;
+  /** P2 · S3：教师助教联网搜索中（web_search 帧） */
+  webSearching: boolean;
+  /** P2 · 学伴目标闭环 */
+  goals: CompanionGoal[];
+  goalsLoading: boolean;
+  loadGoals: () => Promise<void>;
   currentText: string;
   /** 直连记忆会话号：与智答模式共用 chat_memory，done 帧带回、下一轮凭它续上下文 */
   sessionId: string | null;
@@ -140,6 +147,9 @@ export const useCompanionStore = create<CompanionStore>()((set, get) => ({
   pushLoading: false,
   companionMessages: [],
   isStreaming: false,
+  webSearching: false,
+  goals: [],
+  goalsLoading: false,
   currentText: '',
   sessionId: null,
 
@@ -217,6 +227,16 @@ export const useCompanionStore = create<CompanionStore>()((set, get) => ({
     }
   },
 
+  loadGoals: async () => {
+    set({ goalsLoading: true });
+    try {
+      const data = await companionApi.getGoals();
+      set({ goals: data.goals || [], goalsLoading: false });
+    } catch {
+      set({ goalsLoading: false });
+    }
+  },
+
   loadTeacherData: async () => {
     set({ teacherDataLoading: true });
     try {
@@ -258,7 +278,7 @@ export const useCompanionStore = create<CompanionStore>()((set, get) => ({
           companionMessages: [
             ...companionMessages,
             { role: 'user' as const, content: prompt },
-            { role: 'assistant' as const, content: `❌ 附件上传失败：${detail}` },
+            { role: 'assistant' as const, content: i18n.t('chat:companionAttachmentUploadFailed', { detail }) },
           ],
           isStreaming: false,
           currentText: '',
@@ -286,6 +306,7 @@ export const useCompanionStore = create<CompanionStore>()((set, get) => ({
     set({
       companionMessages: [...companionMessages, userMsg, aiMsg],
       isStreaming: true,
+      webSearching: false,
       currentText: '',
     });
 
@@ -320,7 +341,7 @@ export const useCompanionStore = create<CompanionStore>()((set, get) => ({
       (newSessionId: string) => {
         flush();
         // 后端 done 帧带回直连记忆会话号（d_ 前缀），下一轮凭它续上多轮上下文
-        set({ isStreaming: false, currentText: '', ...(newSessionId ? { sessionId: newSessionId } : {}) });
+        set({ isStreaming: false, webSearching: false, currentText: '', ...(newSessionId ? { sessionId: newSessionId } : {}) });
         abortController = null;
       },
       (error) => {
@@ -328,8 +349,8 @@ export const useCompanionStore = create<CompanionStore>()((set, get) => ({
         const msgs = get().companionMessages;
         const last = msgs[msgs.length - 1];
         if (last && last.role === 'assistant') {
-          last.content = error ? `❌ ${error}` : '对话生成失败，请重试';
-          set({ companionMessages: [...msgs], isStreaming: false, currentText: '' });
+          last.content = error ? `❌ ${error}` : i18n.t('chat:companionChatFailed');
+          set({ companionMessages: [...msgs], isStreaming: false, webSearching: false, currentText: '' });
         }
         abortController = null;
       },
@@ -346,6 +367,10 @@ export const useCompanionStore = create<CompanionStore>()((set, get) => ({
           set({ companionMessages: [...msgs] });
         }
       },
+      (status: string) => {
+        // P2 · S3：教师助教联网搜索中/完成（web_search 帧）
+        set({ webSearching: status === 'searching' });
+      },
     );
   },
 
@@ -354,7 +379,7 @@ export const useCompanionStore = create<CompanionStore>()((set, get) => ({
       abortController.abort();
       abortController = null;
     }
-    set({ isStreaming: false, currentText: '' });
+    set({ isStreaming: false, webSearching: false, currentText: '' });
   },
 
   regenerate: async () => {

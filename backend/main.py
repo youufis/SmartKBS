@@ -748,6 +748,7 @@ from backend.api.activity_monitor_router import router as activity_monitor_route
 from backend.api.activity_reset_router import router as activity_reset_router
 
 from backend.api.companion_router import router as companion_router
+from backend.api.assistant_router import router as assistant_router
 
 from backend.api.skill_router import router as skill_router
 from backend.api.kb_router import router as kb_router
@@ -840,6 +841,7 @@ app.include_router(reward_router, prefix="/api", tags=["积分奖励"])
 app.include_router(code_router, prefix="/api", tags=["代码练习"])
 
 app.include_router(companion_router, prefix="/api", tags=["AI 学伴"])
+app.include_router(assistant_router, prefix="/api/assistant", tags=["教学助手"])
 
 app.include_router(skill_router, prefix="/api/skills", tags=["技能管理"])
 app.include_router(kb_router, prefix="/api/kb", tags=["本地知识库"])

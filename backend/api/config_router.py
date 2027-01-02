@@ -209,6 +209,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # 三阶增强/分步推理/可视化表达留给出题、教案、报告这类生成物场景
         "chat": {"include": ["chat-conversation", "language-control", "safety-guard", "example-driven"]},
         "companion": {"include": ["chat-conversation", "language-control", "safety-guard", "socratic-tutor"]},
+        # 2027-01：教师/管理员的「教学助手」单列 assistant 场景 —— 与学伴共用 companion 时
+        # 会被注入 socratic-tutor（「禁止直接给出答案」），与出教案/出题/学情分析正面对抗。
+        "assistant": {"include": ["chat-conversation", "language-control", "safety-guard"]},
         # 治理补口（2026-11-28）：错题讲解/测验分析/练习报告都是"要直接给结论"的任务，
         # socratic-tutor 的「禁止直接给出答案」尾巴注入后与任务目标正面对抗。
         # 与 exam（错题讲解）既有口径对齐；quiz 场景现挂在测验分析与课堂总结两条链路。
@@ -390,6 +393,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "CHAT_MEMORY_MAX_ROWS": 20000,            # 全表行数硬上限，超出全局淘汰最旧
     "CHAT_MEMORY_CONTENT_MAX_CHARS": 4000,    # 单条回答落库前的截断长度
     "CHAT_MEMORY_PRUNE_INTERVAL_MINUTES": 5,  # 后台兜底清理节拍
+    # 2027-01：按场景的闲置失效（学伴是跨天陪伴关系，助教备课也常超半小时）
+    "CHAT_MEMORY_TTL_MINUTES_COMPANION": 1440,  # 学伴 24h
+    "CHAT_MEMORY_TTL_MINUTES_ASSISTANT": 120,   # 教学助手 2h
     # ── 主观题后台批量批改（backend/ai_grading.py；同步练习/学习考试/随堂测验共用）──
     # 学生提交时只判客观题，主观题进队列，由后台把「同一道题的多份答案」合并成一次
     # AI 调用评分（40 人 × 5 题：200 次调用 → 最多 25 次），判完再补成绩通知/错题本/积分。
@@ -834,6 +840,8 @@ _NUM_RANGES: dict[str, tuple[float, float]] = {
     "CHAT_MEMORY_MAX_ROWS": (500, 500000),
     "CHAT_MEMORY_CONTENT_MAX_CHARS": (200, 20000),
     "CHAT_MEMORY_PRUNE_INTERVAL_MINUTES": (1, 120),
+"CHAT_MEMORY_TTL_MINUTES_COMPANION": (5, 43200),
+"CHAT_MEMORY_TTL_MINUTES_ASSISTANT": (5, 43200),
     # ── 主观题后台批量批改（backend/ai_grading.py）──
     # 必须在此登记：_validate_config_updates 只保留认识的键，漏登记会导致
     # 「系统配置页面改了但保存后不生效」（静默丢弃）。

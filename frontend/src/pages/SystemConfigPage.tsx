@@ -582,6 +582,7 @@ const GLOBAL_CONFIG_FIELDS: ConfigField[] = [
   { key: 'AI_TOKENS_BRIEFING_YEAR', labelKey: 'field_AI_TOKENS_BRIEFING_YEAR', descKey: 'field_AI_TOKENS_BRIEFING_YEAR_desc', bucket: 'aiBucketMisc', type: 'number', group: 'aioutput', level: 'advanced', required: false, unitKey: 'unitToken' },
   { key: 'AI_TOKENS_COMPANION_MEMORY', labelKey: 'field_AI_TOKENS_COMPANION_MEMORY', descKey: 'field_AI_TOKENS_COMPANION_MEMORY_desc', bucket: 'aiBucketMisc', type: 'number', group: 'aioutput', level: 'advanced', required: false, unitKey: 'unitToken' },
   { key: 'AI_TOKENS_COMPANION_PUSH', labelKey: 'field_AI_TOKENS_COMPANION_PUSH', descKey: 'field_AI_TOKENS_COMPANION_PUSH_desc', bucket: 'aiBucketMisc', type: 'number', group: 'aioutput', level: 'advanced', required: false, unitKey: 'unitToken' },
+  { key: 'AI_TOKENS_ASSISTANT_TEMPLATE', labelKey: 'field_AI_TOKENS_ASSISTANT_TEMPLATE', descKey: 'field_AI_TOKENS_ASSISTANT_TEMPLATE_desc', bucket: 'aiBucketMisc', type: 'number', group: 'aioutput', level: 'advanced', required: false, unitKey: 'unitToken' },
   { key: 'AI_TOKENS_SHOWCASE_CITATION', labelKey: 'field_AI_TOKENS_SHOWCASE_CITATION', descKey: 'field_AI_TOKENS_SHOWCASE_CITATION_desc', bucket: 'aiBucketMisc', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
   // ── aiBucketReport ──
   { key: 'AI_TOKENS_PARTICIPATION_REPORT', labelKey: 'field_AI_TOKENS_PARTICIPATION_REPORT', descKey: 'field_AI_TOKENS_PARTICIPATION_REPORT_desc', bucket: 'aiBucketReport', type: 'number', group: 'aioutput', required: false, unitKey: 'unitToken' },
@@ -592,6 +593,7 @@ const GLOBAL_CONFIG_FIELDS: ConfigField[] = [
   // ── aiBucketExamReview：全班错因讲评（考试发布 → 错因讲评）──
   { key: 'EXAM_WA_MAX_QUESTIONS', labelKey: 'field_EXAM_WA_MAX_QUESTIONS', descKey: 'field_EXAM_WA_MAX_QUESTIONS_desc', bucket: 'aiBucketExamReview', type: 'number', group: 'aioutput', required: false, unitKey: 'unitItem' },
   { key: 'EXAM_WA_RATE_CEILING', labelKey: 'field_EXAM_WA_RATE_CEILING', descKey: 'field_EXAM_WA_RATE_CEILING_desc', bucket: 'aiBucketExamReview', type: 'number', group: 'aioutput', required: false },
+  { key: 'AI_TOKENS_REVIEW_CARD', labelKey: 'field_AI_TOKENS_REVIEW_CARD', descKey: 'field_AI_TOKENS_REVIEW_CARD_desc', bucket: 'aiBucketExamReview', type: 'number', group: 'aioutput', level: 'advanced', required: false, unitKey: 'unitToken' },
   // 试卷评讲（三端入口 + 大屏 + AI 小抄）
   { key: 'PAPER_REVIEW_ENABLED', labelKey: 'field_PAPER_REVIEW_ENABLED', descKey: 'field_PAPER_REVIEW_ENABLED_desc', bucket: 'aiBucketExamReview', type: 'boolean', group: 'aioutput', level: 'basic' },
   { key: 'PAPER_REVIEW_QUICK_COUNT', labelKey: 'field_PAPER_REVIEW_QUICK_COUNT', descKey: 'field_PAPER_REVIEW_QUICK_COUNT_desc', bucket: 'aiBucketExamReview', type: 'number', group: 'aioutput', required: false, unitKey: 'unitItem' },
@@ -602,6 +604,9 @@ const GLOBAL_CONFIG_FIELDS: ConfigField[] = [
   { key: 'CHAT_MEMORY_ENABLED', labelKey: 'field_CHAT_MEMORY_ENABLED', descKey: 'field_CHAT_MEMORY_ENABLED_desc', longDescKey: 'field_CHAT_MEMORY_ENABLED_tip', type: 'boolean', group: 'memory', level: 'basic' },
   { key: 'CHAT_MEMORY_MAX_TURNS', labelKey: 'field_CHAT_MEMORY_MAX_TURNS', descKey: 'field_CHAT_MEMORY_MAX_TURNS_desc', type: 'number', group: 'memory', required: false, unitKey: 'unitTurn' },
   { key: 'CHAT_MEMORY_TTL_MINUTES', labelKey: 'field_CHAT_MEMORY_TTL_MINUTES', descKey: 'field_CHAT_MEMORY_TTL_MINUTES_desc', type: 'number', group: 'memory', required: false, unitKey: 'unitMinute' },
+  // 按场景的记忆闲置失效（P1 · S5）：学伴 24h / 助教 2h；不填则回落上面的 CHAT_MEMORY_TTL_MINUTES
+  { key: 'CHAT_MEMORY_TTL_MINUTES_COMPANION', labelKey: 'field_CHAT_MEMORY_TTL_MINUTES_COMPANION', descKey: 'field_CHAT_MEMORY_TTL_MINUTES_COMPANION_desc', type: 'number', group: 'memory', level: 'advanced', required: false, unitKey: 'unitMinute' },
+  { key: 'CHAT_MEMORY_TTL_MINUTES_ASSISTANT', labelKey: 'field_CHAT_MEMORY_TTL_MINUTES_ASSISTANT', descKey: 'field_CHAT_MEMORY_TTL_MINUTES_ASSISTANT_desc', type: 'number', group: 'memory', level: 'advanced', required: false, unitKey: 'unitMinute' },
   { key: 'CHAT_MEMORY_MAX_CHARS', labelKey: 'field_CHAT_MEMORY_MAX_CHARS', descKey: 'field_CHAT_MEMORY_MAX_CHARS_desc', type: 'number', group: 'memory', required: false, unitKey: 'unitChar' },
   { key: 'CHAT_MEMORY_CONTENT_MAX_CHARS', labelKey: 'field_CHAT_MEMORY_CONTENT_MAX_CHARS', descKey: 'field_CHAT_MEMORY_CONTENT_MAX_CHARS_desc', type: 'number', group: 'memory', required: false, unitKey: 'unitChar' },
   { key: 'CHAT_MEMORY_MAX_ROWS', labelKey: 'field_CHAT_MEMORY_MAX_ROWS', descKey: 'field_CHAT_MEMORY_MAX_ROWS_desc', type: 'number', group: 'memory', required: false, unitKey: 'unitRow' },
@@ -1173,7 +1178,7 @@ const checkValueShapes = (
 const SCENE_SUGGESTIONS = [
   // 与后端 apply_skills/scene= 真实调用点一一对应（tests/test_skill_injection_governance 锁）
   // practice 是 2026-11-28 补的漏；analytics 因无调用点移出（map 里的旧键会以"未接入"行并入主表展示）
-  'chat', 'companion', 'portfolio', 'curriculum', 'discussion',
+  'chat', 'companion', 'assistant', 'portfolio', 'curriculum', 'discussion',
   'exam', 'quiz', 'practice', 'whiteboard', 'wrong-book', 'portrait', 'html-generation',
 ]
 

@@ -64,6 +64,8 @@ class CompanionConfigUpdate(BaseModel):
     companion_name: Optional[str] = None
     avatar_style: Optional[str] = None
     wakeup_time: Optional[str] = None
+    # 分类型推送开关：{"morning": bool, "reminder": bool, "achievement": bool}
+    push_prefs: Optional[dict] = None
 
 
 # ═══════════════════════════════════════════════
@@ -73,8 +75,9 @@ class CompanionConfigUpdate(BaseModel):
 @router.post("/companion/chat")
 async def companion_chat(req: CompanionChatRequest, request: Request):
     """学伴对话端点（SSE 流式，自动注入学生画像）"""
-    if not req.prompt:
-        raise HTTPException(status_code=400, detail="提示词不能为空")
+    # 与智答同口径：允许「只发图片/附件」不提文字（学伴「拍一道题直接问」）
+    if not req.prompt and not req.file_paths:
+        raise HTTPException(status_code=400, detail="提示词或附件不能为空")
 
     user = get_current_user(request)
     username = user["username"]
@@ -138,27 +141,55 @@ async def companion_chat(req: CompanionChatRequest, request: Request):
             media_type="text/event-stream",
         )
 
-    # 构建学伴增强提示词（含画像/人格/教学助手提示词）
-    enhanced_prompt = _build_companion_prompt_with_profile(req.prompt, username, role)
-    # 技能注入的唯一入口在 _chat_event_generator（scene="companion" 分支）；
-    # 这里曾额外注入过一次技能段，导致每条学伴消息带两份技能段（含两份护栏头），
-    # 且 skill_usage 统计翻倍——2026-11-28 治理移除。
+    # ── 人设 / 画像 / 快照 → system（由 _chat_event_generator 分层组稿），用户原话单独成 user ──
+    # 2027-01（docs/companion-assistant-review S1）：旧做法把整段系统提示词拼进 user 消息
+    # （"学生说：xxx"），人设每个用户轮次都在历史里复读。建模（画像 8+ 查询 / 教师快照）是
+    # 同步重活，移出事件循环（S7）。
+    from starlette.concurrency import run_in_threadpool
+    system_prompt = await run_in_threadpool(_build_companion_system_prompt, username, role, request, req.prompt)
+
+    # 教师/管理员走 assistant 场景（技能映射不含 socratic-tutor「禁止直接给出答案」），
+    # 学生走 companion 场景（保留引导式技能）。技能注入的唯一入口仍在 _chat_event_generator。
+    if role in (0, 1):
+        scene_name = "assistant"
+    else:
+        scene_name = "companion"
+
+    # ── S3：教师助教联网（P2）——与智答同一套「按提示词自动判定」，不新增手动开关 ──
+    # web_need.decide 很保守：教案/出题/学情/校本等一律不联网，只对「最新/政策/今年/高考…」放行。
+    # 学生学伴（scene=companion）不开联网：保持引导式讲题的可控性与延迟。
+    web_flag, web_reason = False, "assistant_off"
+    if role in (0, 1):
+        try:
+            from backend.api.ai_service import web_search_available
+            from backend import web_need
+            if bool(get_config_value("AI_WEB_SEARCH_ENABLED", True)):
+                web_flag, web_reason = web_need.decide(
+                    req.prompt, has_files=bool(req.file_paths), available=web_search_available())
+            else:
+                web_reason = "master_off"
+            logger.info(f"[联网自动] user={username} scene=assistant need={web_flag} reason={web_reason} "
+                        f"prompt={(req.prompt or '')[:80]}")
+        except Exception as e:
+            logger.debug(f"[联网自动] 助教判定失败（按不联网）: {e}")
+            web_flag, web_reason = False, "decide_error"
 
     # 调用流式对话生成器（与智答模式共用 _chat_event_generator）
-    # 注意：user_payload=None 避免 enhance_prompt_with_user_context 二次包装，
-    # 因为学伴/助手模式已有自己的系统提示词
     inner = _chat_event_generator(
-            prompt=enhanced_prompt,
+            prompt=req.prompt,
             file_paths=req.file_paths,
             session_id=req.session_id,
             username=username,
-            user_payload=None,  # 学伴/助手已有自己的系统提示词，避免 enhance 二次包装
+            user_payload=None,  # 学伴/助手已有自己的 system_prompt，避免 enhance 二次包装
             dashscope_api_key=dashscope_api_key,
             context_enhance=req.context_enhance,
             use_agent=req.use_agent,
             memory_prompt=req.prompt,
-            scene="companion",
+            scene=scene_name,
             award_chat_title="学伴对话",
+            system_prompt=system_prompt,
+            web_search=web_flag,
+            web_search_reason=web_reason,
         )
     return StreamingResponse(
         _companion_stream_wrapper(inner, user, req.prompt, dashscope_api_key),
@@ -230,17 +261,15 @@ def _extract_memories_safe(username: str, user_prompt: str, ai_text: str, api_ke
         logger.debug(f"学伴记忆抽取线程异常: {e}")
 
 
-def _build_companion_prompt_with_profile(user_prompt: str, username: str, role: int) -> str:
-    """将用户提示词与学伴系统提示词合并
+def _build_companion_system_prompt(username: str, role: int, request=None, prompt: str = "") -> str:
+    """构建「学伴 / 教学助手」的 system 提示词（不含用户提问；提问由分层组稿单独成 user 消息）
 
-    为学生注入完整的画像信息，为教师使用教学助手提示词
+    - 学生（role=2）：学伴人设 + 学生画像 + 长期记忆
+    - 教师/管理员：教学工具型人设 + 教学快照（侧栏同源指标 / 班级最近考试 / 薄弱点等）
     """
     if role == 2:
-        # 学生 → 注入学伴系统提示词 + 画像
-        system_prompt = build_companion_system_prompt(username)
-        return f"{system_prompt}\n\n---\n\n学生说：{user_prompt}"
-    elif role in (0, 1):
-        # 教师/管理员 → 使用教学助手提示词
+        return build_companion_system_prompt(username)
+    if role in (0, 1):
         from backend.prompts.companion import TEACHER_COMPANION_PROMPT
         from backend.prompts import build_ai_role
         from backend.permission_service import get_teacher_subjects
@@ -252,14 +281,21 @@ def _build_companion_prompt_with_profile(user_prompt: str, username: str, role: 
         teacher_name = name_row[0][0] if name_row and name_row[0][0] else username
         role_label = "管理员" if role == 0 else "老师"
         role_header = f"{ai_role}，你是{teacher_name}的教学助手。" if teacher_subjects else ""
-        # 教学快照：让助手拿到任教范围/近期考试/待批改/班级薄弱点等实时数据
+        # 教学快照：任教范围 / 侧栏同源指标 / 班级最近考试 / 待批改 / 薄弱知识点
         try:
             from backend.teacher_context import build_teacher_snapshot
-            snapshot = build_teacher_snapshot(username, role)
+            snapshot = build_teacher_snapshot(username, role, request, prompt)
         except Exception:
             snapshot = ""
         snap_txt = f"\n\n{snapshot}\n（引用快照数据作答；快照未覆盖的明确说明暂缺，不要捏造。）" if snapshot else ""
-        return f"{role_header}{TEACHER_COMPANION_PROMPT.format(teacher_name=teacher_name)}{snap_txt}\n\n---\n\n{role_label}说：{user_prompt}"
+        # 教师偏好（P2 · T5）：学段 / 默认学科 / 默认收卷时长与总分（未设置则空）
+        try:
+            from backend.api.assistant_router import prefs_prompt_block
+            prefs_txt = prefs_prompt_block(username)
+        except Exception:
+            prefs_txt = ""
+        return f"{role_header}{TEACHER_COMPANION_PROMPT.format(teacher_name=teacher_name)}{snap_txt}{prefs_txt}"
+    return ""
 
 
 def _error_stream(msg: str):
@@ -273,9 +309,11 @@ def _error_stream(msg: str):
 
 @router.get("/companion/config", summary="获取学伴配置")
 async def get_config(request: Request):
-    """获取当前学生的学伴配置"""
+    """获取当前学生的学伴配置（学伴是学生专属；教师/管理员 403）"""
     user = get_current_user(request)
     username = user["username"]
+    if user.get("role", 2) != 2:
+        raise HTTPException(status_code=403, detail="学伴配置仅学生本人可用")
 
     config = get_companion_config(username)
     # 添加额外信息（仅 GET 返回这些运行时数据）
@@ -290,9 +328,11 @@ async def get_config(request: Request):
 
 @router.put("/companion/config", summary="更新学伴配置")
 async def update_config(req: CompanionConfigUpdate, request: Request):
-    """更新学伴配置"""
+    """更新学伴配置（仅学生本人）"""
     user = get_current_user(request)
     username = user["username"]
+    if user.get("role", 2) != 2:
+        raise HTTPException(status_code=403, detail="学伴配置仅学生本人可用")
 
     update_data = {}
     if req.enabled is not None:
@@ -311,7 +351,19 @@ async def update_config(req: CompanionConfigUpdate, request: Request):
     if req.avatar_style is not None:
         update_data["avatar_style"] = req.avatar_style
     if req.wakeup_time is not None:
-        update_data["wakeup_time"] = req.wakeup_time
+        # HH:MM（唤醒时间：之前不推问候，到点后首次登录才推）
+        import re
+        wt = str(req.wakeup_time).strip()
+        if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", wt):
+            raise HTTPException(status_code=400, detail="唤醒时间格式应为 HH:MM（如 08:00）")
+        update_data["wakeup_time"] = wt
+    if req.push_prefs is not None:
+        if not isinstance(req.push_prefs, dict):
+            raise HTTPException(status_code=400, detail="push_prefs 需为对象")
+        unknown = set(req.push_prefs) - {"morning", "reminder", "achievement"}
+        if unknown:
+            raise HTTPException(status_code=400, detail=f"push_prefs 仅支持 morning / reminder / achievement，收到 {sorted(unknown)}")
+        update_data["push_prefs"] = {k: bool(v) for k, v in req.push_prefs.items()}
 
     if not update_data:
         raise HTTPException(status_code=400, detail="没有提供要更新的字段")
@@ -332,11 +384,14 @@ async def get_profile(request: Request):
     username = user["username"]
     role = user.get("role", 2)
 
-    # 教师/管理员可查看指定学生
+    # 教师/管理员可查看指定学生（必须带 student_username；不带则 403，
+    # 不再给教师返回一份学生语义的「自己的学伴画像」）
     target = username
     if role in (0, 1):
         student = request.query_params.get("student_username", "")
-        if student and student != username:
+        if not student:
+            raise HTTPException(status_code=403, detail="学伴画像仅学生本人可用；教师请带 student_username 查看学生画像")
+        if student != username:
             # C6: 教师只能看自己任教范围内的学生画像(与积分/档案口径统一)
             if role == 1 and not is_student_in_teacher_scope(student, username):
                 raise HTTPException(status_code=403, detail="无权查看该学生的学伴画像")
@@ -352,9 +407,11 @@ async def get_profile(request: Request):
 
 @router.post("/companion/refresh", summary="刷新学伴画像")
 async def refresh_profile(request: Request):
-    """手动刷新学生画像缓存"""
+    """手动刷新学生画像缓存（仅学生本人）"""
     user = get_current_user(request)
     username = user["username"]
+    if user.get("role", 2) != 2:
+        raise HTTPException(status_code=403, detail="仅学生本人可刷新学伴画像")
 
     clear_profile_cache(username)
     profile = get_student_profile(username)
@@ -466,3 +523,108 @@ def check_morning_push(request: Request):
 # ═══════════════════════════════════════════════
 
 
+# ═══════════════════════════════════════════════
+# 学伴学习目标（P2 · 目标闭环；仅学生本人）
+# ═══════════════════════════════════════════════
+
+class GoalCreate(BaseModel):
+    title: str = ""
+    metric: str = "manual"
+    target_value: float = 0
+    due_date: str = ""
+
+
+class GoalUpdate(BaseModel):
+    action: str = ""            # done | drop | reopen
+    title: Optional[str] = None
+    target_value: Optional[float] = None
+    due_date: Optional[str] = None
+
+
+def _require_student(user: dict) -> str:
+    if user.get("role", 2) != 2:
+        raise HTTPException(status_code=403, detail="学习目标仅学生本人可用")
+    return user["username"]
+
+
+@router.get("/companion/goals", summary="我的学习目标（含进度）")
+async def get_goals(request: Request):
+    from backend.companion_goals import list_goals, GOAL_METRICS, MAX_ACTIVE_GOALS, METRIC_LABELS
+    username = _require_student(get_current_user(request))
+    return {
+        "goals": list_goals(username),
+        "metrics": [{"key": k, "label": METRIC_LABELS[k]} for k in GOAL_METRICS],
+        "max_active": MAX_ACTIVE_GOALS,
+    }
+
+
+@router.post("/companion/goals", summary="新建学习目标")
+async def create_goal_api(req: GoalCreate, request: Request):
+    from backend.companion_goals import create_goal
+    username = _require_student(get_current_user(request))
+    try:
+        goal = create_goal(username, req.title, req.metric, req.target_value, req.due_date)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"goal": goal}
+
+
+@router.put("/companion/goals/{goal_id}", summary="更新 / 达成 / 放弃 / 重开学习目标")
+async def update_goal_api(goal_id: int, req: GoalUpdate, request: Request):
+    from backend.companion_goals import update_goal
+    username = _require_student(get_current_user(request))
+    try:
+        goal = update_goal(username, goal_id, action=req.action or "", title=req.title,
+                           target_value=req.target_value, due_date=req.due_date)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"goal": goal}
+
+
+@router.delete("/companion/goals/{goal_id}", summary="删除学习目标")
+async def delete_goal_api(goal_id: int, request: Request):
+    from backend.companion_goals import delete_goal
+    username = _require_student(get_current_user(request))
+    delete_goal(username, goal_id)
+    return {"success": True}
+
+
+# ═══════════════════════════════════════════════
+# 教学助手产出落地（P2 · T4；仅教师/管理员）
+# ═══════════════════════════════════════════════
+
+class ArtifactCreate(BaseModel):
+    title: str = ""
+    content_md: str = ""
+    kind: str = "other"
+
+
+def _require_staff(user: dict) -> str:
+    if user.get("role") not in (0, 1):
+        raise HTTPException(status_code=403, detail="仅教师/管理员可保存教学助手产出")
+    return user["username"]
+
+
+@router.post("/companion/artifacts", summary="把助手回答存为我的网页资源")
+async def save_artifact(req: ArtifactCreate, request: Request):
+    from backend.companion_artifacts import save_artifact_html
+    username = _require_staff(get_current_user(request))
+    try:
+        info = save_artifact_html(username, req.title, req.content_md, req.kind)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"success": True, **info}
+
+
+@router.post("/companion/artifacts/export-docx", summary="把助手回答导出为 Word（.docx）")
+async def export_artifact_docx(req: ArtifactCreate, request: Request):
+    from backend.ai_report_cache import docx_response
+    username = _require_staff(get_current_user(request))
+    content = str(req.content_md or "").strip()
+    if not content:
+        raise HTTPException(status_code=400, detail="内容不能为空")
+    if len(content) > 60000:
+        raise HTTPException(status_code=400, detail="内容过长（限 60000 字）")
+    title = str(req.title or "").strip()[:60] or "教学助手成果"
+    filename = title + ".docx"
+    return docx_response(title, "由 AI 教学助手生成", content, filename)

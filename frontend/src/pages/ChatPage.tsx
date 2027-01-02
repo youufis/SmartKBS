@@ -19,6 +19,9 @@ import { useCompanionStore, loadCompanionHistory } from '../stores/companionStor
 import * as historyApi from '../api/history'
 import * as tasksApi from '../api/tasks'
 import * as chatApi from '../api/chat'
+import * as companionApi from '../api/companion'
+import * as assistantApi from '../api/assistant'
+import * as examsApi from '../api/exams'
 import { useTranslation } from 'react-i18next'
 import CameraCapture from '../components/CameraCapture'
 import ImageRotateList from '../components/ImageRotateList'
@@ -328,15 +331,44 @@ const ChatPage: React.FC = () => {
   const companionMarkAllPushesRead = useCompanionStore((s) => s.markAllPushesRead)
   const companionLoadPushes = useCompanionStore((s) => s.loadPushes)
   const companionRegenerate = useCompanionStore((s) => s.regenerate)
+  const companionWebSearching = useCompanionStore((s) => s.webSearching)
+  const companionGoals = useCompanionStore((s) => s.goals)
+  const companionLoadGoals = useCompanionStore((s) => s.loadGoals)
 
   const [companionMode, setCompanionMode] = useState(() => {
-    // 从 URL 参数初始化：?companion=1 自动打开学伴模式
+    // 初始化：?companion=1 / =0 优先；否则读上次的选择（B7：旧实现刷新即掉回智答模式）
     const params = new URLSearchParams(window.location.search);
-    return params.get('companion') === '1';
+    const q = params.get('companion');
+    if (q === '1') return true;
+    if (q === '0') return false;
+    try { return window.localStorage.getItem('smartkb_chat_companion_mode') === '1' } catch { return false }
   })
   const [companionSidebar, setCompanionSidebar] = useState(false)
   const [pushModalOpen, setPushModalOpen] = useState(false)
   const [importingQuestions, setImportingQuestions] = useState(false)
+  const [importedQuestionKeys, setImportedQuestionKeys] = useState<Set<string>>(new Set())
+  // P2 · T4：每条消息导入题库后拿到的题目 id（用于「用这 N 道题组卷」）
+  const [importedQuestionIds, setImportedQuestionIds] = useState<Record<string, number[]>>({})
+  // P2 · T4：已存为资源 / 存资源弹窗 / 忙碌态
+  const [savedArtifactKeys, setSavedArtifactKeys] = useState<Set<string>>(new Set())
+  const [artifactDraft, setArtifactDraft] = useState<{ key: string; title: string; content: string; kind: string } | null>(null)
+  const [artifactBusy, setArtifactBusy] = useState(false)
+  // P2 · T5：助教模板 / 模板管理 / 占位符填充 / 最近使用
+  const [assistantTemplates, setAssistantTemplates] = useState<{ title: string; body: string }[]>([])
+  const [tplManagerOpen, setTplManagerOpen] = useState(false)
+  const [tplDraft, setTplDraft] = useState({ title: '', body: '' })
+  // AI 帮写模板：一句话需求 → 自动填标题 + 正文（可改）
+  const [tplIdea, setTplIdea] = useState('')
+  const [tplAiBusy, setTplAiBusy] = useState(false)
+  // P2 · T5：助教偏好（学段 / 默认学科 / 默认卷面时长与总分）——后端已注入 system 提示词，这里补编辑入口
+  const [assistantPrefs, setAssistantPrefs] = useState<{ stage: string; subject: string; default_duration: number; default_total: number }>({ stage: '', subject: '', default_duration: 0, default_total: 0 })
+  const [prefsSaving, setPrefsSaving] = useState(false)
+  const [tplFill, setTplFill] = useState<{ title: string; body: string; values: Record<string, string> } | null>(null)
+  // 占位符推荐值（本班学生 / 薄弱知识点 / 默认时长…）：打开填表时按正文向平台要候选
+  const [tplFillSuggest, setTplFillSuggest] = useState<Record<string, string[]>>({})
+  const [recentPrompts, setRecentPrompts] = useState<string[]>(() => {
+    try { const v = JSON.parse(window.localStorage.getItem('smartkb_assistant_recent') || '[]'); return Array.isArray(v) ? v : [] } catch { return [] }
+  })
   const navigate = useNavigate()
 
   // 组件挂载时预加载学伴配置（保证从设置页返回时 config 最新）
@@ -352,17 +384,47 @@ const ChatPage: React.FC = () => {
     if (curRole === 'student') {
       companionLoadProfile()
       companionLoadPushes()
+      companionLoadGoals()          // P2 · 学伴目标（侧栏进度）
     } else if (curRole === 'teacher' || curRole === 'admin') {
       companionLoadTeacherData()
+      // P2 · T5：我的模板（教师助教）
+      assistantApi.getAssistantPrefs().then((d) => {
+        setAssistantTemplates(d.templates || [])
+        setAssistantPrefs(d.prefs || { stage: '', subject: '', default_duration: 0, default_total: 0 })
+      }).catch(() => {})
     }
-  }, [companionMode, curRole, companionLoadProfile, companionLoadPushes, companionLoadTeacherData])
+  }, [companionMode, curRole, companionLoadProfile, companionLoadPushes, companionLoadTeacherData, companionLoadGoals])
 
-  // 组件挂载时清除 URL 中的 ?companion=1（避免刷新后重复触发）
+  // P2 · T5：助教「最近使用」——记住最近 5 条已成功发出的提问（localStorage）
   useEffect(() => {
-    if (window.location.search.includes('companion=1')) {
-      window.history.replaceState({}, '', '/chat');
-    }
-  }, []);
+    if (!companionMode || (curRole !== 'teacher' && curRole !== 'admin')) return
+    const msgs = companionMessages
+    if (!msgs.length) return
+    const last = msgs[msgs.length - 1]
+    if (last.role !== 'user') return
+    const text = (last.content || '').trim()
+    if (!text) return
+    setRecentPrompts((prev) => {
+      if (prev[0] === text) return prev
+      const next = [text, ...prev.filter((p) => p !== text)].slice(0, 5)
+      try { window.localStorage.setItem('smartkb_assistant_recent', JSON.stringify(next)) } catch { /* ignore */ }
+      return next
+    })
+  }, [companionMessages, companionMode, curRole])
+
+  // 记住学伴/助手模式（localStorage + URL）：刷新后不再掉回智答模式（B7）
+  useEffect(() => {
+    try { window.localStorage.setItem('smartkb_chat_companion_mode', companionMode ? '1' : '0') } catch { /* 隐私模式忽略 */ }
+    try {
+      const url = new URL(window.location.href);
+      if (companionMode) url.searchParams.set('companion', '1');
+      else url.searchParams.delete('companion');
+      const next = url.pathname + (url.search || '');
+      if (next !== window.location.pathname + window.location.search) {
+        window.history.replaceState({}, '', next);
+      }
+    } catch { /* ignore */ }
+  }, [companionMode]);
 
   const [input, setInput] = useState('')
   const [showPreview, setShowPreview] = useState(false)
@@ -440,23 +502,28 @@ const ChatPage: React.FC = () => {
   }, [messages]);
 
   // 解析历史内容为消息列表
+  // B7：文件头「创建时间: …」与其他无角色块不是消息（旧实现当 system，学伴历史再被
+  // map 成 assistant → 载入后开头多一条「助手：创建时间…」气泡，续聊还会被自动保存固化）；
+  // 空助手块（中途停止留下的空占位）同样丢弃。
   const parseHistoryContent = useCallback((content: string): Message[] => {
     const blocks = content.split(/\n\n---\n\n/);
-    return blocks.map((block, i) => {
+    const out: Message[] = [];
+    blocks.forEach((block, i) => {
       const userMatch = block.match(/^\*\*用户\*\*:\s*(.*)/s);
       const assistantMatch = block.match(/^\*\*助手\*\*:\s*(.*)/s);
       if (userMatch) {
-        return {
+        out.push({
           id: `hist-${i}`, role: 'user' as const,
           content: stripAttachmentsComment(userMatch[1]),
           attachments: parseAttachments(block),
           timestamp: Date.now(),
-        };
+        });
       } else if (assistantMatch) {
-        return { id: `hist-${i}`, role: 'assistant' as const, content: assistantMatch[1].trim(), timestamp: Date.now() };
+        const text = assistantMatch[1].trim();
+        if (text) out.push({ id: `hist-${i}`, role: 'assistant' as const, content: text, timestamp: Date.now() });
       }
-      return { id: `hist-${i}`, role: 'system' as const, content: block.trim(), timestamp: Date.now() };
     });
+    return out;
   }, []);
 
   // 历史列表右侧摘要：保存时间 + 消息条数（大小不放，一行挤不下）
@@ -479,7 +546,7 @@ const ChatPage: React.FC = () => {
     if (diff === 0) return t('historyToday')
     if (diff === 1) return t('historyYesterday')
     if (diff > 1 && diff <= 6) return t('historyMonthDay', { month: Number(m[2]), day: Number(m[3]) })
-    return `${Number(m[2])}月`
+    return t('historyMonth', { m: Number(m[2]) })
   }, [t])
 
   const leafDate = useCallback((node: TreeNode) => {
@@ -1165,12 +1232,18 @@ const ChatPage: React.FC = () => {
     return m ? m[1].trim() : ''
   }
 
-  const handleImportQuestions = async (raw: string) => {
+  // 题块从展示文本里剥离（T3：此前 ```json:questions 以原始 JSON 代码块裸露在气泡里）
+  const stripQuestionsBlock = (content: string): string =>
+    content.replace(/\n*```json:questions[\s\S]*?```\s*$/, '').trimEnd()
+
+  const handleImportQuestions = async (raw: string, msgKey?: string) => {
     let items: any[]
     try { items = JSON.parse(raw) } catch { message.error(t('importParseFail')); return }
     if (!Array.isArray(items) || items.length === 0) { message.warning(t('importNone')); return }
     setImportingQuestions(true)
     let ok = 0, fail = 0, lastErr = ''
+    const newIds: number[] = []      // P2 · T4：导入成功拿到的题目 id → 「用这 N 道题组卷」
+    const seen = new Set<string>()   // 批内去重：同一题（题型+题干）只入库一次
     const TYPE_ALIAS: Record<string, string> = { multi: 'multiple', judge: 'true_false', tf: 'true_false', tfq: 'true_false' }
     const TYPES = ['single', 'multiple', 'true_false', 'fill', 'short', 'essay', 'subjective']
     for (const raw of items) {
@@ -1198,9 +1271,14 @@ const ChatPage: React.FC = () => {
             options = map
           }
         } else if (options == null) options = {}
-        await apiClient.post('/api/questions/import', {
+        const questionText = String(it.question_text || '').trim()
+        if (!questionText) { fail++; lastErr = lastErr || i18n.t('chat:asstImportEmptyStem'); continue }
+        const dupeKey = `${type}|${questionText}`
+        if (seen.has(dupeKey)) continue
+        seen.add(dupeKey)
+        const impResp = await apiClient.post('/api/questions/import', {
           type,
-          question_text: String(it.question_text || ''),
+          question_text: questionText,
           options,
           correct_answer: answer,
           explanation: String(it.explanation || ''),
@@ -1208,6 +1286,8 @@ const ChatPage: React.FC = () => {
           difficulty: ['easy', 'medium', 'hard'].includes(it.difficulty) ? it.difficulty : 'medium',
           source: 'ai',
         })
+        const newId = Number(impResp?.data?.id)
+        if (newId) newIds.push(newId)
         ok++
       } catch (e: any) {
         fail++
@@ -1215,8 +1295,131 @@ const ChatPage: React.FC = () => {
       }
     }
     setImportingQuestions(false)
-    if (ok) message.success(t('importDone', { ok }) + (fail ? t('importFailSuffix', { fail }) : ''))
-    else message.error(t('importFailed') + (lastErr ? `：${lastErr}` : ''))
+    if (ok) {
+      message.success(t('importDone', { ok }) + (fail ? t('importFailSuffix', { fail }) : ''))
+      // 已导入的消息标记为「已导入」并禁用按钮：防手滑连点重复入库
+      if (msgKey) {
+        setImportedQuestionKeys((prev) => new Set(prev).add(msgKey))
+        if (newIds.length) setImportedQuestionIds((prev) => ({ ...prev, [msgKey]: [...(prev[msgKey] || []), ...newIds] }))
+      }
+    } else message.error(t('importFailed') + (lastErr ? `：${lastErr}` : ''))
+  }
+
+  // ── P2 · T4：用已导入的题目一键组卷（建草稿卷 → 跳到组卷编辑页）──
+  const handleComposeFromQuestions = async (ids: number[]) => {
+    if (!ids.length) return
+    try {
+      const now = new Date()
+      const pad = (n: number) => String(n).padStart(2, '0')
+      const stamp = `${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`
+      const title = t('asstComposeTitle', { time: stamp })
+      const created = await examsApi.createExam({ title, duration: 40, total_score: 100, target_scope: 'teacher_classes' })
+      await examsApi.addQuestionsToExam(created.exam_id, ids)
+      message.success(t('asstComposeOk', { n: ids.length }))
+      navigate(`/exam-compose/${created.exam_id}`)
+    } catch (e: any) {
+      const detail = e?.response?.data?.detail || e?.message || t('asstUnknownError')
+      message.error(t('asstComposeFail', { detail }))
+    }
+  }
+
+  // ── P2 · T4：存为「我的网页」资源 / 下载 Markdown / 导出 Word ──
+  const artifactTitleOf = (content: string): string => {
+    const fallback = t('asstArtifactDefaultTitle')
+    const first = (content.split('\n').find((l) => l.trim()) || fallback)
+    return first.replace(/^#+\s*/, '').replace(/[*`]/g, '').trim().slice(0, 24) || fallback
+  }
+  const openArtifactModal = (key: string, content: string) => {
+    const dTitle = artifactTitleOf(content)
+    setArtifactDraft({ key, title: dTitle, content, kind: /试卷|试题|测验|练习/.test(dTitle) ? 'paper' : 'lesson_plan' })
+  }
+  const submitArtifact = async () => {
+    if (!artifactDraft) return
+    setArtifactBusy(true)
+    try {
+      const res = await companionApi.saveArtifact({ title: artifactDraft.title, content_md: artifactDraft.content, kind: artifactDraft.kind })
+      setSavedArtifactKeys((prev) => new Set(prev).add(artifactDraft.key))
+      setArtifactDraft(null)
+      message.success(t('asstSavedTo', { name: res.filename }))
+    } catch (e: any) {
+      message.error(t('asstSaveFail', { detail: e?.response?.data?.detail || e?.message || '' }))
+    } finally { setArtifactBusy(false) }
+  }
+  const downloadMarkdown = (title: string, content: string) => {
+    try { downloadBlob(new Blob([content], { type: 'text/markdown;charset=utf-8' }), (title || t('asstArtifactDefaultTitle')) + '.md') }
+    catch { message.error(t('asstDownloadFail')) }
+  }
+  const exportDocx = async (title: string, content: string) => {
+    try { const blob = await companionApi.exportArtifactDocx({ title, content_md: content }); downloadBlob(blob, (title || t('asstArtifactDefaultTitle')) + '.docx') }
+    catch (e: any) { message.error(t('asstDocxFail', { detail: e?.message || '' })) }
+  }
+
+  // ── P2 · T5：助教模板（{{占位符}} → 小表单填充）──
+  const tplPlaceholders = (body: string): string[] => {
+    const out: string[] = []
+    const re = /\{\{\s*([^{}]{1,20}?)\s*\}\}/g
+    let m: RegExpExecArray | null
+    while ((m = re.exec(body))) { if (!out.includes(m[1])) out.push(m[1]) }
+    return out
+  }
+  // 模板标题应只是纯文本（占位符写在正文里）。历史/脏数据里标题带 {{…}} 时，展示层兜底剥掉，
+  // 免得按钮/列表里露出原始花括号（如「教案 · {{课题}}」→「教案」）。
+  const cleanTplTitle = (title: string): string => {
+    const cleaned = String(title || '')
+      .replace(/\{\{\s*[^{}]{1,20}?\s*\}\}/g, '')
+      .replace(/[\s·\-—_:：,，]+$/, '')
+      .trim()
+    return cleaned || t('asstTplFallbackTitle')
+  }
+  // 模板正文预览：把 {{占位符}} 渲染成小标签（灰框里的原文 → 蓝色小标签），不再裸露花括号
+  const renderTplPreview = (body: string) =>
+    String(body || '').split(/(\{\{\s*[^{}]{1,20}?\s*\}\})/g).map((part, i) => {
+      const m = part.match(/^\{\{\s*([^{}]{1,20}?)\s*\}\}$/)
+      if (!m) return <React.Fragment key={i}>{part}</React.Fragment>
+      return (
+        <span key={i} style={{
+          display: 'inline-block', padding: '0 6px', margin: '0 2px', borderRadius: 4,
+          background: '#e6f4ff', color: '#1677ff', fontSize: 11, lineHeight: '18px',
+        }}>{m[1]}</span>
+      )
+    })
+  const runAssistantTemplate = (tpl: { title: string; body: string }) => {
+    const ph = tplPlaceholders(tpl.body)
+    if (!ph.length) { companionSendMsg(tpl.body); return }
+    setTplFill({ title: cleanTplTitle(tpl.title), body: tpl.body, values: Object.fromEntries(ph.map((p) => [p, ''])) })
+    setTplFillSuggest({})
+    assistantApi.suggestTemplateFill(tpl.body)
+      .then((d) => setTplFillSuggest(d.suggestions || {}))
+      .catch(() => { /* 推荐失败不影响手填 */ })
+  }
+  const submitTplFill = () => {
+    if (!tplFill) return
+    // 有占位符没填就不发（否则会把原始 {{姓名}} 原样发给模型）
+    const missing = Object.keys(tplFill.values).filter((k) => !(tplFill.values[k] || '').trim())
+    if (missing.length) { message.warning(t('asstTplFillNeed', { names: missing.join(' / ') })); return }
+    const text = tplFill.body.replace(/\{\{\s*([^{}]{1,20}?)\s*\}\}/g, (_s: string, k: string) => (tplFill.values[k] || '').trim() || `{{${k}}}`)
+    setTplFill(null)
+    setTplFillSuggest({})
+    companionSendMsg(text)
+  }
+  const handleAiWriteTemplate = async () => {
+    const idea = tplIdea.trim()
+    if (!idea) { message.warning(t('asstTplAiNeedIdea')); return }
+    setTplAiBusy(true)
+    try {
+      const res = await assistantApi.suggestAssistantTemplate(idea)
+      setTplDraft({ title: res.title || '', body: res.body || '' })
+      message.success(t('asstTplAiDone'))
+    } catch (e: any) {
+      message.error(e?.response?.data?.detail || e?.message || t('asstTplAiFail'))
+    } finally { setTplAiBusy(false) }
+  }
+  const saveAssistantTemplates = async (list: { title: string; body: string }[]): Promise<boolean> => {
+    try {
+      const res = await assistantApi.putAssistantTemplates(list)
+      setAssistantTemplates(res.templates || [])
+      return true
+    } catch (e: any) { message.error(e?.response?.data?.detail || t('asstTplSaveFail')); return false }
   }
 
   // 判断是否处于流式状态（普通模式或学伴模式）
@@ -1492,8 +1695,13 @@ const ChatPage: React.FC = () => {
                 }
                 setCompanionMode(!companionMode)
                 if (!companionMode) {
-                  companionLoadProfile()
-                  companionLoadPushes()
+                  // 学伴画像 / 推送推送是学生专属（教师端接口已 403）；教师只拉教学数据
+                  if (curRole === 'student') {
+                    companionLoadProfile()
+                    companionLoadPushes()
+                  } else if (curRole === 'teacher' || curRole === 'admin') {
+                    companionLoadTeacherData()
+                  }
                 }
               }}
               style={companionMode ? { background: 'linear-gradient(135deg, #667eea, #764ba2)', borderColor: 'transparent' } : {}}
@@ -1643,6 +1851,21 @@ const ChatPage: React.FC = () => {
                       {t('activityPlan')}
                     </Button>
                   </div>
+                  {/* P2 · T5：我的模板（可带 {{占位符}}，点击弹小表单） */}
+                  {assistantTemplates.length > 0 && (
+                    <div style={{ marginTop: 14, display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center', maxWidth: 640 }}>
+                      {assistantTemplates.map((tpl, idx) => (
+                        <Button key={`${tpl.title}-${idx}`} size="small" style={{ borderColor: '#13a8a8', color: '#13a8a8' }}
+                          onClick={() => runAssistantTemplate(tpl)}>
+                          {cleanTplTitle(tpl.title)}
+                        </Button>
+                      ))}
+                    </div>
+                  )}
+                  <Button size="small" type="text" style={{ marginTop: 8, color: token.colorTextTertiary }}
+                    onClick={() => setTplManagerOpen(true)}>
+                    {t('asstManageTemplates')}
+                  </Button>
                 </div>
               ) : (
                 // ── 学生空态 ──
@@ -1725,12 +1948,29 @@ const ChatPage: React.FC = () => {
           activeMessages.map((msg: { role: string; content: string; id?: string }, i: number) => {
             const isLastAssistant = companionMode && msg.role === 'assistant'
               && i === activeMessages.length - 1 && !isAnyStreaming
-            const qJson = isLastAssistant && (curRole === 'teacher' || curRole === 'admin')
+            const streamingThis = isAnyStreaming && i === activeMessages.length - 1 && msg.role === 'assistant'
+            const isTeacherSide = curRole === 'teacher' || curRole === 'admin'
+            // T3：题块按「每条助手消息」各自提取（旧实现只看最后一条 → 再问一句/载入历史按钮就消失）；
+            // 解析到闭合题块就从气泡正文里剥掉，导入按钮挂在对应消息下方。
+            const qJson = (companionMode && isTeacherSide && msg.role === 'assistant' && !streamingThis)
               ? extractQuestionsJson(msg.content || '') : ''
+            const qKey = `q-${i}`
+            const qImported = importedQuestionKeys.has(qKey)
+            // P2 · T4：已导入 id（可组卷）/ 已存资源 / 长回答的动作条
+            const qIds = importedQuestionIds[qKey] || []
+            const aKey = `a-${i}`
+            const savedArt = savedArtifactKeys.has(aKey)
+            const rawText = msg.content || ''
+            const canArtifact = companionMode && isTeacherSide && msg.role === 'assistant' && !streamingThis
+              && rawText.trim().length >= 50 && !rawText.startsWith('❌')
+            const artContent = qJson ? stripQuestionsBlock(rawText) : rawText
+            const bubbleMsg = qJson
+              ? ({ ...(msg as Message), content: stripQuestionsBlock(msg.content || '') } as Message)
+              : (msg as Message)
             return (
             <React.Fragment key={msg.id || i}>
               <MessageBubble
-                msg={msg as Message}
+                msg={bubbleMsg}
                 isStreaming={isAnyStreaming && i === activeMessages.length - 1 && msg.role === 'assistant'}
                 onPreviewHtml={(html) => {
                   setPreviewHtml(html);
@@ -1739,31 +1979,60 @@ const ChatPage: React.FC = () => {
                 companionMode={companionMode}
                 companionName={curRole === 'teacher' || curRole === 'admin' ? t('assistant') : (companionConfig?.companion_name || t('companionName'))}
                 companionPersonality={companionConfig?.personality}
-                webSearching={webSearching}
+                webSearching={companionMode ? companionWebSearching : webSearching}
                 showRefs={curRole === 'teacher' || curRole === 'admin'
                   || (msg as Message).references?.some((r) => r.source === 'web')}
                 visibleRefs={(curRole === 'teacher' || curRole === 'admin')
                   ? (msg as Message).references
                   : (msg as Message).references?.filter((r) => r.source === 'web')}
               />
-              {isLastAssistant && (
+              {(isLastAssistant || qJson || qIds.length > 0 || canArtifact) && (
                 <div style={{ display: 'flex', gap: 6, margin: '-8px 0 14px 46px', flexWrap: 'wrap' }}>
-                  <Button size="small" type="text" icon={<CopyOutlined />}
-                    onClick={() => {
-                      navigator.clipboard?.writeText(msg.content || '')
-                        .then(() => message.success(t('copied')))
-                        .catch(() => message.error(t('copyFailed')))
-                    }}>
-                    {t('copy')}
-                  </Button>
-                  <Button size="small" type="text" icon={<ReloadOutlined />} onClick={() => companionRegenerate()}>
-                    {t('regenerate')}
-                  </Button>
+                  {isLastAssistant && (
+                    <>
+                      <Button size="small" type="text" icon={<CopyOutlined />}
+                        onClick={() => {
+                          navigator.clipboard?.writeText(msg.content || '')
+                            .then(() => message.success(t('copied')))
+                            .catch(() => message.error(t('copyFailed')))
+                        }}>
+                        {t('copy')}
+                      </Button>
+                      <Button size="small" type="text" icon={<ReloadOutlined />} onClick={() => companionRegenerate()}>
+                        {t('regenerate')}
+                      </Button>
+                    </>
+                  )}
                   {qJson && (
-                    <Button size="small" type="primary" ghost icon={<PlusOutlined />}
-                      loading={importingQuestions} onClick={() => handleImportQuestions(qJson)}>
+                    <Button size="small" type="primary" ghost
+                      icon={qImported ? <CheckOutlined /> : <PlusOutlined />}
+                      disabled={qImported}
+                      loading={importingQuestions && !qImported}
+                      onClick={() => handleImportQuestions(qJson, qKey)}>
                       {t('importToBank')}
                     </Button>
+                  )}
+                  {qIds.length > 0 && (
+                    <Button size="small" type="primary" ghost icon={<FileOutlined />}
+                      onClick={() => handleComposeFromQuestions(qIds)}>
+                      {t('asstComposeBtn', { n: qIds.length })}
+                    </Button>
+                  )}
+                  {canArtifact && (
+                    <>
+                      <Button size="small" type="text" icon={savedArt ? <CheckOutlined /> : <FolderOutlined />}
+                        disabled={savedArt} onClick={() => openArtifactModal(aKey, artContent)}>
+                        {savedArt ? t('asstSavedArtifact') : t('asstSaveArtifact')}
+                      </Button>
+                      <Button size="small" type="text" icon={<DownloadOutlined />}
+                        onClick={() => downloadMarkdown(artifactTitleOf(artContent), artContent)}>
+                        .md
+                      </Button>
+                      <Button size="small" type="text" icon={<FileOutlined />}
+                        onClick={() => exportDocx(artifactTitleOf(artContent), artContent)}>
+                        Word
+                      </Button>
+                    </>
                   )}
                 </div>
               )}
@@ -1933,7 +2202,7 @@ const ChatPage: React.FC = () => {
                 <div style={{ marginBottom: 16 }}>
                   <Typography.Text style={{ fontSize: 12, fontWeight: 600 }}>{t('examTrend')}</Typography.Text>
                   <div style={{ fontSize: 12, marginTop: 4 }}>
-                    {t('averageScore')}：{companionProfile.recent_exams.avg}
+                    {t('cpcExamAvg', { n: companionProfile.recent_exams.count })}{companionProfile.recent_exams.avg}%
                     <span style={{ marginLeft: 8, color: companionProfile.recent_exams.trend === '上升' ? '#52c41a' : companionProfile.recent_exams.trend === '下降' ? '#ff4d4f' : '#999' }}>
                       {companionProfile.recent_exams.trend === '上升' ? '📈' : companionProfile.recent_exams.trend === '下降' ? '📉' : '➡️'}
                       {companionProfile.recent_exams.trend === '上升' ? t('trendUp') : companionProfile.recent_exams.trend === '下降' ? t('trendDown') : ''}
@@ -1960,6 +2229,30 @@ const ChatPage: React.FC = () => {
                 }}>
                   <Typography.Text style={{ color: token.colorSuccess, fontWeight: 600 }}>{t('companionAdvice')}</Typography.Text>
                   <div style={{ marginTop: 4, color: token.colorTextSecondary }}>{companionProfile.recommendation}</div>
+                </div>
+              )}
+
+              {/* P2 · 学伴目标（学生自设，最多 3 个进行中） */}
+              {companionGoals.filter((g) => g.status === 'active').length > 0 && (
+                <div style={{ marginBottom: 16 }}>
+                  <Typography.Text style={{ fontSize: 12, fontWeight: 600 }}>{t('asstGoalTitle')}</Typography.Text>
+                  {companionGoals.filter((g) => g.status === 'active').slice(0, 3).map((g) => {
+                    const pr = g.progress || { current: 0, target: 0, pct: 0, achieved: false, unit: '' }
+                    return (
+                      <div key={g.id} style={{ marginTop: 6, fontSize: 12 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{g.title}</span>
+                          <span style={{ color: token.colorTextTertiary }}>{pr.achieved ? t('asstGoalAchieved') : `${pr.pct}%`}</span>
+                        </div>
+                        <div style={{ height: 5, background: token.colorFillSecondary, borderRadius: 3, marginTop: 3 }}>
+                          <div style={{ height: 5, width: `${Math.max(4, Math.min(100, pr.pct))}%`, background: pr.achieved ? '#52c41a' : token.colorPrimary, borderRadius: 3 }} />
+                        </div>
+                      </div>
+                    )
+                  })}
+                  <Button size="small" type="link" style={{ padding: 0, fontSize: 12 }} onClick={() => navigate('/companion-settings')}>
+                    {t('asstManageGoals')}
+                  </Button>
                 </div>
               )}
 
@@ -2076,6 +2369,18 @@ const ChatPage: React.FC = () => {
             onChange={handleNativeFileSelect}
             style={{ display: 'none' }}
           />
+
+          {companionMode && (curRole === 'teacher' || curRole === 'admin') && recentPrompts.length > 0 && (
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('asstRecentPrompts')}</Typography.Text>
+              {recentPrompts.map((rp) => (
+                <span key={rp} className="sample-chip" style={{ fontSize: 12, padding: '3px 10px' }}
+                  onClick={() => { setInput(rp); inputRef.current?.focus({ preventScroll: true }) }}>
+                  {rp.length > 18 ? rp.slice(0, 18) + '…' : rp}
+                </span>
+              ))}
+            </div>
+          )}
 
           <Space.Compact style={{ width: '100%' }}>
             <VoiceInput
@@ -2512,6 +2817,145 @@ const ChatPage: React.FC = () => {
               </Space>
             </Card>
           ))}
+        </Space>
+      </Modal>
+
+      {/* P2 · T4：存为资源（填标题） */}
+      <Modal
+        open={!!artifactDraft}
+        title={t('asstArtifactModalTitle')}
+        okText={t('asstSave')} cancelText={t('asstCancel')}
+        confirmLoading={artifactBusy}
+        onOk={submitArtifact}
+        onCancel={() => { if (!artifactBusy) setArtifactDraft(null) }}
+      >
+        {artifactDraft && (
+          <Space orientation="vertical" style={{ width: '100%' }}>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {t('asstArtifactModalDesc')}
+            </Typography.Text>
+            <Input value={artifactDraft.title} maxLength={40} showCount
+              onChange={(e) => setArtifactDraft({ ...artifactDraft, title: e.target.value })} placeholder={t('asstArtifactTitlePlaceholder')} />
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <span style={{ fontSize: 12, color: token.colorTextTertiary }}>{t('asstArtifactKind')}</span>
+              <select value={artifactDraft.kind}
+                onChange={(e) => setArtifactDraft({ ...artifactDraft, kind: e.target.value })}
+                style={{ padding: '3px 8px', borderRadius: 6, border: `1px solid ${token.colorBorder}`, background: token.colorBgContainer, color: token.colorText }}>
+                <option value="lesson_plan">{t('asstKindLessonPlan')}</option>
+                <option value="activity">{t('asstKindActivity')}</option>
+                <option value="paper">{t('asstKindPaper')}</option>
+                <option value="other">{t('asstKindOther')}</option>
+              </select>
+            </div>
+          </Space>
+        )}
+      </Modal>
+
+      {/* P2 · T5：模板占位符填充 */}
+      <Modal
+        open={!!tplFill}
+        title={tplFill ? t('asstTplFillTitle', { title: tplFill.title }) : ''}
+        okText={t('asstSend')} cancelText={t('asstCancel')}
+        onOk={submitTplFill}
+        onCancel={() => { setTplFill(null); setTplFillSuggest({}) }}
+      >
+        {tplFill && (
+          <Space orientation="vertical" style={{ width: '100%' }}>
+            {Object.keys(tplFill.values).map((k) => (
+              <div key={k}>
+                <div style={{ fontSize: 12, color: token.colorTextSecondary, marginBottom: 4 }}>{k}</div>
+                <Input value={tplFill.values[k]}
+                  onChange={(e) => setTplFill({ ...tplFill, values: { ...tplFill.values, [k]: e.target.value } })}
+                  placeholder={t('asstTplFillPlaceholder', { name: k })} />
+                {(tplFillSuggest[k] || []).length > 0 && (
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 5 }}>
+                    {(tplFillSuggest[k] || []).map((v) => (
+                      <span key={v} className="sample-chip" style={{ fontSize: 12, padding: '2px 10px' }}
+                        onClick={() => setTplFill({ ...tplFill, values: { ...tplFill.values, [k]: v } })}>
+                        {v}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </Space>
+        )}
+      </Modal>
+
+      {/* P2 · T5：模板管理（新建 / 删除；支持 {{占位符}}） */}
+      <Modal
+        open={tplManagerOpen}
+        title={t('asstTplManagerTitle')}
+        footer={null} width={620}
+        onCancel={() => setTplManagerOpen(false)}
+      >
+        <Space orientation="vertical" style={{ width: '100%' }} size={10}>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {t('asstTplHint', { example: i18n.language?.startsWith('en') ? '{{topic}}' : '{{课题}}' })}
+          </Typography.Text>
+          {assistantTemplates.length === 0 && (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('asstTplEmpty')}</Typography.Text>
+          )}
+          {assistantTemplates.map((tpl, idx) => (
+            <div key={`${tpl.title}-${idx}`} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', border: `1px solid ${token.colorBorderSecondary}`, borderRadius: 8, padding: '8px 10px' }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontWeight: 600, fontSize: 13 }}>{cleanTplTitle(tpl.title)}</div>
+                <div style={{ fontSize: 12, color: token.colorTextTertiary, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>{renderTplPreview(tpl.body)}</div>
+              </div>
+              <Button size="small" danger onClick={() => saveAssistantTemplates(assistantTemplates.filter((_, j) => j !== idx))}>{t('asstTplDelete')}</Button>
+            </div>
+          ))}
+          <div style={{ borderTop: `1px dashed ${token.colorBorderSecondary}`, paddingTop: 10 }}>
+            <div style={{ fontSize: 12, color: token.colorTextSecondary, marginBottom: 6 }}>{t('asstTplNew')}</div>
+            {/* AI 帮写：说一句需求 → 自动写好标题与正文（填进下面两个框，可继续改） */}
+            <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+              <Input placeholder={t('asstTplAiIdea')} maxLength={120} value={tplIdea}
+                onChange={(e) => setTplIdea(e.target.value)}
+                onPressEnter={() => { if (!tplAiBusy) handleAiWriteTemplate() }} />
+              <Button size="small" loading={tplAiBusy} onClick={handleAiWriteTemplate}>{t('asstTplAiBtn')}</Button>
+            </div>
+            <Input placeholder={t('asstTplTitlePlaceholder')} maxLength={30} value={tplDraft.title}
+              onChange={(e) => setTplDraft({ ...tplDraft, title: e.target.value })} style={{ marginBottom: 6 }} />
+            <TextArea placeholder={t('asstTplBodyPlaceholder', { example: i18n.language?.startsWith('en') ? '{{topic}}' : '{{课题}}' })} maxLength={500} rows={3}
+              value={tplDraft.body} onChange={(e) => setTplDraft({ ...tplDraft, body: e.target.value })} />
+            <Button type="primary" size="small" style={{ marginTop: 8 }}
+              onClick={async () => {
+                const title = tplDraft.title.trim(); const body = tplDraft.body.trim()
+                if (!title || !body) { message.warning(t('asstTplNeedTitleBody')); return }
+                if (assistantTemplates.length >= 20) { message.warning(t('asstTplMax')); return }
+                if (await saveAssistantTemplates([...assistantTemplates, { title, body }])) {
+                  setTplDraft({ title: '', body: '' }); message.success(t('asstTplSaved'))
+                }
+              }}>
+              {t('asstTplSaveBtn')}
+            </Button>
+          </div>
+          {/* 助教偏好：注入 system 的「教师偏好」段（学段 / 默认学科 / 默认卷面） */}
+          <div style={{ borderTop: `1px dashed ${token.colorBorderSecondary}`, paddingTop: 10 }}>
+            <div style={{ fontSize: 12, color: token.colorTextSecondary, marginBottom: 4 }}>{t('asstPrefsTitle')}</div>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('asstPrefsHint')}</Typography.Text>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+              <Input style={{ width: 96 }} placeholder={t('asstPrefsStage')} value={assistantPrefs.stage}
+                onChange={(e) => setAssistantPrefs({ ...assistantPrefs, stage: e.target.value })} />
+              <Input style={{ width: 120 }} placeholder={t('asstPrefsSubject')} value={assistantPrefs.subject}
+                onChange={(e) => setAssistantPrefs({ ...assistantPrefs, subject: e.target.value })} />
+              <Input style={{ width: 108 }} type="number" placeholder={t('asstPrefsDuration')} value={assistantPrefs.default_duration || ''}
+                onChange={(e) => setAssistantPrefs({ ...assistantPrefs, default_duration: Number(e.target.value) || 0 })} />
+              <Input style={{ width: 108 }} type="number" placeholder={t('asstPrefsTotal')} value={assistantPrefs.default_total || ''}
+                onChange={(e) => setAssistantPrefs({ ...assistantPrefs, default_total: Number(e.target.value) || 0 })} />
+              <Button size="small" type="primary" loading={prefsSaving} onClick={async () => {
+                setPrefsSaving(true)
+                try {
+                  const res = await assistantApi.putAssistantPrefs(assistantPrefs)
+                  setAssistantPrefs(res.prefs)
+                  message.success(t('asstPrefsSaved'))
+                } catch (e: any) {
+                  message.error(e?.response?.data?.detail || t('asstPrefsSaveFail'))
+                } finally { setPrefsSaving(false) }
+              }}>{t('asstPrefsSave')}</Button>
+            </div>
+          </div>
         </Space>
       </Modal>
 

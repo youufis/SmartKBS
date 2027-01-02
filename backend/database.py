@@ -2688,6 +2688,65 @@ def init_db():
                 c.execute("CREATE INDEX IF NOT EXISTS idx_acpl_student ON ai_companion_push_log(student_username, read_status)")
             except sqlite3.OperationalError:
                 pass
+            # 分类型推送开关（JSON：{"morning":true,"reminder":true,"achievement":true}；空串=全开）
+            _ensure_column(c, "ai_companion_config", "push_prefs", "TEXT DEFAULT ''")
+            # 学伴早安推送幂等（docs/companion-assistant-review B6）：
+            # 同一天同一学生只能有一条 morning。旧实现「先 COUNT 再 INSERT」，登录线程 +
+            # 学生首页 check-morning 并发时会发出两条不同文案（实测 151 个「学生×日」重复）。
+            # 先把历史重复收敛为每天最后一条，再落表达式唯一索引做并发兜底。
+            try:
+                c.execute(
+                    "DELETE FROM ai_companion_push_log WHERE push_type='morning' AND id NOT IN ("
+                    "  SELECT MAX(id) FROM ai_companion_push_log WHERE push_type='morning' "
+                    "  GROUP BY student_username, substr(created_at, 1, 10))"
+                )
+                c.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_acpl_morning_day "
+                    "ON ai_companion_push_log(student_username, substr(created_at, 1, 10)) "
+                    "WHERE push_type='morning'"
+                )
+            except sqlite3.OperationalError:
+                pass
+
+            # ── 学伴目标（P2 · 学伴目标闭环）：学生自设、可随时放弃、不排名不惩罚 ──
+            # metric: exam_rate（近 10 次得分率 ≥ target）/ wrong_pending（待巩固错题 ≤ target）
+            #         / streak（连续学习天数 ≥ target）/ manual（学生自己点达成）
+            c.execute("""CREATE TABLE IF NOT EXISTS ai_companion_goals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                student_username TEXT NOT NULL,
+                title TEXT NOT NULL,
+                metric TEXT NOT NULL,
+                target_value REAL NOT NULL,
+                due_date TEXT DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'active',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                completed_at TEXT DEFAULT ''
+            )""")
+            try:
+                c.execute("CREATE INDEX IF NOT EXISTS idx_acg_student ON ai_companion_goals(student_username, status)")
+            except sqlite3.OperationalError:
+                pass
+
+            # ── 教学助手（教师/管理员）模板 + 偏好（P2 · T5）──
+            c.execute("""CREATE TABLE IF NOT EXISTS assistant_templates (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                owner_username TEXT NOT NULL,
+                title TEXT NOT NULL,
+                body TEXT NOT NULL,
+                sort_order INTEGER DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )""")
+            try:
+                c.execute("CREATE INDEX IF NOT EXISTS idx_at_owner ON assistant_templates(owner_username, sort_order)")
+            except sqlite3.OperationalError:
+                pass
+            c.execute("""CREATE TABLE IF NOT EXISTS assistant_prefs (
+                username TEXT PRIMARY KEY,
+                prefs_json TEXT DEFAULT '',
+                updated_at TEXT NOT NULL
+            )""")
 
             # ── 协作白板：房间表 ──
             c.execute("""CREATE TABLE IF NOT EXISTS whiteboard_rooms (

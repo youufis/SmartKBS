@@ -1,5 +1,6 @@
 /** 学伴 API */
 import apiClient from './client';
+import i18n from '../i18n';
 import type { KbReference } from '../types';
 
 export interface CompanionConfig {
@@ -10,6 +11,8 @@ export interface CompanionConfig {
   companion_name: string;
   avatar_style: string;
   wakeup_time: string;
+  /** 分类型推送开关（B6）：缺省=全开 */
+  push_prefs?: { morning: boolean; reminder: boolean; achievement: boolean };
   student_name?: string;
   personality_list?: { key: string; label: string; desc: string }[];
   unread_push_count?: number;
@@ -23,7 +26,7 @@ export interface CompanionProfile {
     name: string;
     grade: string;
     class: string;
-    weakness: { kp: string; wrong_count: number; level: string }[];
+    weakness: { kp: string; wrong_count: number; question_count?: number; level: string }[];
     strength: { kp: string; correct_rate: number; level: string }[];
     titles: Record<string, string>;
     total_points: number;
@@ -43,6 +46,20 @@ export interface PushMessage {
   content: string;
   created_at: string;
   is_read?: boolean;
+}
+
+/** 学伴学习目标（P2 · 目标闭环） */
+export interface CompanionGoal {
+  id: number;
+  title: string;
+  metric: string;
+  metric_label?: string;
+  target_value: number;
+  due_date: string;
+  status: 'active' | 'done' | 'dropped' | string;
+  created_at?: string;
+  completed_at?: string;
+  progress?: { current: number; target: number; pct: number; achieved: boolean; unit: string };
 }
 
 export interface PushListResponse {
@@ -140,6 +157,7 @@ export async function companionChat(
   context_enhance?: boolean,
   session_id?: string | null,
   onReferences?: (items: KbReference[]) => void,
+  onWebSearch?: (status: string, reason?: string, count?: number) => void,
 ): Promise<void> {
   const token = localStorage.getItem('smartkb_token');
 
@@ -162,7 +180,7 @@ export async function companionChat(
 
     const reader = response.body?.getReader();
     if (!reader) {
-      onError('无法读取响应流');
+      onError(i18n.t('chat:companionStreamUnreadable'));
       return;
     }
 
@@ -192,6 +210,9 @@ export async function companionChat(
             case 'references':
               onReferences?.(data.items || []);
               break;
+            case 'web_search':
+              onWebSearch?.(data.status || '', data.reason || '', data.count);
+              break;
             case 'error':
               onError(data.content);
               return;
@@ -203,6 +224,42 @@ export async function companionChat(
     onDone(sessionId);
   } catch (err: any) {
     if (err.name === 'AbortError') return;
-    onError(err.message || '网络错误');
+    onError(err.message || i18n.t('chat:networkError'));
   }
+}
+
+// ── 学伴学习目标（P2 · 目标闭环；仅学生本人）──
+
+export async function getGoals(): Promise<{ goals: CompanionGoal[]; metrics: { key: string; label: string }[]; max_active: number }> {
+  const { data } = await apiClient.get('/api/companion/goals');
+  return data;
+}
+
+export async function createGoal(payload: { title: string; metric: string; target_value: number; due_date?: string }): Promise<{ goal: CompanionGoal }> {
+  const { data } = await apiClient.post('/api/companion/goals', payload);
+  return data;
+}
+
+export async function updateGoal(goalId: number, payload: { action?: string; title?: string; target_value?: number; due_date?: string }): Promise<{ goal: CompanionGoal }> {
+  const { data } = await apiClient.put(`/api/companion/goals/${goalId}`, payload);
+  return data;
+}
+
+export async function deleteGoal(goalId: number): Promise<{ success: boolean }> {
+  const { data } = await apiClient.delete(`/api/companion/goals/${goalId}`);
+  return data;
+}
+
+// ── 教学助手产出落地（P2 · T4；仅教师/管理员）──
+
+export async function saveArtifact(payload: { title: string; content_md: string; kind?: string }): Promise<{
+  success: boolean; filename: string; url_path: string; url: string; title: string; kind: string;
+}> {
+  const { data } = await apiClient.post('/api/companion/artifacts', payload);
+  return data;
+}
+
+export async function exportArtifactDocx(payload: { title: string; content_md: string; kind?: string }): Promise<Blob> {
+  const { data } = await apiClient.post('/api/companion/artifacts/export-docx', payload, { responseType: 'blob' });
+  return data as Blob;
 }

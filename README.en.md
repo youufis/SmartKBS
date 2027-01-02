@@ -272,7 +272,11 @@ AI-powered teaching tool assistant for teachers and administrators:
 - **📄 Auto Exam Generation**: Generates exam papers and class quizzes by knowledge point/question type/difficulty
 - **📊 Learning Analytics**: Analyzes class or individual student performance data, identifies weak points and areas for improvement
 - **🎯 Activity Planning**: Designs classroom interaction plans (group discussions, quick-answer, class quizzes, etc.)
-- **🧠 Teaching Snapshot**: automatically carries teaching scope, recent exams, pending grading and class weak points
+- **🧠 Teaching Snapshot**: carries metrics from the same source as the Teaching Data sidebar, the latest exam per class, pending grading and scope weak knowledge points
+- **🧑‍🎓 Student Lookup**: mention a student's name in the question to get that student's brief (within your teaching scope, up to 2 at a time)
+- **🌐 On-demand Web Search**: latest curriculum standards / policy questions are searched online with numbered source citations
+- **🗂 My Templates & Preferences**: custom templates (placeholder mini-form · suggested values · AI drafting) · recent prompts · assistant preferences (stage / default subject / default paper)
+- **🧩 One-click Delivery**: import question blocks per message and compose a draft paper in one click · save answers as a resource (My Pages / Resources) · download .md / export Word
 - **📥 Structured Question Output**: appends a question block that can be imported into the bank in one click
 - **📋 Teaching Data Sidebar**: Real-time display of student count, exam statistics, task submissions, classroom interactions, and other teaching overviews (automatically referenced by the assistant)
 - **🎨 Visual Differentiation**: Teal-green assistant-style chat bubbles and avatar
@@ -555,10 +559,11 @@ An intelligent upgrade of AI dialogue, providing personalized learning companion
   - 😄 **Humorous**: Witty and fun, appropriately uses memes and banter to make learning enjoyable
 - **🧠 Long-Term Memory**: preferences / goals / difficulties settle across conversations and are remembered later
 - **🛡 Safety Care**: sensitive signals get immediate comfort plus real help channels
-- **📊 Learning Profile Sidebar**: Real-time display of title, points, weak knowledge points, exam trends, consecutive learning days
-- **🔔 Proactive Push**: Morning greetings, exam result analysis, title upgrade congratulations, learning reminders
+- **📊 Learning Profile Sidebar**: title, points, weak knowledge points (N pending questions), recent-10 average score rate and trend, consecutive learning days, goal progress
+- **🎯 Learning Goals**: student-defined goals (exam score rate / pending wrong questions / study streak / custom) · up to 3 active · progress in the sidebar, remembered and tracked by the companion
+- **🔔 Proactive Push**: daily greeting, weak-point reminder (7-day cooldown), exam results, title upgrades and milestones · daily wake-up time + three per-type switches
 - **💾 Unified Chat History Management**: Shares the same chat history system as Smart Answer mode
-- **⚙️ Custom Settings**: Customizable companion name, personality, toggle companion on/off, daily wake-up time
+- **⚙️ Custom Settings**: companion name, personality, companion on/off, daily wake-up time, push switches, learning goals
 - **🎨 Visual Differentiation**: Purple companion-style chat bubbles and avatar
 
 > **Available to students (switch at the top of the Smart Answer page)**
@@ -1396,6 +1401,16 @@ Current version **9.5.0**. Merged into an outline by feature; per-commit detail 
 - 🩹 **Activity monitor**: completion detail for dialogue homework works again · task ids are looked up as text (all ten activity types unified)
 - 🧯 **Error messages**: validation failures (422) are turned into readable text · a toast no longer white-screens the page
 - 🎛️ **Activity monitor**: unified grade / class dropdowns in the completion dialog (all ten activity types) · apply inside the dialog only, list filters stay untouched · totals, completion rate and average score follow the selection · empty-scope state shown
+- 🧠 **AI Companion**: corrected profile metrics (recent-10 average score rate · weak points shown as “N pending questions”) · long-term memory dedupe/merge with quotas · ask with attachments and no text · longer per-scene context TTL · companion mode survives refresh · fixed history loading and repeated follow-ups
+- 🎯 **Companion goals**: student-defined goals (exam score rate / pending wrong questions / study streak / custom) · up to 3 active · sidebar progress · manage in settings · remembered by the companion
+- 🔔 **Companion push & settings**: daily wake-up time takes effect with time-aware greetings · concurrent morning-push dedupe · 7-day weak-point reminder cooldown · stale unread auto-archive · three per-type push switches (greeting / weak-point reminder / achievements & exam results) · companion name and personality
+- 🧑‍🏫 **Teaching assistant**: upgraded teaching snapshot (same source as the Teaching Data sidebar · latest exam per class · pending grading · scope weak points) · ask by student name for that student's brief (scope-limited) · on-demand web search with numbered sources · dedicated skill profile for assistant mode · assistant preferences (stage / default subject / default paper)
+- 🗂 **My templates**: create / delete · placeholder mini-form with suggested values (students in scope / weak knowledge points / default duration) · AI drafting from a one-line request · recent prompts · up to 20 templates
+- 🧩 **One-click delivery**: import question blocks per message · compose a draft paper with those N questions · save answers as a resource (My Pages / Resources) · download .md / export Word
+- 🖼 **Companion profile (teacher side)**: companion profile card in the expanded student row of learning progress (read-only · scope-checked)
+- 🧭 **XiaoK guide & manual**: guides and manual synced for companion settings / goals / push / teaching assistant / templates / delivery · golden set and eval expanded
+- ⚙️ **Config & budgets**: per-scene memory idle TTL (companion / assistant) · review card and AI drafting added to AI output budgets · assistant preference keys added to the config form
+- 🌐 **Localization**: new companion, companion-settings and teaching-assistant UI strings in Chinese and English
 
 ### v7.x-v9.4.0
 

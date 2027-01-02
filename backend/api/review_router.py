@@ -25,6 +25,7 @@ from backend.api.ai_service import call_ai_async
 from backend.api.chat_router import get_api_keys
 from backend.api.config_router import get_config_value
 from backend.api.dependencies import get_current_user
+from backend.ai_budget import budget
 from backend.ai_json import try_parse
 from backend.ai_report_cache import docx_response, get_latest_report, save_report
 from backend.ai_task_manager import task_manager
@@ -1070,7 +1071,7 @@ async def _generate_one(item: dict[str, Any], paper: dict[str, Any], api_key: st
         wrong_summary=_safe(_wrong_summary(stats)),
     )
     prompt = apply_skills(prompt, paper.get("source_type") or "exam")
-    raw = await call_ai_async(prompt, api_key, max_tokens=1200, json_mode=True,
+    raw = await call_ai_async(prompt, api_key, max_tokens=budget("review_card"), json_mode=True,
                               use_kb=False, temperature=0.3)
     parsed = try_parse(raw or "")
     if not isinstance(parsed, dict):

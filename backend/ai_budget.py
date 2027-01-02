@@ -87,6 +87,12 @@ BUDGETS: dict[str, dict[str, Any]] = {
     # ── 陪伴助手 ──
     "companion_memory": {"default": 400,   "key": "AI_TOKENS_COMPANION_MEMORY", "note": "陪伴助手记忆整理"},
     "companion_push":   {"default": 160,   "key": "AI_TOKENS_COMPANION_PUSH",   "note": "陪伴助手主动消息"},
+    # ── 教学助手：AI 帮写「我的模板」（一句话需求 → 标题 + 正文 JSON）──
+    "assistant_template": {"default": 600,  "key": "AI_TOKENS_ASSISTANT_TEMPLATE", "note": "教学助手：AI 帮写模板（标题 + 正文 JSON）"},
+    # ── 试卷评讲（讲评卡）──
+    # 原先在 review_router._generate_one 硬编码 1200（test_ai_budget B4 全仓扫描的既有遗留），
+    # 数值原样搬进表里：行为不变，但从此可在配置页调、可被全局上限夹。
+    "review_card":      {"default": 1200,  "key": "AI_TOKENS_REVIEW_CARD",      "note": "试卷评讲：单题 AI 讲评卡（JSON）"},
     # ── 只读报告（考勤参与 / 督导）──
     "participation_report": {"default": 1800, "key": "AI_TOKENS_PARTICIPATION_REPORT", "note": "课堂参与周报"},
     "supervision_report":   {"default": 2000, "key": "AI_TOKENS_SUPERVISION_REPORT",   "note": "活动督导简报"},

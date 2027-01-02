@@ -29,7 +29,32 @@ _DEFAULTS = {
     "CHAT_MEMORY_MAX_ROWS": 20000,
     "CHAT_MEMORY_CONTENT_MAX_CHARS": 4000,
     "CHAT_MEMORY_PRUNE_INTERVAL_MINUTES": 5,
+    # 2027-01（docs/companion-assistant-review S5）：按场景配 TTL。
+    # 「学伴」是跨天陪伴关系、教师备课也常超过半小时 —— 统一 30 分钟会让
+    # 学生第二天在同一窗口问「那第二题呢」时静默失忆（上下文 0，且用户无感）。
+    "CHAT_MEMORY_TTL_MINUTES_COMPANION": 1440,   # 学伴：24 小时
+    "CHAT_MEMORY_TTL_MINUTES_ASSISTANT": 120,    # 教学助手：2 小时
 }
+
+# scene → 覆盖 CHAT_MEMORY_TTL_MINUTES 的配置键
+_SCENE_TTL_KEYS = {
+    "companion": "CHAT_MEMORY_TTL_MINUTES_COMPANION",
+    "assistant": "CHAT_MEMORY_TTL_MINUTES_ASSISTANT",
+}
+
+
+def ttl_minutes_for(scene: str = "chat") -> int:
+    """该场景的闲置失效分钟数（未单独配置的场景沿用 CHAT_MEMORY_TTL_MINUTES）"""
+    key = _SCENE_TTL_KEYS.get(str(scene or "chat"))
+    if key:
+        val = _cfg(key)
+        try:
+            n = int(float(val))
+            if n > 0:
+                return n
+        except (TypeError, ValueError):
+            pass
+    return int(_cfg("CHAT_MEMORY_TTL_MINUTES"))
 
 
 def _cfg(key: str) -> Any:
@@ -77,17 +102,18 @@ def ensure_session(username: str, session_id: Any) -> str:
     return new_session_key()
 
 
-def get_history(session_key: str, username: str) -> list[dict[str, str]]:
+def get_history(session_key: str, username: str, scene: str = "chat") -> list[dict[str, str]]:
     """取该会话仍在有效期内的最近 N 轮，按时间正序返回 [{role, content}]
 
     读取时顺带做惰性过期删除：即便后台 prune 没跑，用户再也不回来的死会话
     也会在下次任何人读同一 key 时被清掉。
+    scene：决定闲置 TTL（学伴 24h / 助教 2h / 智答 30min，见 ttl_minutes_for）。
     """
     if not session_key or not username:
         return []
     max_turns = int(_cfg("CHAT_MEMORY_MAX_TURNS"))
     max_chars = int(_cfg("CHAT_MEMORY_MAX_CHARS"))
-    cutoff = (datetime.now() - timedelta(minutes=int(_cfg("CHAT_MEMORY_TTL_MINUTES")))).strftime("%Y-%m-%d %H:%M:%S")
+    cutoff = (datetime.now() - timedelta(minutes=ttl_minutes_for(scene))).strftime("%Y-%m-%d %H:%M:%S")
     try:
         with get_connection() as conn:
             try:
@@ -199,14 +225,40 @@ def purge_user(username: str) -> int:
 
 
 def prune_expired(ttl_minutes: Optional[int] = None) -> int:
-    """删除所有超过 TTL 的轮次（后台兜底，分钟级）"""
-    minutes = int(ttl_minutes) if ttl_minutes else int(_cfg("CHAT_MEMORY_TTL_MINUTES"))
-    cutoff = (datetime.now() - timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S")
+    """删除所有超过 TTL 的轮次（后台兜底，分钟级）
+
+    ttl_minutes=None ：按 scene 各自的 TTL 逐场景清理（chat 30min / assistant 2h / companion 24h）；
+    ttl_minutes>0    ：所有场景统一用该分钟数；
+    ttl_minutes<=0   ：清空整表（管理员「立即清空对话记忆」）。
+    """
     try:
         with get_connection() as conn:
-            cur = conn.execute("DELETE FROM chat_turns WHERE created_at < ?", (cutoff,))
+            if ttl_minutes is not None and int(ttl_minutes) <= 0:
+                cur = conn.execute("DELETE FROM chat_turns")
+                conn.commit()
+                return cur.rowcount or 0
+            total = 0
+            if ttl_minutes is not None:
+                cutoff = (datetime.now() - timedelta(minutes=int(ttl_minutes))).strftime("%Y-%m-%d %H:%M:%S")
+                cur = conn.execute("DELETE FROM chat_turns WHERE created_at < ?", (cutoff,))
+                total += cur.rowcount or 0
+            else:
+                for sc in ("chat", "companion", "assistant"):
+                    cutoff = (datetime.now() - timedelta(minutes=ttl_minutes_for(sc))).strftime("%Y-%m-%d %H:%M:%S")
+                    cur = conn.execute(
+                        "DELETE FROM chat_turns WHERE IFNULL(scene, 'chat') = ? AND created_at < ?",
+                        (sc, cutoff),
+                    )
+                    total += cur.rowcount or 0
+                # 其他未知场景仍按全局 TTL 兜底
+                cutoff = (datetime.now() - timedelta(minutes=int(_cfg("CHAT_MEMORY_TTL_MINUTES")))).strftime("%Y-%m-%d %H:%M:%S")
+                cur = conn.execute(
+                    "DELETE FROM chat_turns WHERE scene NOT IN ('chat','companion','assistant') AND created_at < ?",
+                    (cutoff,),
+                )
+                total += cur.rowcount or 0
             conn.commit()
-            return cur.rowcount or 0
+            return total
     except Exception as e:
         logger.warning(f"[对话记忆] 过期清理失败: {e}")
         return 0
@@ -217,6 +269,7 @@ def stats() -> dict[str, Any]:
     out: dict[str, Any] = {"rows": 0, "bytes": 0, "oldest": "", "enabled": enabled(),
                            "max_turns": int(_cfg("CHAT_MEMORY_MAX_TURNS")),
                            "ttl_minutes": int(_cfg("CHAT_MEMORY_TTL_MINUTES")),
+                           "ttl_by_scene": {sc: ttl_minutes_for(sc) for sc in ("chat", "companion", "assistant")},
                            "max_rows": int(_cfg("CHAT_MEMORY_MAX_ROWS"))}
     try:
         with get_connection() as conn:

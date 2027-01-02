@@ -1266,17 +1266,28 @@ def call_multimodal_stream(
     model: str,
     api_base: str,
     image_paths: list[str] | None = None,
+    history: list[dict[str, str]] | None = None,
 ):
     """多模态流式调用（OpenAI 兼容接口），yield {"text": str, "session_id": None}
 
     支持图片+文本同时输入，适用于带视觉能力的对话模型（见系统配置「模型与端点」）。
+    history：多轮上下文（仅 user/assistant 两条角色；学伴/助教带图追问不再从零上下文）。
     """
     import requests as sync_requests
 
     content = _build_multimodal_content(prompt, image_paths)
+    messages: list[dict] = []
+    for item in (history or []):
+        if not isinstance(item, dict):
+            continue
+        role = str(item.get("role") or "")
+        text = str(item.get("content") or "").strip()
+        if role in ("user", "assistant") and text:
+            messages.append({"role": role, "content": text})
+    messages.append({"role": "user", "content": content})
     payload = {
         "model": model,
-        "messages": [{"role": "user", "content": content}],
+        "messages": messages,
         "stream": True,
     }
     _chain, _provider = llm_provider.route(api_base, payload, [api_base])

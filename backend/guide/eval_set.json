@@ -448,5 +448,25 @@
     "q": "同步学生端观看怎么开",
     "role": "teacher",
     "expect": "teacher.class-live"
+  },
+  {
+    "q": "教学助手能帮我做什么",
+    "role": "teacher",
+    "expect": "chat"
+  },
+  {
+    "q": "在聊天页切换到助手模式",
+    "role": "teacher",
+    "expect": "chat"
+  },
+  {
+    "q": "学伴设置里改唤醒时间",
+    "role": "student",
+    "expect": "companion-settings"
+  },
+  {
+    "q": "给学生设学习目标",
+    "role": "student",
+    "expect": "companion-settings"
   }
 ]

@@ -413,5 +413,55 @@
     "q": "怎么让学生看课堂实况",
     "role": "teacher",
     "expect": "teacher.class-live"
+  },
+  {
+    "q": "教学助手怎么用",
+    "role": "teacher",
+    "expect": "assistant.teaching-assistant"
+  },
+  {
+    "q": "助手模式能做什么",
+    "role": "teacher",
+    "expect": "assistant.teaching-assistant"
+  },
+  {
+    "q": "教学助手怎么查某个学生",
+    "role": "teacher",
+    "expect": "assistant.teaching-assistant"
+  },
+  {
+    "q": "教学助手模板怎么新建",
+    "role": "teacher",
+    "expect": "assistant.templates"
+  },
+  {
+    "q": "助教偏好在哪里设",
+    "role": "teacher",
+    "expect": "assistant.templates"
+  },
+  {
+    "q": "怎么把回答存成资源",
+    "role": "teacher",
+    "expect": "assistant.artifacts"
+  },
+  {
+    "q": "出题之后怎么一键组卷",
+    "role": "teacher",
+    "expect": "assistant.artifacts"
+  },
+  {
+    "q": "学伴目标怎么设",
+    "role": "student",
+    "expect": "student.companion-goals"
+  },
+  {
+    "q": "学伴早安推送怎么关",
+    "role": "student",
+    "expect": "student.companion-push"
+  },
+  {
+    "q": "学伴唤醒时间在哪改",
+    "role": "student",
+    "expect": "student.companion"
   }
 ]

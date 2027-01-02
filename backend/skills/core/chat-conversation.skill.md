@@ -6,7 +6,7 @@ description: "面向 AI 对话/知识问答场景，规定先直答、按问题�
 type: core
 tags: [chat, dialogue, concision, relevance]
 inject_sections: ["Overview", "Conversation Rules", "Quality Constraints"]
-compatible_with: [chat, companion]
+compatible_with: [chat, companion, assistant]
 compose:
   priority: 95
   position: prefix

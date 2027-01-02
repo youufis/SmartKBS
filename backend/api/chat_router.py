@@ -463,11 +463,14 @@ def _chat_event_generator(
     memory_prompt: Optional[str] = None,
     scene: str = "chat",
     award_chat_title: str = "",
+    system_prompt: str = "",
 ):
     """SSE 事件生成器（同步）
 
-    memory_prompt: 写进会话记忆的"用户原句"。学伴/助手会把人设与画像拼进 prompt，
-    用它传入原始提问，避免把这些前缀反复带进后续轮次上下文。
+    memory_prompt: 写进会话记忆的"用户原句"。用它传入原始提问，
+    避免把人设前缀反复带进后续轮次上下文。
+    system_prompt: 学伴/教学助手的人设 + 画像 + 快照。非空时走「分层组稿」：
+    它（连同技能段、知识库资料）进 system，用户原话单独成一条 user 消息。
     """
     def _award_chat_turn() -> None:
         """回答真正产出后才计一次对话分；非学生账号由引擎守卫自动挡掉"""
@@ -494,25 +497,40 @@ def _chat_event_generator(
 
     try:
         # ── V8.6.1 对话分层组稿 ──
-        # 只接管 scene=="chat"（知识问答）：身份、回答要求、技能段、参考资料一律进
-        # system，用户原话单独成一条 user 消息；学伴/教学助手/白板仍走原有
-        # "人设拼进 prompt" 的路径，避免连带改动它们的画像与多轮上下文口径。
+        # 智答（scene=="chat"）：身份、回答要求、技能段、参考资料一律进 system，
+        # 用户原话单独成一条 user 消息。
+        # 2027-01（docs/companion-assistant-review S1）：学伴/教学助手（system_prompt 非空）
+        # 同样分层 —— 人设 + 画像 + 快照进 system，用户原话单独成 user。旧做法把
+        # 1.3k~2.5k 字的人设拼在 user 消息里：每轮重付一遍，且随历史逐轮复读，
+        # 上一轮的输出格式指令会压住新问题（实测「只回复收到两个字」后连问两轮都答「收到」）。
         from backend import chat_prompts
-        layered = scene == "chat" and bool(get_config_value("CHAT_IDENTITY_GUARD_ENABLED", True))
+        guard_on = bool(get_config_value("CHAT_IDENTITY_GUARD_ENABLED", True))
+        layered_chat = scene == "chat" and guard_on
+        layered_persona = bool(system_prompt) and guard_on
+        layered = layered_chat or layered_persona
         meta_reason: Optional[str] = None
         may_retrieve, may_skill = True, True
         system_text = ""
         kb_context = ""
-        if layered:
+        if layered_chat:
             meta_reason, may_retrieve, may_skill = chat_prompts.decide_turn(
                 prompt, bool(get_config_value("CHAT_META_GUARD_ENABLED", True)))
             enhanced_prompt = prompt or ""
+        elif layered_persona:
+            # 学伴/助教不走"元问题"判定（问候也照常带技能段与参考资料）
+            enhanced_prompt = prompt or ""
         else:
             enhanced_prompt = enhance_prompt_with_user_context(prompt, user_payload)
+            if system_prompt:
+                # 兜底（CHAT_IDENTITY_GUARD_ENABLED=false）：分层被关掉时不能把学伴/助教的人设丢掉 ——
+                # 旧行为是把人设拼在 user 消息前，这里原样拼回（否则 prompt 只剩学生原话、人设/画像/快照全丢）
+                enhanced_prompt = f"{system_prompt}\n\n---\n\n{enhanced_prompt}"
         valid_file_paths = [fp for fp in file_paths if fp and os.path.exists(fp)]
 
         # ── 联网自动（判定结果由 chat_stream 按提示词给出）──
-        web_active = bool(web_search and scene == "chat" and not valid_file_paths)
+        # P2·S3：教师助教的 assistant 场景也允许（由 companion_router 用 web_need.decide 判定后传入）；
+        # 学生学伴（companion）不开联网。
+        web_active = bool(web_search and scene in ("chat", "assistant") and not valid_file_paths)
         if meta_reason and meta_reason != "平台外-实时":
             web_active = False
         if web_active:
@@ -594,6 +612,7 @@ def _chat_event_generator(
         # 但按各自的 scene 取映射：白板 AI 有自己的注入点、不经这里，故不受影响。
         skill_segment = ""
         skill_in_system = False
+        _scene_for_skills = scene or "chat"
         if layered:
             # 元问题（may_skill=False）一律不注入：一句"你是谁"不需要质量模板，
             # 注入了反而会被当成答案骨架抄出来。
@@ -601,14 +620,17 @@ def _chat_event_generator(
                 seg_mode = str(get_config_value("CHAT_SKILL_SEGMENT_MODE", "system") or "system").strip().lower()
                 if seg_mode == "system":
                     from backend.prompts import build_skills_segment
-                    skill_segment = build_skills_segment("chat")
+                    skill_segment = build_skills_segment(_scene_for_skills)
                     skill_in_system = bool(skill_segment)
                 if not skill_in_system:
-                    enhanced_prompt = apply_skills(enhanced_prompt, "chat")
+                    if layered_chat:
+                        enhanced_prompt = apply_skills(enhanced_prompt, "chat")
+                    else:
+                        enhanced_prompt = apply_skills(enhanced_prompt, scene)
         else:
-            enhanced_prompt = apply_skills(enhanced_prompt, scene or "chat")
+            enhanced_prompt = apply_skills(enhanced_prompt, _scene_for_skills)
 
-        if layered:
+        if layered_chat:
             system_text, user_text = chat_prompts.compose_chat_turn(
                 enhanced_prompt,
                 username=username, user_payload=user_payload,
@@ -625,6 +647,19 @@ def _chat_event_generator(
             logger.info(f"[对话组稿] user={username} 分层=on meta={meta_reason or '-'} "
                         f"技能段={skill_state} system={len(system_text)}字 user={len(user_text)}字 "
                         f"资料={len(kb_context)}字")
+        elif layered_persona:
+            # 学伴 / 教学助手：system = 人设 + 画像 + 快照 / 技能段 / 知识库资料；user = 原话
+            parts = [system_prompt]
+            if skill_segment:
+                parts.append(skill_segment)
+            if kb_context:
+                parts.append(kb_context)
+            system_text = "\n\n".join(p for p in parts if p)
+            user_text = enhanced_prompt
+            merged_prompt = f"{system_text}\n\n【用户的问题】\n{user_text}"
+            logger.info(f"[对话组稿] user={username} 分层=on scene={scene} 技能段="
+                        f"{'system' if skill_in_system else '跳过'} system={len(system_text)}字 "
+                        f"user={len(user_text)}字 资料={len(kb_context)}字")
         else:
             user_text = enhanced_prompt
             merged_prompt = enhanced_prompt
@@ -641,7 +676,7 @@ def _chat_event_generator(
             if chat_memory.enabled() and get_ai_config(use_agent=use_agent)["mode"] in ("direct", "kb_direct"):
                 mem_key = chat_memory.ensure_session(username, session_id)
                 mem_active = True
-                hist = chat_memory.get_history(mem_key, username)
+                hist = chat_memory.get_history(mem_key, username, scene=scene)
                 if hist:
                     mem_history = hist
                     logger.info(f"[对话记忆] scene={scene} user={username} 带上 {len(hist)} 条历史")
@@ -670,6 +705,7 @@ def _chat_event_generator(
                 model=model,
                 api_base=api_base,
                 image_paths=image_files_for_mm,
+                history=mem_history,
             ):
                 _full = chunk["text"]
                 inc = _full[len(_prev):] if _full.startswith(_prev) else _full
@@ -687,7 +723,7 @@ def _chat_event_generator(
                         doc_content = ""
                         _prev2 = ""
                         yield f"data: {json.dumps({'type': 'delta', 'content': _sep}, ensure_ascii=False)}\n\n"
-                        for chunk in _agent_chat_document_stream(fp, merged_prompt, dashscope_api_key):
+                        for chunk in _agent_chat_document_stream(fp, merged_prompt, dashscope_api_key, history=mem_history):
                             doc_content = chunk['text']
                             inc2 = doc_content[len(_prev2):] if doc_content.startswith(_prev2) else doc_content
                             _prev2 = doc_content
@@ -763,7 +799,7 @@ def _chat_event_generator(
             elif is_document_file(fp):
                 content = ""
                 _prev3 = ""
-                for chunk in _agent_chat_document_stream(fp, merged_prompt, dashscope_api_key):
+                for chunk in _agent_chat_document_stream(fp, merged_prompt, dashscope_api_key, history=mem_history):
                     _f3 = chunk['text']
                     inc3 = _f3[len(_prev3):] if _f3.startswith(_prev3) else _f3
                     _prev3 = _f3
@@ -847,8 +883,9 @@ def _agent_chat_stream(prompt: str, session_id: Optional[str], api_key: str, use
         yield {"text": "网络连接错误：请检查您的网络连接或稍后重试！", "session_id": session_id}
 
 
-def _agent_chat_document_stream(file_path: str, prompt: str, api_key: str):
-    """文档问答流式（同步）"""
+def _agent_chat_document_stream(file_path: str, prompt: str, api_key: str,
+                                history: Optional[list] = None):
+    """文档问答流式（同步）；history：多轮上下文（只取 user/assistant）"""
     import requests as sync_requests
     try:
         # 使用同步 requests 上传文件
@@ -863,13 +900,17 @@ def _agent_chat_document_stream(file_path: str, prompt: str, api_key: str):
             return
         file_id = file_resp.json().get("id", "")
 
+        _msgs: list[dict] = [
+            {"role": "system", "content": "You are a helpful assistant."},
+            {"role": "system", "content": f"fileid://{file_id}"},
+        ]
+        for _h in (history or []):
+            if isinstance(_h, dict) and _h.get("role") in ("user", "assistant") and str(_h.get("content") or "").strip():
+                _msgs.append({"role": _h["role"], "content": str(_h["content"])})
+        _msgs.append({"role": "user", "content": prompt})
         payload = {
             "model": get_config_value("MODEL_LONG_NAME", DEFAULT_LONG_MODEL),
-            "messages": [
-                {"role": "system", "content": "You are a helpful assistant."},
-                {"role": "system", "content": f"fileid://{file_id}"},
-                {"role": "user", "content": prompt},
-            ],
+            "messages": _msgs,
             "stream": True,
         }
 

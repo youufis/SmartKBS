@@ -18,6 +18,7 @@ import { useTranslation } from 'react-i18next'
 import LearningProgress from '../components/LearningProgress'
 import { reportLoadError } from '../utils/loadError'
 import NarrowTable from '../components/NarrowTable'
+import CompanionProfileCard from '../components/CompanionProfileCard'
 
 const { Text } = Typography
 
@@ -729,18 +730,25 @@ const AnalyticsPage: React.FC = () => {
                         const stuCourses = progressDetails[record.username] || record.courses || []
                         const detail = stuCourses.find((c: any) => c.course_id === courseId) || stuCourses[0]
                         const details = (detail?.details || []) as { kp_id: number; kp_name: string; status: string }[]
-                        if (!details.length) return <Text type="secondary">{t('analytics.noKnowledgePoints')}</Text>
                         return (
-                          <Space wrap className="kp-tag-wrap">
-                            {details.map((d) => (
-                              <Tooltip key={d.kp_id} title={d.kp_name}>
-                                <Tag color={d.status === 'completed' ? 'success' : d.status === 'in_progress' ? 'processing' : 'default'}
-                                  style={{ fontSize: 12, cursor: 'pointer', maxWidth: 160 }}>
-                                  <Text ellipsis style={{ maxWidth: 120, display: 'inline-block' }}>{d.kp_name}</Text>
-                                </Tag>
-                              </Tooltip>
-                            ))}
-                          </Space>
+                          <div>
+                            {details.length ? (
+                              <Space wrap className="kp-tag-wrap">
+                                {details.map((d) => (
+                                  <Tooltip key={d.kp_id} title={d.kp_name}>
+                                    <Tag color={d.status === 'completed' ? 'success' : d.status === 'in_progress' ? 'processing' : 'default'}
+                                      style={{ fontSize: 12, cursor: 'pointer', maxWidth: 160 }}>
+                                      <Text ellipsis style={{ maxWidth: 120, display: 'inline-block' }}>{d.kp_name}</Text>
+                                    </Tag>
+                                  </Tooltip>
+                                ))}
+                              </Space>
+                            ) : (
+                              <Text type="secondary">{t('analytics.noKnowledgePoints')}</Text>
+                            )}
+                            {/* P2 · B9：学伴画像（只读；越权/无数据自动隐藏） */}
+                            <CompanionProfileCard studentUsername={record.username} />
+                          </div>
                         )
                       },
                       expandedRowKeys,

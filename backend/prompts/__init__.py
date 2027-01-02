@@ -163,6 +163,9 @@ _SKILL_SEGMENT_GUARD_HEAD = (
 _DIALOGUE_SCENE_DEFAULT: dict[str, list[str]] = {
     "chat": ["chat-conversation", "language-control", "safety-guard", "example-driven"],
     "companion": ["chat-conversation", "language-control", "safety-guard", "socratic-tutor"],
+    # 教师/管理员的「教学助手」：要直接给可用教案/试题/学情结论，
+    # 绝不能带 socratic-tutor 的「禁止直接给出答案」（docs/companion-assistant-review S4）
+    "assistant": ["chat-conversation", "language-control", "safety-guard"],
 }
 
 
