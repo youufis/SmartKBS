@@ -1,7 +1,10 @@
 """
 代码沙箱执行引擎
 
-安全地在子进程中运行 Python / JavaScript 代码，支持输入/输出捕获和超时控制。
+安全地在子进程中运行 Python 代码，支持输入/输出捕获和超时控制。
+
+2027-01-02：代码练习只支持 Python —— JavaScript 运行整体下线
+（原来只有装了 Node 的机器才会冒出来，且那条路同样靠正则黑名单、可被 require('child_'+'process') 绕过）。
 
 设计要点（2026-11 重构）：
 1. **不阻塞事件循环**：全部走 asyncio 子进程，一个学生跑代码不会卡住全班请求。
@@ -21,8 +24,6 @@
 import ast
 import asyncio
 import os
-import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -82,9 +83,6 @@ except ValueError:
     _JUDGE_LIMIT = 4
 _JUDGE_SEM = asyncio.Semaphore(_JUDGE_LIMIT)
 
-# Node.js 是否可用
-NODE_AVAILABLE: bool = shutil.which("node") is not None
-
 IS_FROZEN_APP: bool = bool(getattr(sys, "frozen", False))
 
 
@@ -96,7 +94,7 @@ def _resolve_python_exe() -> str | None:
       只会再拉起一个后端实例（2026-12-23 打包冒烟：stdout 是后端启动日志、子进程还去抢同一端口）。
       改用安装包内置的 embeddable 解释器：desktop/main.js 通过 SMARTKB_PYTHON_EXE 指到
       resources\\python-embed\\python.exe（随包分发、只带标准库、-I 隔离模式运行）。
-      没内置或文件缺失 → None，与"缺 Node"同口径降级，不假装能跑。
+      没内置或文件缺失 → None（不可用降级），不假装能跑。
     """
     if not IS_FROZEN_APP:
         return sys.executable or None
@@ -193,13 +191,13 @@ def _safety_check_python(source_code: str) -> tuple[bool, str, str]:
 
 
 def get_supported_languages() -> list[dict[str, Any]]:
-    """获取当前环境支持的语言列表（桌面版没有独立 Python 解释器，Python 标为不可用）"""
-    languages = [
-        {"value": "python", "label": "Python", "available": PYTHON_AVAILABLE},
-    ]
-    if NODE_AVAILABLE:
-        languages.append({"value": "javascript", "label": "JavaScript", "available": True})
-    return languages
+    """获取当前环境支持的语言列表。
+
+    2027-01-02 起代码练习只支持 Python：JavaScript 运行已整体下线（原来只有装了 Node 的机器
+    才会冒出来，且那条路同样靠正则黑名单、可被绕过）。桌面版没有独立 Python 解释器时，
+    Python 标为不可用。
+    """
+    return [{"value": "python", "label": "Python", "available": PYTHON_AVAILABLE}]
 
 
 # ── 子进程公共设施 ──
@@ -496,65 +494,6 @@ async def run_python(
     return await _execute(
         [PYTHON_EXE or "python", "-I", "-X", "utf8", "-u"],
         source_code, "script.py", input_data, timeout, max_output_chars, "python",
-    )
-
-
-# ── JavaScript 代码执行（需要 Node.js） ──
-
-_ALLOWED_JS_MODULES = {"readline"}
-
-
-def _check_js(source_code: str) -> tuple[bool, str]:
-    if len(source_code) > MAX_CODE_LENGTH:
-        return False, f"代码超过最大长度限制（{MAX_CODE_LENGTH} 字符）"
-    for m in re.finditer(r'require\s*\(\s*[\'"]([^\'"]+)[\'"]\s*\)', source_code):
-        module_name = m.group(1)
-        if module_name not in _ALLOWED_JS_MODULES:
-            return False, f"禁止使用危险模块: {module_name}"
-    # 阻止直接摸 process：process.exit / process.env / process.binding
-    if re.search(r'\bprocess\s*\.', source_code) or re.search(r'\bglobalThis\s*\.\s*process\b', source_code):
-        return False, "禁止访问 process 对象"
-    # 动态 import 与 child_process 字面量
-    if re.search(r'\bimport\s*\(', source_code):
-        return False, "禁止使用动态 import()"
-    if re.search(r'child_process|worker_threads|cluster', source_code):
-        return False, "禁止使用危险模块"
-    return True, ""
-
-
-async def run_javascript(
-    source_code: str,
-    input_data: str = "",
-    timeout: Optional[float] = None,
-    max_output_chars: int = MAX_OUTPUT_CHARS,
-) -> dict[str, Any]:
-    """执行 JavaScript 代码（需要服务端安装 Node.js）"""
-    if not code_runner_enabled():
-        return _disabled_result()
-    if not NODE_AVAILABLE:
-        return {
-            "stdout": "", "stderr": "", "exit_code": 1, "execution_time": 0,
-            "error": "服务端未安装 Node.js，无法执行 JavaScript 代码", "error_kind": "runtime",
-            "stdout_truncated": False, "stderr_truncated": False,
-        }
-
-    ok, msg = _check_js(source_code)
-    if not ok:
-        return {
-            "stdout": "", "stderr": msg, "exit_code": 1, "execution_time": 0,
-            "error": msg, "error_kind": "security",
-            "stdout_truncated": False, "stderr_truncated": False,
-        }
-    if len(input_data or "") > MAX_INPUT_CHARS:
-        return {
-            "stdout": "", "stderr": "", "exit_code": 1, "execution_time": 0,
-            "error": f"输入超过上限（{MAX_INPUT_CHARS} 字符）", "error_kind": "runtime",
-            "stdout_truncated": False, "stderr_truncated": False,
-        }
-
-    return await _execute(
-        ["node"],
-        source_code, "script.js", input_data, timeout, max_output_chars, "javascript",
     )
 
 

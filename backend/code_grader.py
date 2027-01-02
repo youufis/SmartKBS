@@ -23,7 +23,6 @@ from backend.question_db import (
 )
 from backend.code_runner import (
     run_python,
-    run_javascript,
     MAX_EXECUTION_TIME,
     GRADE_OUTPUT_CHARS,
 )
@@ -147,8 +146,6 @@ async def grade_submission(submission_id: int) -> dict[str, Any]:
 
     if language == "python":
         runner = run_python
-    elif language == "javascript":
-        runner = run_javascript
     else:
         _mark_failed(submission_id, f"不支持的语言: {language}", max_score)
         return {"status": "error", "error": f"不支持的语言: {language}"}

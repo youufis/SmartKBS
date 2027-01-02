@@ -39,7 +39,7 @@ from backend.api.ai_service import call_ai_async
 from backend.prompts import build_ai_role
 from backend.utils import extract_json_from_text
 from backend.code_runner import (
-    run_python, run_javascript, get_supported_languages,
+    run_python, get_supported_languages,
     MAX_CODE_LENGTH, MAX_INPUT_CHARS, GRADE_OUTPUT_CHARS,
 )
 from backend.code_grader import grade_submission
@@ -327,9 +327,10 @@ async def run_code(req: CodeRunRequest, request: Request):
     username = user["username"]
     _rate_check("run", username)
 
-    runner = {"python": run_python, "javascript": run_javascript}.get(req.language)
+    # 2027-01-02：代码练习只支持 Python（JavaScript 运行已下线）
+    runner = {"python": run_python}.get(req.language)
     if not runner:
-        raise HTTPException(status_code=400, detail=f"不支持的语言: {req.language}")
+        raise HTTPException(status_code=400, detail=f"不支持的语言: {req.language}（代码练习仅支持 Python）")
 
     timeout = 10.0
     if req.problem_id:
@@ -949,9 +950,9 @@ async def _run_validation(
     cases: list[dict[str, Any]],
 ) -> dict[str, Any]:
     """跑一组用例做自测，不写任何表。create / edit 两个入口共用。"""
-    runner = {"python": run_python, "javascript": run_javascript}.get(language)
+    runner = {"python": run_python}.get(language)
     if not runner:
-        raise HTTPException(status_code=400, detail=f"不支持的语言: {language}")
+        raise HTTPException(status_code=400, detail=f"不支持的语言: {language}（代码练习仅支持 Python）")
 
     sem = asyncio.Semaphore(3)
 
