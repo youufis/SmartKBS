@@ -1,34 +1,30 @@
 """
 代码沙箱执行引擎
 
-安全地在子进程中运行 Python 代码，支持输入/输出捕获和超时控制。
+在 **OS 级沙箱**（backend/code_sandbox.py）里运行 Python 代码，支持输入/输出捕获和超时控制。
 
 2027-01-02：代码练习只支持 Python —— JavaScript 运行整体下线
 （原来只有装了 Node 的机器才会冒出来，且那条路同样靠正则黑名单、可被 require('child_'+'process') 绕过）。
 
+安全模型（2027-01-02 方案 B 起）：
+- **真正的边界是 OS 强制隔离**：Windows AppContainer（0 capability 无网络 + AC SID ACL 文件授权 + Job 限额）
+  / Linux bubblewrap（userns + net/mount ns 无网络 + 只 bind 解释器与本轮 tmpdir）；
+  `code_sandbox.backend_status()` 探测不到后端 → 上层 503、绝不回退裸跑。没有任何开关。
+- AST 静态分析（`_safety_check_python`）保留，但只是「防误伤 + 给初学者友好报错」，**不是安全边界**。
+- 资源限制：超时（沙箱内由 Job/超时 kill 兜底）+ 有界输出 + 全局并发闸（_JUDGE_SEM）。
+
 设计要点（2026-11 重构）：
-1. **不阻塞事件循环**：全部走 asyncio 子进程，一个学生跑代码不会卡住全班请求。
-2. **有上限的读取**：stdout/stderr 边读边截断，死循环打印也不会把服务端内存吃满。
-3. **UTF-8 全链路**：Windows 下显式指定编码，中文输出不再乱码。
+1. **不阻塞事件循环**：跑代码走 asyncio.to_thread，一个学生跑代码不会卡住全班请求。
+2. **有上限的读取**：stdout/stderr 边读边截断（code_sandbox 里），死循环打印也不会把服务端内存吃满。
+3. **UTF-8 全链路**：显式指定编码，中文输出不再乱码。
 4. **逐用例超时**：调用方按题目的 time_limit 传入，不再一律 10 秒。
 5. **全局并发闸**：所有运行共享一个信号量，防止几十个学生同时运行把机器打满。
-
-安全策略：
-1. AST 静态分析 — 拦截危险 import、危险内置函数与反射逃逸常用的 dunder 属性。
-2. subprocess 隔离 — 独立进程 + 临时目录，不污染主进程。
-3. 资源限制 — 超时 + 有界输出 + 全局并发上限。
-
-注意：这是「教学级沙箱」，不是强隔离。部署到不可信公网时仍应使用低权限账号 /
-容器 / AppContainer 等 OS 级隔离。
 """
 import ast
 import asyncio
 import os
-import subprocess
 import sys
 import tempfile
-import threading
-import time
 from pathlib import Path
 from typing import Any, Optional
 
@@ -108,31 +104,6 @@ PYTHON_EXE: str | None = _resolve_python_exe()
 PYTHON_AVAILABLE: bool = PYTHON_EXE is not None
 
 
-def code_runner_enabled() -> bool:
-    """代码运行沙箱总闸（默认关闭）。
-
-    2027-01-02 安全响应：本模块只是「教学级沙箱」—— AST / 正则黑名单 + 临时目录 + 超时/并发闸，
-    不是 OS 级隔离；静态检查可以被绕过（asyncio 子进程、pathlib/_io 读文件、
-    require('child_'+'process') …）。因此默认关闭，由管理员在 system_config.json 里显式开启
-    CODE_RUNNER_ENABLED 才真正执行学生代码；读不到配置（导入失败等）一律按关闭处理。
-    """
-    try:
-        from backend.api.config_router import get_config_value
-        return bool(get_config_value("CODE_RUNNER_ENABLED", False))
-    except Exception:
-        return False
-
-
-def _disabled_result() -> dict[str, Any]:
-    msg = ("代码运行沙箱未启用：该功能会在服务器本机执行学生提交的代码，属高风险功能，默认关闭。"
-           "如确需使用代码练习，请管理员在系统配置中显式开启 CODE_RUNNER_ENABLED（system_config.json）。")
-    return {
-        "stdout": "", "stderr": msg, "exit_code": 1, "execution_time": 0,
-        "error": msg, "error_kind": "security",
-        "stdout_truncated": False, "stderr_truncated": False,
-    }
-
-
 # ── AST 静态安全检查 ──
 
 def _safety_check_python(source_code: str) -> tuple[bool, str, str]:
@@ -200,145 +171,12 @@ def get_supported_languages() -> list[dict[str, Any]]:
     return [{"value": "python", "label": "Python", "available": PYTHON_AVAILABLE}]
 
 
-# ── 子进程公共设施 ──
-
-def _build_env(tmpdir: str) -> dict[str, str]:
-    """构造子进程环境变量：保留系统必需项，剔除可能的密钥。"""
-    env: dict[str, str] = {}
-    for key, value in os.environ.items():
-        upper = key.upper()
-        if any(token in upper for token in ("KEY", "SECRET", "TOKEN", "PASSWORD", "API_")):
-            continue
-        # 不让学生通过 PYTHONPATH 摸到仓库里的 backend 模块（里面能读到配置/密钥）
-        if upper in ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP"):
-            continue
-        env[key] = value
-    env.update({
-        "HOME": tmpdir,
-        "TMPDIR": tmpdir,
-        "TEMP": tmpdir,
-        "TMP": tmpdir,
-        # Windows 上缺少 SYSTEMROOT 会让部分标准库/编码初始化异常
-        **({"SYSTEMROOT": os.environ["SYSTEMROOT"]} if os.environ.get("SYSTEMROOT") else {}),
-        "PYTHONIOENCODING": "utf-8",
-        "PYTHONUTF8": "1",
-        "PYTHONDONTWRITEBYTECODE": "1",
-        "PYTHONNOUSERSITE": "1",
-    })
-    return env
-
-
 def _clamp_timeout(timeout: Optional[float]) -> float:
     try:
         value = float(timeout) if timeout is not None else float(MAX_EXECUTION_TIME)
     except (TypeError, ValueError):
         value = float(MAX_EXECUTION_TIME)
     return max(0.5, min(float(MAX_ALLOWED_TIME), value))
-
-
-def _read_capped_sync(stream, limit_bytes: int) -> tuple[bytes, bool]:
-    """边读边丢，保证最多只保留 limit_bytes，防止死循环打印把内存吃满。"""
-    chunks: list[bytes] = []
-    size = 0
-    truncated = False
-    try:
-        while True:
-            chunk = stream.read(65536)
-            if not chunk:
-                break
-            if size < limit_bytes:
-                take = chunk[: limit_bytes - size]
-                chunks.append(take)
-                size += len(take)
-                if len(take) < len(chunk):
-                    truncated = True
-            else:
-                truncated = True
-    except Exception:
-        pass
-    return b"".join(chunks), truncated
-
-
-def _feed_stdin_sync(proc, data: bytes) -> None:
-    try:
-        if data:
-            proc.stdin.write(data)
-        proc.stdin.close()
-    except (BrokenPipeError, ConnectionResetError, OSError, ValueError):
-        pass
-    except Exception:
-        pass
-
-
-def _run_process_sync(
-    cmd: list[str],
-    input_bytes: bytes,
-    timeout: float,
-    limit_bytes: int,
-    cwd: str,
-    env: dict[str, str],
-) -> dict[str, Any]:
-    """阻塞式执行一个子进程；由 asyncio.to_thread 放到线程池里跑。
-
-    为什么不用 asyncio.create_subprocess_exec：
-    Windows 上 uvicorn 常把事件循环设成 SelectorEventLoop，它不支持子进程，
-    调用会直接抛 NotImplementedError。to_thread + subprocess 在所有平台都可用，
-    同时同样不会阻塞事件循环。
-    """
-    proc = subprocess.Popen(
-        cmd,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        cwd=cwd,
-        env=env,
-    )
-    out_holder: dict[str, Any] = {"data": b"", "trunc": False}
-    err_holder: dict[str, Any] = {"data": b"", "trunc": False}
-
-    def _read_out() -> None:
-        out_holder["data"], out_holder["trunc"] = _read_capped_sync(proc.stdout, limit_bytes)
-
-    def _read_err() -> None:
-        err_holder["data"], err_holder["trunc"] = _read_capped_sync(proc.stderr, limit_bytes)
-
-    t_out = threading.Thread(target=_read_out, daemon=True)
-    t_err = threading.Thread(target=_read_err, daemon=True)
-    t_in = threading.Thread(target=_feed_stdin_sync, args=(proc, input_bytes), daemon=True)
-    t_out.start()
-    t_err.start()
-    t_in.start()
-
-    start = time.time()
-    timed_out = False
-    try:
-        proc.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        try:
-            proc.kill()
-        except Exception:
-            pass
-        try:
-            proc.wait(timeout=3)
-        except Exception:
-            pass
-    elapsed = round(time.time() - start, 3)
-
-    # 正常退出时管道会关闭，读线程很快结束；超时被 kill 也同理。
-    # 若子进程又拉起了孙进程占着管道，最多再等 2 秒，不让服务端线程被拖死。
-    for th in (t_out, t_err, t_in):
-        th.join(timeout=2)
-
-    return {
-        "stdout_bytes": out_holder["data"],
-        "stderr_bytes": err_holder["data"],
-        "stdout_truncated": bool(out_holder["trunc"]),
-        "stderr_truncated": bool(err_holder["trunc"]),
-        "exit_code": -1 if timed_out else proc.returncode,
-        "execution_time": timeout if timed_out else elapsed,
-        "timed_out": timed_out,
-    }
 
 
 async def _execute(
@@ -370,16 +208,25 @@ async def _execute(
                 "stdout_truncated": False, "stderr_truncated": False,
             }
 
+        from backend import code_sandbox
+
+        ctx = code_sandbox.SandboxContext(tmpdir=tmpdir, timeout=limit, python_exe=PYTHON_EXE)
         try:
             raw = await asyncio.to_thread(
-                _run_process_sync,
+                code_sandbox.run_sandboxed,
                 cmd,
+                ctx,
                 (input_data or "").encode("utf-8", errors="replace"),
                 limit,
                 limit_bytes,
-                tmpdir,
-                _build_env(tmpdir),
             )
+        except code_sandbox.SandboxUnavailable as e:
+            # OS 级隔离没就绪 / 起沙箱失败 → 绝不回退裸跑
+            return {
+                "stdout": "", "stderr": "", "exit_code": 1, "execution_time": 0,
+                "error": f"代码运行沙箱未就绪：{e}", "error_kind": "security",
+                "stdout_truncated": False, "stderr_truncated": False,
+            }
         except FileNotFoundError:
             return {
                 "stdout": "", "stderr": "", "exit_code": 1, "execution_time": 0,
@@ -465,8 +312,6 @@ async def run_python(
     Returns:
         {"stdout", "stderr", "exit_code", "execution_time", "error", "error_kind", ...}
     """
-    if not code_runner_enabled():
-        return _disabled_result()
     if not PYTHON_AVAILABLE:
         msg = "当前环境没有可用的 Python 解释器（桌面版未内置或文件缺失），暂不支持运行 Python 代码；请重新安装桌面版，或改用源码部署版本"
         return {
